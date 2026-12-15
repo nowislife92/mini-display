@@ -84,6 +84,7 @@ static void apply_night(void) {
     const bool on = night_state.on && night_cmd_have && ui_v2_capable();
     idle_set_night(on);
     brightness_set_night(on);
+    director_set_night(on);   // Clawd goes still behind it (one Clawd: none over the clock)
     if (on) {
         NightCmd shown = night_cmd;
         shown.on = true;
@@ -95,6 +96,7 @@ static void apply_night(void) {
 }
 
 void v2_setup(void) {
+    ble_set_board_v2(ui_v2_capable());
     if (!ui_v2_capable()) return;
     uint8_t* mem = nullptr;
 #ifdef BOARD_HAS_PSRAM
@@ -104,6 +106,8 @@ void v2_setup(void) {
     icon_store_on_evict(ui_v2_icon_evicted);
     director_set_tap_hook([]() -> bool {
         if (ui_v2_night_on()) return true;   // nothing behind the clock reacts
+        // The screensaver's face covers the chats: the tap is for it.
+        if (director_room() == ROOM_FACE) return false;
         if (!ui_v2_chats_visible()) return false;
         v2_hide_or_night();
         return true;
@@ -111,6 +115,8 @@ void v2_setup(void) {
 }
 
 bool v2_on_write(WriteKind kind, const char* json) {
+    // A panel without board v2 takes the write and does nothing with it.
+    if (!ui_v2_capable()) return true;
     switch (kind) {
     case W_CHATS: {
         ChatList l;
@@ -135,6 +141,7 @@ bool v2_on_write(WriteKind kind, const char* json) {
         DeskState d;
         if (!desk_parse(json, &d)) return false;
         const bool answer = desk_asked && !d.pending;
+        if (desk_asked && d.pending) desk_asked_ms = millis();   // the app has it: wait for its answer afresh
         desk = d;
         ui_v2_desk(&desk);
         if (answer) {
@@ -204,11 +211,12 @@ void v2_tick(void) {
     static uint32_t last_ask_check = 0;
     if (fresh && ui_v2_chats_visible() && now - last_ask_check >= 1000) {
         last_ask_check = now;
-        const ChatList v = visible_chats();
-        for (int i = 0; i < v.n; i++) {
-            if (!icon_missing(v.c[i].icon, now)) continue;
+        const char* keys[CHAT_MAX];
+        const uint8_t n = ui_v2_visible_icons(keys);
+        for (int i = 0; i < n; i++) {
+            if (!icon_missing(keys[i], now)) continue;
             char json[32];
-            snprintf(json, sizeof(json), "{\"need\":\"%s\"}", v.c[i].icon);
+            snprintf(json, sizeof(json), "{\"need\":\"%s\"}", keys[i]);
             ble_send_json(json);
             break;   // one a second
         }

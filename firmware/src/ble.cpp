@@ -490,6 +490,17 @@ static void gatt_revision_check() {
                   seen, GATT_REVISION, stale.count);
 }
 
+// INFO's JSON. `v2`: board v2 (ui_v2.h) draws on this panel.
+static void set_info(bool v2) {
+    if (!info_char) return;
+    char info[168];
+    snprintf(info, sizeof(info), "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d,\"ma\":1,\"v2\":%d}",
+             CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), (unsigned long)ota_slot_size(), OTA_PROTO_VERSION, v2 ? 1 : 0);
+    info_char->setValue((const uint8_t*)info, strlen(info));
+}
+
+void ble_set_board_v2(bool on) { set_info(on); }
+
 void ble_init(void) {
     NimBLEDevice::init(DEVICE_NAME);
     NimBLEDevice::setSecurityAuth(true, false, true);  // bonding, no MITM, SC
@@ -559,10 +570,7 @@ void ble_init(void) {
     // and `otav` the update protocol (ota_proto.h).
     info_char = svc->createCharacteristic(INFO_CHAR_UUID, NIMBLE_PROPERTY::READ);
     // `ma`: takes the account list (multi_account.h; the app sends it only then).
-    char info[168];
-    snprintf(info, sizeof(info), "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d,\"ma\":1,\"v2\":1}",
-             CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), (unsigned long)ota_slot_size(), OTA_PROTO_VERSION);
-    info_char->setValue((const uint8_t*)info, strlen(info));
+    set_info(false);
 
     // Encrypted writes only: on a link not yet encrypted the stack refuses
     // the write (the host then pairs and retries) instead of the callback

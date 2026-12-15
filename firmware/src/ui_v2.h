@@ -42,6 +42,10 @@ bool ui_v2_capable(void);
 // Whether v2 widgets are on screen (rows or chats), and whether chats are.
 bool ui_v2_showing(void);
 bool ui_v2_chats_visible(void);
+// The icon keys of the cards on screen (non-empty only); returns how many.
+uint8_t ui_v2_visible_icons(const char* out[CHAT_MAX]);
+// Repaint in the live palette (theme_palette.h).
+void ui_v2_apply_theme(void);
 // The episode ids of the chats on screen; returns how many.
 uint8_t ui_v2_visible_ids(char out[CHAT_MAX][CHAT_ID_LEN + 1]);
 

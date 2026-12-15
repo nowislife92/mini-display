@@ -392,6 +392,13 @@ static void apply_minimal(bool on) {
     Serial.printf("director: minimal %s\n", on ? "on" : "off");
 }
 
+static bool night_on = false;
+void director_set_night(bool on) {
+    if (on == night_on) return;
+    night_on = on;
+    apply_minimal(minimal_mode() || on);
+}
+
 // ─── Init ────────────────────────────────────────────────────────────────────
 void director_init(void) {
     face_init();

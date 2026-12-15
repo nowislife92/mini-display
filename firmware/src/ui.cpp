@@ -1291,6 +1291,7 @@ void ui_apply_theme(void) {
     for (int i = 0; i < n_themed; i++) paint(themed[i]);
     apply_pair_text();   // its last line follows the hold state
     redraw_multi();
+    ui_v2_apply_theme();
     if (have_last_data) {
         apply_bar_colors(&last_data);
         if (codex_resets_card(&last_data)) draw_resets_card(&last_data);

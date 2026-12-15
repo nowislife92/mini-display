@@ -86,6 +86,14 @@ static char        clock_shown[16] = "";
 
 static int lh(const lv_font_t* f) { return lv_font_get_line_height(f); }
 
+// Hidden or shown, touching the object only on a change (a redundant flag
+// change still invalidates it).
+static void show(lv_obj_t* o, bool on) {
+    if (!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) != on) return;
+    if (on) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else    lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
 static lv_obj_t* bare(lv_obj_t* parent) {
     lv_obj_t* o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
@@ -276,6 +284,16 @@ static void init_icon_dsc(lv_image_dsc_t* dsc, const uint8_t* data) {
     dsc->data_size = ICON_BYTES;
 }
 
+static void draw_card_badge(Card& c, const Chat& ch) {
+    c.icon_key[0] = '\0';
+    lv_image_set_src(c.icon, nullptr);
+    lv_obj_add_flag(c.icon, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_color(c.badge, lv_color_hex(ch.badge_rgb), 0);
+    lv_label_set_text(c.badge_lbl, ch.badge[0] ? ch.badge : "?");
+    lv_obj_center(c.badge_lbl);
+    lv_obj_clear_flag(c.badge, LV_OBJ_FLAG_HIDDEN);
+}
+
 // The project's icon when the board holds it, else its initials on its colour.
 static void draw_card_icon(Card& c, const Chat& ch) {
     const uint8_t* data = ch.icon[0] ? icon_get(ch.icon) : nullptr;
@@ -288,12 +306,7 @@ static void draw_card_icon(Card& c, const Chat& ch) {
         lv_obj_add_flag(c.badge, LV_OBJ_FLAG_HIDDEN);
         return;
     }
-    c.icon_key[0] = '\0';
-    lv_obj_add_flag(c.icon, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_style_bg_color(c.badge, lv_color_hex(ch.badge_rgb), 0);
-    lv_label_set_text(c.badge_lbl, ch.badge[0] ? ch.badge : "?");
-    lv_obj_center(c.badge_lbl);
-    lv_obj_clear_flag(c.badge, LV_OBJ_FLAG_HIDDEN);
+    draw_card_badge(c, ch);
 }
 
 static void draw_card(Card& c, const Chat& ch) {
@@ -318,8 +331,15 @@ static uint32_t desk_ink(const char* state) { return !strcmp(state, "phone") ? 0
 
 static void draw_pill(void) {
     if (!pill) return;
+    // Redrawn only when what it shows changes (the header ticks every pass).
+    static DeskState drawn = {};
+    static bool drawn_showing = false, drawn_once = false;
+    if (drawn_once && drawn_showing == showing && !memcmp(&drawn, &desk, sizeof(desk))) return;
+    drawn = desk;
+    drawn_showing = showing;
+    drawn_once = true;
     if (!showing || !desk.state[0]) {
-        lv_obj_add_flag(pill, LV_OBJ_FLAG_HIDDEN);
+        show(pill, false);
         return;
     }
     char up[6];
@@ -331,7 +351,7 @@ static void draw_pill(void) {
     lv_obj_set_style_text_color(pill, lv_color_hex(desk_ink(desk.state)), 0);
     // Pending: dimmed until the app confirms.
     lv_obj_set_style_opa(pill, desk.pending ? LV_OPA_50 : LV_OPA_COVER, 0);
-    lv_obj_clear_flag(pill, LV_OBJ_FLAG_HIDDEN);
+    show(pill, true);
 }
 
 static void draw_header(void) {
@@ -339,10 +359,14 @@ static void draw_header(void) {
     const bool waiting = showing && chats_on;
     if (waiting) {
         const int n = chat_list.total > chat_list.n ? chat_list.total : chat_list.n;
-        lv_label_set_text_fmt(waiting_lbl, n == 1 ? "%d CHAT WAITING" : "%d CHATS WAITING", n);
-        lv_obj_clear_flag(waiting_lbl, LV_OBJ_FLAG_HIDDEN);
+        static int shown_n = -1;
+        if (n != shown_n || lv_obj_has_flag(waiting_lbl, LV_OBJ_FLAG_HIDDEN)) {
+            shown_n = n;
+            lv_label_set_text_fmt(waiting_lbl, n == 1 ? "%d CHAT WAITING" : "%d CHATS WAITING", n);
+        }
+        show(waiting_lbl, true);
     } else {
-        lv_obj_add_flag(waiting_lbl, LV_OBJ_FLAG_HIDDEN);
+        show(waiting_lbl, false);
     }
     char hm[6] = "", ap[3] = "";
     const bool clock = showing && !waiting && ui_clock_text(hm, ap);
@@ -360,24 +384,31 @@ static void draw_header(void) {
             const int base = L.v2_clock_y + cf->line_height - cf->base_line;
             lv_obj_set_pos(ampm_lbl, x, base - (af->line_height - af->base_line));
         }
-        lv_obj_clear_flag(clock_lbl, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(ampm_lbl, LV_OBJ_FLAG_HIDDEN);
+        show(clock_lbl, true);
+        show(ampm_lbl, true);
     } else {
         clock_shown[0] = '\0';
-        lv_obj_add_flag(clock_lbl, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(ampm_lbl, LV_OBJ_FLAG_HIDDEN);
+        show(clock_lbl, false);
+        show(ampm_lbl, false);
     }
     draw_pill();
 }
 
 // ---- Which v2 screen ---------------------------------------------------------
 
+static int cards_shown(void);
+
+uint8_t ui_v2_visible_icons(const char* out[CHAT_MAX]) {
+    uint8_t n = 0;
+    const int shown = cards_shown();
+    for (int i = 0; i < shown; i++)
+        if (chat_list.c[i].icon[0]) out[n++] = chat_list.c[i].icon;
+    return n;
+}
+
 static void pin_visible_icons(void) {
     const char* keys[CHAT_MAX];
-    uint8_t n = 0;
-    for (int i = 0; chats_on && i < chat_list.n; i++)
-        if (chat_list.c[i].icon[0]) keys[n++] = chat_list.c[i].icon;
-    icon_pin(keys, n);
+    icon_pin(keys, ui_v2_visible_icons(keys));
 }
 
 // How many cards show: four fit; five or more waiting show three and the
@@ -709,14 +740,46 @@ uint8_t ui_v2_visible_ids(char out[CHAT_MAX][CHAT_ID_LEN + 1]) {
 }
 
 void ui_v2_icon_evicted(const char* key) {
-    for (Card& c : cards) {
+    // The slot is about to hold another icon: the card's initials, from its
+    // own chat (the store still holds the old key until the callback returns).
+    for (int i = 0; i < CHAT_MAX; i++) {
+        Card& c = cards[i];
         if (c.icon_key[0] && !strcmp(c.icon_key, key)) {
-            lv_image_set_src(c.icon, nullptr);
-            c.icon_key[0] = '\0';
-            lv_obj_add_flag(c.icon, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_clear_flag(c.badge, LV_OBJ_FLAG_HIDDEN);
+            if (chats_on && i < chat_list.n) draw_card_badge(c, chat_list.c[i]);
+            else { c.icon_key[0] = '\0'; lv_image_set_src(c.icon, nullptr); lv_obj_add_flag(c.icon, LV_OBJ_FLAG_HIDDEN); }
         }
     }
+}
+
+void ui_v2_apply_theme(void) {
+    if (!LP) return;
+    Row* sets[] = { rows, crow };
+    for (Row* set : sets) {
+        for (int i = 0; i < MA_MAX; i++) {
+            Row& r = set[i];
+            lv_obj_set_style_bg_color(r.panel, THEME_PANEL, 0);
+            lv_obj_set_style_text_color(r.name, THEME_TEXT, 0);
+            lv_obj_set_style_bg_color(r.dot, THEME_ACCENT, 0);
+            lv_obj_set_style_bg_color(r.bar, THEME_BAR_BG, LV_PART_MAIN);
+            lv_obj_set_style_border_color(r.tick, THEME_PANEL, 0);
+        }
+    }
+    for (Card& c : cards) {
+        lv_obj_set_style_bg_color(c.panel, lv_color_mix(THEME_ACCENT, THEME_PANEL, 40), 0);
+        lv_obj_set_style_border_color(c.panel, THEME_ACCENT, 0);
+        lv_obj_set_style_text_color(c.sub, THEME_DIM, 0);
+        lv_obj_set_style_text_color(c.title, THEME_TEXT, 0);
+    }
+    lv_obj_set_style_border_color(more_panel, THEME_DIM, 0);
+    lv_obj_set_style_text_color(more_lbl, THEME_DIM, 0);
+    lv_obj_set_style_text_color(waiting_lbl, THEME_ACCENT, 0);
+    if (toast) {
+        lv_obj_set_style_bg_color(toast, THEME_PANEL, 0);
+        lv_obj_set_style_border_color(toast, THEME_DIM, 0);
+        lv_obj_set_style_text_color(toast_small, THEME_DIM, 0);
+    }
+    if (night_sig_chat_dot) lv_obj_set_style_bg_color(night_sig_chat_dot, THEME_ACCENT, 0);
+    if (showing) relayout();   // rows' % colours and the rest follow the data
 }
 
 void ui_v2_icons_changed(void) {
@@ -731,8 +794,21 @@ void ui_v2_tick(void) {
         toast_on = false;
         lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
     }
-    if (night.on) draw_night_time(false);
-    else if (showing && !chats_on) draw_header();
+    if (night.on) {
+        // Nothing drawn later (Clawd's sprites move themselves to the front)
+        // may cover the clock; the toast stays over it.
+        lv_obj_t* scr = lv_obj_get_parent(night_group);
+        const uint32_t top = lv_obj_get_child_count(scr) - 1;
+        const bool toast_top = toast && (uint32_t)lv_obj_get_index(toast) == top;
+        const bool night_next = (uint32_t)lv_obj_get_index(night_group) == (toast_top ? top - 1 : top);
+        if (!night_next) {
+            lv_obj_move_foreground(night_group);
+            if (toast) lv_obj_move_foreground(toast);
+        }
+        draw_night_time(false);
+    } else if (showing && !chats_on) {
+        draw_header();
+    }
 }
 
 #undef L

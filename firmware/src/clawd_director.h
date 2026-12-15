@@ -41,6 +41,9 @@ void director_tap(int x);
 // Board v2: a tap goes here first; true means it was taken (the waiting
 // chats were hidden, or the night clock is up) and the director ignores it.
 void director_set_tap_hook(bool (*hook)(void));
+// Board v2's night clock covers the room: Clawd goes still (as in minimal
+// mode: no face, no full-size Clawd, no lurk trips) until it's off.
+void director_set_night(bool on);
 // While on, the panel is the pairing control (the touch-hold re-pair on
 // boards without a PWR button): a tap on the meters still counts as you
 // being here and dismisses an alert, but Clawd doesn't peek, so the hint

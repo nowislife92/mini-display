@@ -30,6 +30,9 @@ void ble_send_next_account(void); // TX {"next":true}: a button asked for the ne
 // TX any small JSON object (board v2: desk, hide, night, br, need); dropped
 // while no computer is connected.
 void ble_send_json(const char* json);
+// INFO's `v2`: whether this board draws board v2 (set after ui_init; the
+// app reads INFO on each connection).
+void ble_set_board_v2(bool on);
 void ble_request_refresh(void);
 
 void ble_set_battery_level(int pct);

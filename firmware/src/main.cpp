@@ -33,6 +33,7 @@
 #include "multi_account.h"
 #include "board_v2.h"
 #include "board_v2_run.h"
+#include "ui_v2.h"
 #include "hal/power_hal.h"
 #include "hal/imu_hal.h"
 #include "hal/sound_hal.h"
@@ -718,6 +719,9 @@ void loop() {
             // decide whether its own chimes sound.
             if (usage.display_sleep >= 0) display_sleep_set((DisplaySleepMode)usage.display_sleep);
             if (usage.quiet_hours.begins_in_min) idle_set_quiet_hours(usage.quiet_hours);
+            // Settings that come without quiet hours turn them off (the app sends
+            // them only while they're on): the chimes mustn't stay muted.
+            else if (usage.display_sleep >= 0) idle_set_quiet_hours(QuietHours{ 0, 0 });
             // 5-hour session limit refilled → ding so the user knows they can
             // use Claude again (no-op on boards without sound). Gated on the
             // app's opt-in `c` (reset_chime); the `chime` serial cmd ignores it.
@@ -754,7 +758,13 @@ void loop() {
             if (usage.alert_msg[0]) {
                 Serial.println("attention — mascot");
                 idle_note_activity();
-                director_alert(usage.alert_msg);
+                // Board v2's screens carry the question as a chat card: Clawd
+                // waves from his seat instead of walking on over the cards.
+                if (ui_v2_showing() || ui_v2_night_on()) {
+                    if (!ui_v2_night_on() && mascot_free()) mascot_act("waving", 3);
+                } else {
+                    director_alert(usage.alert_msg);
+                }
             }
             if (usage.alert_clear) director_alert_clear();
             if (g_after != g_before)
