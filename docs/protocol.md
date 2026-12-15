@@ -107,6 +107,7 @@ every 60 s (`LIST_RESEND_SECS`). A missing week is sent as no `w`, never 0.
 | `cx` | `1` = a Codex account (white bar, no Fable strip). |
 | `u` | `1` = the account the usage payload shows (a dot on its card). |
 | `st` | `1` = last numbers, stale (the card fades). |
+| `e` | Board v2: the pace tick, the % of the week expected by now if use were even. Absent = no tick. |
 
 At most four entries (`MA_MAX`). The firmware takes a write as a list when
 its top-level `ma` is an array (any spacing), only while connected, and
@@ -115,6 +116,80 @@ OTA confirmation. It keeps the list for 5 minutes (`MA_TTL_MS`) and drops it
 on disconnect; with no live list, or a panel without room for four cards
 (`Layout.multi_ok`: round panels, side-by-side layouts), it shows the usage
 cards.
+
+## Board v2
+
+This fork's own screen: the account rows, the Orca chats waiting on you,
+Desk Status and a night clock. Nothing here goes to a board unless its INFO,
+read fresh on this connection, has `"v2":1` (firmware reports it only on a
+panel that can draw the v2 screen); stock firmware and the official app
+never see it. The firmware routes a write by its parsed top-level key, never
+a substring, and none of these keys is in the usage payload's key list.
+Every write still obeys the one-write-per-tick, 500-byte rule; each one's
+size is measured on the serialized bytes.
+
+The board shows the v2 rows only while it holds a live `ma` list of two or
+more accounts; otherwise it draws the stock screen.
+
+### App to board
+
+**Waiting chats** (`wc`):
+
+```json
+{"wc":{"r":7,"n":5,"d":1,"c":[["a1b2c3d4","Project_A","dev","Bugs & Testing","3f9a1c","PA","0055ff"]]}}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `r` | Revision. |
+| `n` | Chats waiting in all (the board can show fewer). |
+| `d` | `1` = ding now (a new chat started waiting; quiet hours and the night clock already applied). |
+| `c` | Up to 4 tuples, newest waiting last: `[id, project, workspace, title, icon key, badge, badge colour]`. `[]` clears. |
+
+`id` is the 8-hex episode id (the Orca session plus the time it started
+waiting), never a row index; a tuple whose id isn't 8 hex is skipped.
+Workspace is `""` when it equals the project, icon key `""` when there is
+no icon. Caps: project 16, workspace 12, title 28 (ASCII), badge 2, colour
+6 hex. The encoder trims titles (longest first), then workspaces, then
+projects until the write is at most 480 bytes; ids, keys and the count are
+never dropped (`docs/fixtures/wc-worst.json` is the worst case, 479 bytes).
+The app re-sends `wc` only from a newer successful Orca snapshot, at most
+every 30 s while chats exist. The board drops its chats 90 s after the last
+`wc` (`CHAT_TTL_MS`), on its own timer.
+
+**Desk Status** (`dk`): `{"dk":"phone","p":1}`. `here`, `phone`, `away`, or
+`""` (unknown: no pill). `p:1` = asked for, not confirmed yet; `f:1` = the
+last request failed ("Desk Status unavailable").
+
+**Icons** (`ic`): `{"ic":"3f9a1c","n":0,"of":15,"d":"<base64>"}`. A 36×36
+RGB565A8 image (the RGB565 plane, then the alpha plane: 3888 bytes) in
+chunks of 270 bytes (360 base64 characters), `n` counting from 0 of `of`.
+The key is the first 6 hex digits of the image's SHA-256. The board keeps
+up to 8 (LRU, the icons on screen pinned).
+
+**Night clock** (`nc`): `{"nc":{"on":1,"t":1765740000,"z":-300,"f":12,"s":0,"q":1}}`
+or `{"nc":{"on":0}}`. `t` epoch seconds, `z` UTC offset in minutes, `f` 12
+or 24, `s` style (0 Sans, 1 Serif, 2 Warm), `q` quiet signals (Desk Status
+and a chat count under the clock). It carries everything the clock needs,
+so it works before any usage payload. Sent on connect, on every lock or
+unlock, and on the Mac's wake.
+
+**Brightness** (`br`): `{"br":{"d":2,"n":0}}`, the level index (0–3) for day
+and for night. Day levels are 64, 128, 200, 255; night 3, 8, 16, 32. The
+board keeps each in NVS.
+
+### Board to app (TX)
+
+| Write | Meaning |
+| --- | --- |
+| `{"desk":"cycle"}` | The Desk Status button (preset 8): next state. Taken only from the connected, authorized board. |
+| `{"hide":["a1b2c3d4"]}` | The hide button (preset 9) with chats showing: these episodes. |
+| `{"night":1}` / `{"night":0}` | The same button with no chats: the night clock on or off by hand, until the next lock or unlock. |
+| `{"br":{"m":"d","l":2}}` | PWR changed the brightness for `m` (`d` day, `n` night) to level `l`. |
+| `{"need":"3f9a1c"}` | A chat on screen names an icon the board doesn't hold (at most once per key per 30 s). |
+
+Button presets 8 (Desk Status) and 9 (hide chats, or the night clock) are
+sent as `k1`–`k3` codes only to a v2 board.
 
 ## Firmware updates
 

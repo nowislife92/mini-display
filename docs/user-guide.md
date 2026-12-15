@@ -451,6 +451,40 @@ the status line says **Stale**). The last reading is retained rather than
 replaced with zero. See [Clawd's director](clawd-director.md) for timing
 and character rules.
 
+### Board v2: chats, Desk Status and the night clock
+
+This fork's firmware (it reports `v2` to the app) has a screen of its own
+on panels with room for it. It shows while the app sends two or more
+accounts; with one account, or the official app, the board keeps the usual
+screen.
+
+- **Header**: the time, and a Desk Status pill (Here, Phone or Away) from
+  your Desk Status page (`desk_url`, by default `http://localhost:4777`).
+  A change you make shows faded until the page confirms it.
+- **Account rows**: up to four, in the order set on the Accounts page (drag
+  a row by its handle, or Alt+Up/Down; click a name to rename it). Each row
+  is the weekly % with a red tick where even use would be by now; the
+  account the board follows has a dot. An account not read yet shows `--`,
+  never 0 %.
+- **Waiting chats**: Orca chats waiting on you replace the rows, newest
+  last, with the project's icon, the workspace and the chat's title. A new
+  one dings once (chats starting within 5 seconds of each other, or of a
+  Claude Code alert, share the ding). Nothing dings in the quiet hours or
+  while the night clock shows. **Hide** on the Overview, the menu bar or the
+  board's hide button clears a chat until it waits again.
+- **Night clock**: while this computer is locked (or its display sleeps),
+  the board shows a large clock, dim, drifting a few pixels so it doesn't
+  burn in. With **Quiet signals** on it adds Desk Status and the number of
+  chats waiting underneath. The hide button with no chats showing turns it
+  on or off by hand until the next lock or unlock.
+- **Brightness**: the day and the night clock each keep their own level;
+  PWR changes the one showing.
+
+On macOS the menu bar icon is a plain screen: it fades while the board is
+away and gets a dot while a chat waits. Its menu has the same Desk Status
+buttons, up to two waiting chats with Hide, and a row per account. On
+Linux and Windows, a **Desk Status** submenu switches it.
+
 ### Buttons
 
 | Button | Action |
@@ -473,7 +507,11 @@ Click one to change it:
   Overview's drop-down (offered once you have two or more accounts; the
   board names it for a moment); **Nothing** leaves the button to wake the
   screen. Next account needs firmware with it: older firmware ignores it and
-  the button keeps what it did before.
+  the button keeps what it did before. With board v2 firmware there are two
+  more: **Desk Status** cycles Here, Phone and Away, and **Hide chats /
+  night** hides the chats showing or, with none, switches the night clock.
+  The app's defaults for this fork are Desk Status on Left and Hide chats /
+  night on Right.
 - **Shortcut**: a keyboard shortcut of your own. Click the shortcut field
   (or Record) and press the keys, such as Ctrl+Shift+M or Cmd+Shift+M for
   Teams mute, Alt+A for Zoom, or Win+Alt+K for the Windows 11 microphone.
@@ -529,15 +567,15 @@ seconds and preserves comments and unknown keys when saving.
 | `clock` | `off` | `auto`, `12`, or `24` replaces the device's Usage title with a clock. |
 | `liveliness` | `3` | How lively Clawd is, `1` (No-nonsense) to `5` (All-nonsense). Set with **Animation silliness** on the Device page. |
 | `attention_anim` | `2m` | How long Clawd points and waves for an alert: `off`, `10s`, `30s` or `2m`. The alert itself is unchanged. Set with **Attention animation** on the Device page. |
-| `pace_marker` | `off` | `on` marks the elapsed share of each usage window on the device's bars and colours them by pace. Set with **Pace marker** on the Device page. |
-| `reset_time` | `countdown` | How the device's reset lines read: `countdown`, `time` (the time of the reset) or `both`. Set with **Reset time** on the Device page. |
+| `pace_marker` | `off` | `on` marks the elapsed share of each usage window on the device's bars and colours them by pace. Not on the Device page any more; board v2 always draws its pace tick. |
+| `reset_time` | `countdown` | How the device's reset lines read: `countdown`, `time` (the time of the reset) or `both`. Not on the Device page any more (board v2 has no reset lines). |
 | `screensaver` | `10m` | How long the device sits quiet before Clawd's face covers the meters: `2m`, `5m`, `10m`, `30m`, or `off` for never. Set with **Screensaver** on the Device page. |
 | `tap_face` | `on` | `off` stops a tap on the meters from bringing Clawd's face up. Set with **Face on tap** on the Device page. |
-| `display_sleep` | `off` | When the device's panel goes dark on its own while plugged in: `quiet` through the quiet hours, `computer` while the Bluetooth link to the computer is down (it is asleep, off or out of range). Set with **Display sleep** on the Device page. |
-| `quiet_from`, `quiet_to` | `23:00`, `07:00` | The quiet hours of `display_sleep = quiet`, 24-hour `HH:MM` in this computer's time; they run past midnight when `quiet_to` is the earlier, and the same time for both means never. Set with the hour and minute fields under **Display sleep** on the Device page. |
+| `display_sleep` | `off` | When the device's panel goes dark on its own while plugged in: `quiet` through the quiet hours, `computer` while the Bluetooth link to the computer is down (it is asleep, off or out of range). Not on the Device page any more; set it here. |
+| `quiet_from`, `quiet_to` | `23:00`, `07:00` | The quiet hours of `display_sleep = quiet`, 24-hour `HH:MM` in this computer's time; they run past midnight when `quiet_to` is the earlier, and the same time for both means never. Also the ding's quiet hours (`quiet_sound`), set with **Quiet hours** under Sound on the Device page. |
 | `menu_bar_usage` | `off` | macOS: `on` shows the higher of the session and weekly percentages beside the menu bar icon (spend, on a spend-capped account), so the limit closest to stopping you. Set with **Show usage in the menu bar** on the Settings page. |
-| `theme` | `system` | The device's colours, Clawd's included: `system` (Dark or Light, following this computer's light or dark mode, and switching when it does; `clawd`, the old default, means the same), `dark` (the board's own palette), `light`, `catppuccin_mocha`, `dracula`, `gruvbox`, `monokai`, `nord`, `one_dark`, `solarized` (Solarized Dark or Light, following the mode like `system`), `solarized_dark`, `solarized_light`, `tokyo_night`, or `custom` for the `color_*` keys below. Set with **Colors** on the Device page. |
-| `color_<name>` | the default palette | The custom theme's colours as `rrggbb` (no `#`, which starts a comment): `color_bg`, `color_panel`, `color_text`, `color_dim`, `color_accent`, `color_green`, `color_amber`, `color_red`, `color_bar_bg`, `color_clawd`, `color_eye`, `color_fable` (the Fable strip in the weekly bar). Used only with `theme = custom` and kept while a preset is chosen. Set with **Custom +** under **Colors** on the Device page (a swatch or a typed hex code). The first time, Custom starts from the theme you're on and writes all twelve keys; from then on it keeps its own colours. A custom theme saved before `color_fable` existed starts it at the Dark theme's violet. |
+| `theme` | `system` | The device's colours, Clawd's included: `system` (Dark or Light, following this computer's light or dark mode, and switching when it does; `clawd`, the old default, means the same), `dark` (the board's own palette), `light`, `catppuccin_mocha`, `dracula`, `gruvbox`, `monokai`, `nord`, `one_dark`, `solarized` (Solarized Dark or Light, following the mode like `system`), `solarized_dark`, `solarized_light`, `tokyo_night`, or `custom` for the `color_*` keys below. Set with **Colors** under Advanced on the Settings page. |
+| `color_<name>` | the default palette | The custom theme's colours as `rrggbb` (no `#`, which starts a comment): `color_bg`, `color_panel`, `color_text`, `color_dim`, `color_accent`, `color_green`, `color_amber`, `color_red`, `color_bar_bg`, `color_clawd`, `color_eye`, `color_fable` (the Fable strip in the weekly bar). Used only with `theme = custom` and kept while a preset is chosen. Set with **Custom +** under **Colors** (Settings, Advanced) (a swatch or a typed hex code). The first time, Custom starts from the theme you're on and writes all twelve keys; from then on it keeps its own colours. A custom theme saved before `color_fable` existed starts it at the Dark theme's violet. |
 | `codex_dirs` | `~/.codex` when signed in | Comma-separated Codex folders (a trial). Absent: the Codex CLI's folder (`$CODEX_HOME`, else `~/.codex`) when it has an `auth.json`; empty: none. |
 | `device_account` | `auto` | The account the device shows: one of the `config_dirs` or `codex_dirs` folders, or `auto` (the same as no key) for the account whose usage increased most recently. A folder that isn't listed is ignored, and while the chosen account can't be read (not checked yet, its last three checks failed, or a Codex account's sign-in has ended) the device shows the automatic choice. Set with the drop-down at the top of the Overview or the tray's **Show on device** menu; removing the account from the Accounts page clears it. |
 | `poll_interval` | automatic | Override working and no-hooks polling intervals, in seconds. The scheduler enforces at least 120 seconds per account. Quiet and other-account schedules still apply. |
@@ -550,6 +588,15 @@ seconds and preserves comments and unknown keys when saving.
 | `release_repo` | `HermannBjorgvin/Clawdmeter` | GitHub repository used for firmware releases. |
 | `onboarding_done` | unset | `true` after setup is finished or skipped. |
 | `account_labels` | unset | The account cards' names, comma-separated `Name: folder` pairs, e.g. `Personal: ~/.claude, Codex: ~/.codex`. Keyed by folder, so adding or removing an account never moves a name; an account without one shows its folder's name. At most 12 characters show. |
+| `account_order` | unset | The accounts' order on the board and in the app, comma-separated folders. Folders not listed follow in their usual order. Only the order changes; which account the board follows doesn't. Set by dragging rows on the Accounts page. |
+| `orca_chats` | `on` | Board v2: Orca chats waiting on you on the board, the Overview and the menu bar. Needs the Orca app's CLI. |
+| `desk_status` | `on` | Board v2: the Desk Status pill and switcher. |
+| `desk_url` | `http://localhost:4777` | Where the Desk Status page answers: `GET /state`, `POST /set` with `state=here|phone|away`. |
+| `night_clock` | `on` | Board v2: the night clock while this computer is locked. |
+| `night_style` | `sans` | The night clock's look: `sans`, `serif` or `warm`. |
+| `night_signals` | `on` | Desk Status and the chats waiting under the night clock. |
+| `brightness_day`, `brightness_night` | `2`, `0` | Board v2: the brightness level, 0 (dimmest) to 3, for the day screen and for the night clock. PWR on the board saves them here too. |
+| `quiet_sound` | `on` with `display_sleep = quiet`, else `off` | No ding (chats, alerts, the reset chime) during the quiet hours. Set with **Quiet hours** under Sound on the Device page. |
 | `device_layout` | `all` | `all`: on firmware that supports it, every account as a card at once, the one in use marked with a dot. `one`: one account at a time. |
 
 

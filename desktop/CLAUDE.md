@@ -93,15 +93,15 @@ is faked behind `FlashHardware`.
   partition out of a merged image (what a Bluetooth update sends).
 - `clawdmeter-app`: the `clawdmeter` binary. Tray (`tray/`, ksni on Linux;
   on macOS the menu is one AppKit panel, `tray/mac_menu.rs`, put into
-  muda's NSMenu: the device's home screen, a reload button in its corner,
+  muda's NSMenu: the board v2 panel (below), a reload button in its corner,
   and a footer with Open Clawdmeter and icons for an update (`tray::
   update_offer`: while the app is behind, its update, to the Update page,
   when the sidebar would announce it, else nothing; once the app is current,
   the board's firmware, to Flash; the Linux/Windows item does the same), the computer's chime (switches `desktop_chime` like
   the Overview; the Linux/Windows item "Chime on this computer" is the
   same switch), Settings
-  and Quit. The panel's buttons set
-  `mac_menu::take_actions` flags for the tick; the panel itself isn't
+  and Quit. The panel's buttons queue
+  `mac_menu::take_actions` actions for the tick; the panel itself isn't
   clickable. Its content is `tray/header.rs`, and `--example tray_header --
   <dir>` renders it to PNGs. Icons are the window's bundled Lucide SVGs,
   through resvg, as template images. Linux and Windows list native items;
@@ -169,6 +169,46 @@ is faked behind `FlashHardware`.
   check them on hardware when changing them; the macOS half can at least be
   clippy-checked from Linux in a scratch crate that copies the `keep_awake`
   modules, since only ring's C build stops the real cross-check).
+
+## Board v2 (this fork)
+
+Wire format: `docs/protocol.md` "Board v2". Only to a board whose INFO on
+this connection says `"v2":1` (`DeviceInfo::takes_v2`).
+
+- Core: `orca.rs` (parses `orca agent list --json` / `repo list --json`;
+  `WaitingTracker` keys an episode as `sha256(session\nsince)`, 8 hex, keeps
+  chats 90 s past the last good snapshot, remembers hidden and dinged
+  episodes until a snapshot shows them gone, and shares one ding within 5 s
+  with a hook alert), `desk.rs` (Desk Status: `GET /state`, `POST /set`,
+  no redirects; a press is pending until a GET agrees; one queued press),
+  `icon.rs` (fetch, pack 36×36 RGB565A8, key = 6 hex of SHA-256, 270-byte
+  chunks), `runs_out.rs` (the pace tick's expected %, "out in 12h"),
+  `board_v2.rs` (`encode_wc` trims to 480 B; `BoardV2` picks the next v2
+  write: urgent `nc`/`dk`, then `wc`, `br`, icons). The engine's
+  `next_outgoing` / `mark_outgoing` interleave them with the usage and `ma`
+  writes, one per tick.
+- App: `board_v2_run.rs` `V2Runner` (Orca every 15 s, nudged by hook events
+  at most every 2 s, one subprocess at a time; repos every 10 min; icons;
+  Desk GET every 10 s and the POST queue; the macOS lock poll every 2 s and
+  wake detection). The daemon handles the board's TX (`DeviceEvent::
+  DeskCycle`, `Hide`, `NightToggle`, `Brightness`, `NeedIcon`) and
+  `Command::SetDesk` / `HideChats`; the window and tray send `desk <word>`
+  and `hide-chat <id>` app commands.
+- Config: `account_order` (presentation only: `Settings::accounts_in_order`;
+  selection still reads `accounts()`), `orca_chats`, `desk_status`,
+  `desk_url`, `night_clock`, `night_style`, `night_signals`,
+  `brightness_day`/`brightness_night` (0–3), `quiet_sound`. Buttons
+  `desk-status` (8) and `hide-or-night` (9).
+- UI: the Overview shows the Desk Status switcher, waiting chats with Hide
+  and the account rows; the Accounts page renames and reorders (drag or
+  Alt+Up/Down, `ui/text_field.rs`); the Device page is grouped (Screen,
+  Orca & Desk Status, Buttons, Clawd, Sound, Updates and pairing) and the
+  board's colours moved to Settings > Advanced. The macOS tray icon is a
+  template plain-screen glyph (`mac_menu::glyph_rgba`, faded while the
+  board is away, a dot while a chat waits) and the panel shows the status
+  line, Desk Status buttons, two chats with Hide and the account rows
+  (`tray/header.rs`); its clicks queue `mac_menu::Action`s. Linux and
+  Windows keep the Clawd icon and add a Desk Status submenu (`desk-<word>`).
 
 ## Running
 

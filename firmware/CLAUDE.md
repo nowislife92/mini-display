@@ -50,6 +50,21 @@ pins and hardware gotchas, which loads when you work in that folder.
   them (`Layout.multi_ok` false keeps the usage cards). INFO says `"ma":1`.
   This build also hides the battery icon (`SHOW_BATTERY_ICON`) and blanks the
   status line while all is well (`SHOW_IDLE_VERBS`).
+- **Board v2** (this fork; `docs/protocol.md` "Board v2"): `main.cpp`
+  routes the `wc`/`dk`/`ic`/`nc`/`br` writes by top-level key to
+  `board_v2_run.cpp` (the controller: input, TX, brightness per mode, the
+  sound gate `v2_sound_ok`), which keeps state in the pure `board_v2.cpp`
+  (parsers, chats with their 90 s TTL), `icon_store.cpp` (36×36 RGB565A8,
+  LRU with pins, caller-supplied PSRAM) and `night.cpp` (the clock's drift
+  and brightness levels); native `test_board_v2`. `ui_v2.cpp` draws the rows,
+  chat cards, header pill, toasts and the night clock on a layer over the
+  stock screen, only while `ui_v2_capable()` (layout `fit_v2`) and a live
+  `ma` list of 2+ accounts is held; INFO says `"v2":1` only then. Buttons
+  presets 8 (Desk Status) and 9 (hide chats / night clock). Clawd sits in
+  the seat on these screens: hook alerts wave there instead of
+  `director_alert`, and he never draws over the night clock. `ui.cpp` adds a
+  60 KB PSRAM pool to LVGL (one TLSF pool must stay under 64 KB). Sim
+  scenario: `sim/board_v2.jsonl`.
 - **Codex (a trial)**: a `pv:"codex"` payload draws the Codex screen in
   `ui.cpp` (white bars, "Codex" pill); the Resets card is all in
   `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd
