@@ -487,7 +487,8 @@ screen.
   nothing. Taps are ignored while Desk Status isn't answering, right after a
   touch or button press, while the board's chime plays, and while a speaker
   under the board is playing. Over USB, `taps on` prints what it makes of
-  each knock (to tune it to your desk) and `tap` taps once.
+  each knock (to tune it to your desk), `imu` the accelerometer's reading, and
+  `tap` taps once.
 - **A Claude Code question** with no chat card for it (Orca off or down, or
   another session) shows as a banner over the header; tap it to dismiss.
 

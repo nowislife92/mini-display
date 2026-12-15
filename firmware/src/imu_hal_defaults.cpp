@@ -6,4 +6,5 @@
 
 __attribute__((weak)) uint8_t imu_hal_take_taps(void) { return 0; }
 __attribute__((weak)) void imu_hal_tap_log(bool) {}
+__attribute__((weak)) void imu_hal_print(void) {}
 __attribute__((weak)) bool sound_hal_busy(void) { return false; }

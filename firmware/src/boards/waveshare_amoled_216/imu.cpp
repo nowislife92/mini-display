@@ -31,6 +31,7 @@ static uint8_t       tap_count = 0;
 static bool          tap_log   = false;
 static uint32_t      last_fifo_ms = 0;
 static AccelerometerData fifo_buf[FIFO_MAX];
+static float         last_fifo[3] = {0, 0, 0};   // the newest FIFO sample, g (serial `imu`)
 
 static uint8_t accel_to_rotation(float ax, float ay) {
     float abs_ax = fabsf(ax);
@@ -97,6 +98,9 @@ static bool drain_fifo(float* ax, float* ay) {
             Serial.printf("[tap] %s peak %.2fg bg %.3fg width %ums sharp %.2f\n", ev.why, ev.peak_g, ev.bg_g, ev.width_ms, ev.sharp);
     }
     if (!n) return false;
+    last_fifo[0] = fifo_buf[n - 1].raw.x * accel_scale;
+    last_fifo[1] = fifo_buf[n - 1].raw.y * accel_scale;
+    last_fifo[2] = fifo_buf[n - 1].raw.z * accel_scale;
     *ax = fifo_buf[n - 1].raw.x * accel_scale;
     *ay = fifo_buf[n - 1].raw.y * accel_scale;
     return true;
@@ -144,3 +148,11 @@ uint8_t imu_hal_take_taps(void) {
 }
 
 void imu_hal_tap_log(bool on) { tap_log = on; }
+
+void imu_hal_print(void) {
+    int16_t rx = 0, ry = 0, rz = 0;
+    const bool direct = imu_ok && imu.readAccelRaw(rx, ry, rz);
+    Serial.printf("imu: %s, fifo %.2f %.2f %.2f g, direct %s %.2f %.2f %.2f g, rotation %u\n",
+                  fifo_ok ? "taps on" : (imu_ok ? "no taps" : "absent"), last_fifo[0], last_fifo[1], last_fifo[2],
+                  direct ? "ok" : "failed", rx * accel_scale, ry * accel_scale, rz * accel_scale, current_rotation);
+}

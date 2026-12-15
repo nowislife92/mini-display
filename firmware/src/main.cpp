@@ -226,6 +226,7 @@ static void check_serial_cmd() {
             else if (strcmp(cmd_buf, "tap") == 0) v2_tap();
             else if (strcmp(cmd_buf, "taps on") == 0) imu_hal_tap_log(true);
             else if (strcmp(cmd_buf, "taps off") == 0) imu_hal_tap_log(false);
+            else if (strcmp(cmd_buf, "imu") == 0) imu_hal_print();
             else if (strcmp(cmd_buf, "perf") == 0)  perf_print();
             else if (strcmp(cmd_buf, "ble") == 0) ble_print_status();
             else if (strcmp(cmd_buf, "disconnect") == 0) ble_disconnect_all();

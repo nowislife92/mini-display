@@ -16,3 +16,5 @@ uint8_t imu_hal_rotation_quadrant(void);
 uint8_t imu_hal_take_taps(void);
 // Print every jolt the tap detector decides, for tuning (serial `taps`).
 void    imu_hal_tap_log(bool on);
+// Print the accelerometer's state (serial `imu`).
+void    imu_hal_print(void);
