@@ -89,8 +89,9 @@ firmware that draws one card per account. The app sends it only to a board
 whose INFO has `"ma":1`; stock firmware has no such key and would read the
 write as `{"ok":false}`. Sent with `device_layout = all` (the default) and two
 or more accounts, on a 0.5 s tick with no other write (the board holds one
-write at a time), when it changes, on every connect, and at least every 60 s
-(`LIST_RESEND_SECS`).
+write at a time; once it has waited 2 minutes it takes the next tick, and
+the usage write waits one), when it changes, on every connect, and at least
+every 60 s (`LIST_RESEND_SECS`). A missing week is sent as no `w`, never 0.
 
 ```json
 {"ma":[{"n":"Personal","w":91,"wr":2580,"wf":74,"u":1},{"n":"Dev"},{"n":"Codex","w":0,"wr":10079,"cx":1}]}
@@ -98,7 +99,7 @@ write at a time), when it changes, on every connect, and at least every 60 s
 
 | Key | Meaning |
 | --- | --- |
-| `n` | Label: `account_labels` in `Settings::accounts` order, else the folder's name; printable ASCII, at most 12 bytes. |
+| `n` | Label: the account's `account_labels` name (keyed by folder), else the folder's name; printable ASCII, at most 12 bytes. |
 | `w` | Weekly % (spend-capped: spend %). Absent = never read: the card shows `--`, never 0 %. |
 | `wr` | Minutes to the weekly reset, -1 unknown. |
 | `wf` | Fable's weekly %, Claude accounts only. |

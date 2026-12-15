@@ -80,18 +80,24 @@ pub fn entry(
     };
     let Some(r) = r else { return e };
     let p = Payload::from_reading(r, now);
+    // The usage payload fills a missing week with 0 for older firmware;
+    // a card shows only a week that was read.
+    let week = r.week.is_some();
     match p.acct.as_deref() {
         Some("ent") => e.w = p.s,
         Some("pro") => {
-            e.w = p.w;
-            e.wr = p.wr;
+            if week {
+                e.w = p.w;
+                e.wr = p.wr;
+            }
             e.s = p.s;
             e.sr = p.sr;
         }
-        _ => {
+        _ if week => {
             e.w = p.w;
             e.wr = p.wr;
         }
+        _ => {}
     }
     e.wf = p.wf;
     e.st = stale.then_some(1);
@@ -124,6 +130,22 @@ mod tests {
         };
         let l = AccountList { ma: vec![e; LIST_MAX] };
         assert!(l.encode().len() <= 500, "{} bytes", l.encode().len());
+    }
+
+    #[test]
+    fn no_week_is_no_weekly_number() {
+        use crate::usage::{SessionLimit, Window};
+        let now = chrono::DateTime::from_timestamp(1_760_000_000, 0).unwrap();
+        let session_only = UsageReading {
+            session: Some(Window { pct: 35, resets_at: Some(now + chrono::Duration::hours(2)) }),
+            week: None,
+            session_limit: SessionLimit::Applies,
+            provider: crate::usage::Provider::Codex,
+            ..Default::default()
+        };
+        let e = entry("Codex", Some(&session_only), true, false, false, now);
+        assert_eq!((e.w, e.wr), (None, None), "no week: unknown, never 0 %");
+        assert_eq!(e.s, Some(35));
     }
 
     #[test]

@@ -549,7 +549,7 @@ seconds and preserves comments and unknown keys when saving.
 | `alert_on` | `permission, question, elicitation` | Which waits alert on the device and tray: `permission`, `question`, `idle`, `elicitation` (MCP input), or `none`. Set on the Hooks page. Other notification types follow `permission`. |
 | `release_repo` | `HermannBjorgvin/Clawdmeter` | GitHub repository used for firmware releases. |
 | `onboarding_done` | unset | `true` after setup is finished or skipped. |
-| `account_labels` | unset | The account cards' names, comma-separated, in the Accounts page's order (Claude folders, then Codex), e.g. `Personal, Work, Dev, Codex`; an account past the list's end shows its folder's name. At most 12 characters show. |
+| `account_labels` | unset | The account cards' names, comma-separated `Name: folder` pairs, e.g. `Personal: ~/.claude, Codex: ~/.codex`. Keyed by folder, so adding or removing an account never moves a name; an account without one shows its folder's name. At most 12 characters show. |
 | `device_layout` | `all` | `all`: on firmware that supports it, every account as a card at once, the one in use marked with a dot. `one`: one account at a time. |
 
 

@@ -924,11 +924,10 @@ impl Engine {
             .settings
             .accounts()
             .take(account_list::LIST_MAX)
-            .enumerate()
-            .map(|(i, (dir, codex))| {
+            .map(|(dir, codex)| {
                 let st = self.accounts.get(dir);
-                let name = match self.settings.account_labels.get(i) {
-                    Some(l) => l.clone(),
+                let name = match self.settings.account_label(dir) {
+                    Some(l) => l.to_owned(),
                     None => account_name(dir, self.home.as_deref()),
                 };
                 account_list::entry(
@@ -963,6 +962,15 @@ impl Engine {
             Some(sent) => *sent != list || now - self.sent_list_at >= LIST_RESEND_SECS,
         };
         due.then_some(list)
+    }
+
+    /// The list has waited twice [`LIST_RESEND_SECS`]: other writes kept
+    /// every tick busy. It goes first then, before the board's five minutes
+    /// without one run out; the write it displaces waits a tick.
+    pub fn list_overdue(&mut self, now: i64) -> bool {
+        self.sent_list.is_some()
+            && now - self.sent_list_at >= 2 * LIST_RESEND_SECS
+            && self.next_list_write(now).is_some()
     }
 
     /// `l` reached the board at `now`.
@@ -1286,7 +1294,7 @@ mod tests {
     // ---- The account list (`{"ma":[…]}`) ----
 
     const FOUR: &str =
-        "config_dirs = ~/p, ~/w, ~/d\ncodex_dirs = ~/.codex\naccount_labels = Personal, Work, Dev, Codex\n";
+        "config_dirs = ~/p, ~/w, ~/d\ncodex_dirs = ~/.codex\naccount_labels = Personal: ~/p, Work: ~/w, Dev: ~/d, Codex: ~/.codex\n";
 
     fn weekly(w: u32, fable: u32) -> UsageReading {
         UsageReading {
@@ -1344,9 +1352,22 @@ mod tests {
     }
 
     #[test]
+    fn labels_follow_their_folder() {
+        // Work removed, a new account added: every name stays on its own card.
+        let mut e = Engine::new(settings(
+            "config_dirs = ~/p, ~/d, ~/new\ncodex_dirs = ~/.codex\naccount_labels = Personal: ~/p, Work: ~/w, Dev: ~/d, Codex: ~/.codex\n",
+        ));
+        e.set_home(PathBuf::from("/h"));
+        e.set_device_multi(true);
+        let names: Vec<String> = e.next_list_write(T0).unwrap().ma.into_iter().map(|x| x.n).collect();
+        assert_eq!(names, ["Personal", "Dev", "~/new", "Codex"]);
+    }
+
+    #[test]
     fn labels_fall_back_to_the_folder() {
-        let mut e =
-            Engine::new(settings("config_dirs = ~/p, ~/a-very-long-folder\naccount_labels = Mine\ncodex_dirs =\n"));
+        let mut e = Engine::new(settings(
+            "config_dirs = ~/p, ~/a-very-long-folder\naccount_labels = Mine: ~/p\ncodex_dirs =\n",
+        ));
         e.set_home(PathBuf::from("/h"));
         e.set_device_multi(true);
         let l = e.next_list_write(T0).unwrap();
@@ -1374,6 +1395,17 @@ mod tests {
         e.on_poll_results(T0 + 70, vec![(PathBuf::from("/h/d"), Ok(weekly(34, 12)))]);
         let l = list(&mut e, T0 + 70).unwrap();
         assert_eq!(l.ma[2].w, Some(34), "a change goes out at once");
+    }
+
+    #[test]
+    fn list_overdue_after_two_minutes() {
+        let mut e = four(true);
+        assert!(!e.list_overdue(T0), "none sent yet: it waits its turn");
+        assert!(list(&mut e, T0).is_some());
+        assert!(!e.list_overdue(T0 + 61), "due, not overdue");
+        assert!(e.list_overdue(T0 + 120), "two minutes: it goes before other writes");
+        e.set_device_multi(false);
+        assert!(!e.list_overdue(T0 + 300), "never to a board without lists");
     }
 
     #[test]

@@ -802,9 +802,17 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         engine.set_device_multi(link.is_some() && device.as_ref().is_some_and(DeviceInfo::takes_account_list));
         // Nothing else goes to the board while an update streams.
         if let Some(l) = link.as_ref().filter(|_| update.is_none()) {
+            // An overdue list takes this tick; the usage write waits for the next.
             let mut wrote = false;
-            if let Some(w) = engine
-                .next_write(now, HostClock { utc_offset_secs: clawdmeter_core::platform::utc_offset_secs(), ..host })
+            let list_first = engine.list_overdue(now);
+            if let Some(w) = (!list_first)
+                .then(|| {
+                    engine.next_write(
+                        now,
+                        HostClock { utc_offset_secs: clawdmeter_core::platform::utc_offset_secs(), ..host },
+                    )
+                })
+                .flatten()
             {
                 let bytes = w.payload.encode(MAX_WRITE);
                 let label = match w.kind {

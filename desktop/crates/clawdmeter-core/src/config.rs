@@ -766,9 +766,10 @@ pub struct Settings {
     /// `None` until it has any.
     pub custom_colors: Option<Palette>,
     /// The account cards' names on the device (`account_labels`, a comma
-    /// list), in [`Settings::accounts`] order; an account past the list's
-    /// end keeps its folder's name.
-    pub account_labels: Vec<String>,
+    /// list of `Label: folder`), by folder, so adding, removing or
+    /// reordering accounts never moves a name; an account with none shows
+    /// its folder's name.
+    pub account_labels: Vec<(PathBuf, String)>,
     /// Whether the device shows every account as a card (`all`, sent as the
     /// account list to firmware that takes it) or one at a time (`one`).
     pub device_layout: DeviceLayout,
@@ -904,6 +905,11 @@ impl Settings {
         self.config_dirs.iter().map(|d| (d, false)).chain(self.codex_dirs.iter().map(|d| (d, true)))
     }
 
+    /// The card name `account_labels` gives `dir`, if any.
+    pub fn account_label(&self, dir: &PathBuf) -> Option<&str> {
+        self.account_labels.iter().find(|(d, _)| d == dir).map(|(_, l)| l.as_str())
+    }
+
     /// The account chosen for the device (`device_account`) as the lists
     /// spell it (`~/b/` names `~/b`), while it's one of them; `None` is
     /// automatic.
@@ -1008,7 +1014,14 @@ impl Settings {
             },
             account_labels: cfg
                 .get("account_labels")
-                .map(|v| v.split(',').map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
+                .map(|v| {
+                    v.split(',')
+                        .filter_map(|pair| pair.split_once(':'))
+                        .map(|(label, dir)| (label.trim(), dir.trim()))
+                        .filter(|(label, dir)| !label.is_empty() && !dir.is_empty())
+                        .map(|(label, dir)| (config_folder(dir, paths), label.to_owned()))
+                        .collect()
+                })
                 .unwrap_or_default(),
             device_layout: cfg.get("device_layout").map(DeviceLayout::parse).unwrap_or_default(),
         }
@@ -1146,7 +1159,15 @@ impl Settings {
             if self.account_labels.is_empty() {
                 cfg.remove("account_labels");
             } else {
-                cfg.set("account_labels", &self.account_labels.join(", "));
+                let dirs: Vec<PathBuf> = self.account_labels.iter().map(|(d, _)| d.clone()).collect();
+                let folders = list(&dirs);
+                let pairs: Vec<String> = self
+                    .account_labels
+                    .iter()
+                    .zip(folders.split(", "))
+                    .map(|((_, label), folder)| format!("{label}: {folder}"))
+                    .collect();
+                cfg.set("account_labels", &pairs.join(", "));
             }
         }
         if current.device_layout != self.device_layout {
@@ -1286,20 +1307,26 @@ mod tests {
 
     #[test]
     fn account_labels_parse_and_round_trip() {
-        assert_eq!(settings("").account_labels, Vec::<String>::new());
-        let s = settings("account_labels = Personal, Work ,Dev,Codex\n");
-        assert_eq!(s.account_labels, vec!["Personal", "Work", "Dev", "Codex"]);
-        assert_eq!(settings("account_labels =\n").account_labels, Vec::<String>::new());
+        let home = |p: &str| PathBuf::from(format!("/home/u/{p}"));
+        assert_eq!(settings("").account_labels, Vec::<(PathBuf, String)>::new());
+        let s = settings("account_labels = Personal: ~/p , Work:~/w,Dev: ~/a b/home, junk, : ~/x, Y:\n");
+        assert_eq!(
+            s.account_labels,
+            vec![(home("p"), "Personal".into()), (home("w"), "Work".into()), (home("a b/home"), "Dev".into())],
+            "label: folder pairs; a pair missing either half is skipped"
+        );
+        assert_eq!(s.account_label(&home("w")), Some("Work"));
+        assert_eq!(s.account_label(&home("other")), None);
 
         // Saving writes the key only when it differs from the file.
         let mut cfg = ConfigFile::parse("# keep\n");
         let mut s = Settings::from_config(&cfg, &paths(), None);
         s.apply_to(&mut cfg, &paths());
         assert!(cfg.get("account_labels").is_none(), "defaults stay out of the file");
-        s.account_labels = vec!["Personal".into(), "Work".into()];
+        s.account_labels = vec![(home("p"), "Personal".into()), (home("w"), "Work".into())];
         s.apply_to(&mut cfg, &paths());
-        assert_eq!(cfg.get("account_labels"), Some("Personal, Work"));
-        assert_eq!(settings(&cfg.render()).account_labels, vec!["Personal", "Work"]);
+        assert_eq!(cfg.get("account_labels"), Some("Personal: ~/p, Work: ~/w"));
+        assert_eq!(settings(&cfg.render()).account_labels, s.account_labels);
         s.account_labels.clear();
         s.apply_to(&mut cfg, &paths());
         assert!(cfg.get("account_labels").is_none());
