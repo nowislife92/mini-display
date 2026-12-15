@@ -27,6 +27,7 @@ static DisplaySleepMode sleep_mode = DISPLAY_SLEEP_OFF;
 static QuietHours quiet_hours = { 0, 0 };
 static uint32_t   quiet_hours_set_ms = 0;
 static bool       computer_linked = false;
+static bool       night_on = false;
 static uint32_t   computer_gone_since_ms = 0;
 
 static void apply_brightness(uint8_t b) {
@@ -58,6 +59,12 @@ void idle_set_quiet_hours(QuietHours q) {
 void idle_set_computer_linked(bool linked) {
     if (computer_linked && !linked) computer_gone_since_ms = millis();
     computer_linked = linked;
+}
+
+void idle_set_night(bool on) { night_on = on; }
+
+bool idle_quiet_for_sound(void) {
+    return quiet_hours_running(quiet_hours, (millis() - quiet_hours_set_ms) / 60000UL);
 }
 
 bool idle_in_quiet_hours(void) {
@@ -114,6 +121,7 @@ void idle_tick(void) {
         computer_linked,
         now - computer_gone_since_ms,
         ota_ui_visible(),
+        night_on,
     };
     const bool want_dark = display_sleep_wanted(&in);
 

@@ -14,6 +14,12 @@ void idle_note_activity(void);
 void idle_set_sleep_mode(DisplaySleepMode mode);
 void idle_set_quiet_hours(QuietHours q);
 void idle_set_computer_linked(bool linked);
+// The night clock is up (board v2): the panel stays lit through every sleep
+// rule (display_sleep.h).
+void idle_set_night(bool on);
+// The quiet hours are running, whatever the display sleep mode: the chimes
+// stay silent (board v2 keeps quiet hours apart from display sleep).
+bool idle_quiet_for_sound(void);
 // The quiet hours are on and running: the panel is dark and the chimes
 // stay silent.
 bool idle_in_quiet_hours(void);

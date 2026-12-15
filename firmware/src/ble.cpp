@@ -560,7 +560,7 @@ void ble_init(void) {
     info_char = svc->createCharacteristic(INFO_CHAR_UUID, NIMBLE_PROPERTY::READ);
     // `ma`: takes the account list (multi_account.h; the app sends it only then).
     char info[168];
-    snprintf(info, sizeof(info), "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d,\"ma\":1}",
+    snprintf(info, sizeof(info), "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d,\"ma\":1,\"v2\":1}",
              CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), (unsigned long)ota_slot_size(), OTA_PROTO_VERSION);
     info_char->setValue((const uint8_t*)info, strlen(info));
 
@@ -751,6 +751,14 @@ void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn) {
     // With its own bytes, so a quick AT then RESEND can't both go out as the
     // last value (see NotifySubscribers).
     if (state == BLE_STATE_CONNECTED && tx_char) tx_char->notify(data, len, conn);
+}
+
+void ble_send_json(const char* json) {
+    if (state == BLE_STATE_CONNECTED && tx_char && json) {
+        tx_char->setValue(json);
+        tx_send_event();
+        Serial.printf("BLE: sent %s\n", json);
+    }
 }
 
 void ble_send_next_account(void) {

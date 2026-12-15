@@ -162,8 +162,29 @@ static void test_an_update_screen_keeps_the_panel_lit(void) {
     TEST_ASSERT_TRUE(display_sleep_wanted(&in));
 }
 
+// The night clock is for looking at in the dark: no rule darkens it.
+static void test_night_keeps_panel_on_without_link(void) {
+    DisplaySleepInputs in = plugged_in(DISPLAY_SLEEP_WITH_COMPUTER);
+    in.computer_linked = false;
+    in.computer_gone_ms = 10 * SLEEP_COMPUTER_GONE_MS;
+    in.night = true;
+    TEST_ASSERT_FALSE(display_sleep_wanted(&in));
+    in = plugged_in(DISPLAY_SLEEP_QUIET_HOURS);
+    in.quiet_hours = true;
+    in.night = true;
+    TEST_ASSERT_FALSE(display_sleep_wanted(&in));
+    in = plugged_in(DISPLAY_SLEEP_OFF);
+    in.idle_timeout_applies = true;
+    in.idle_ms = 10 * IDLE_TIMEOUT_MS;
+    in.night = true;
+    TEST_ASSERT_FALSE(display_sleep_wanted(&in));
+    in.night = false;
+    TEST_ASSERT_TRUE(display_sleep_wanted(&in));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_night_keeps_panel_on_without_link);
     RUN_TEST(test_mode_clamp);
     RUN_TEST(test_quiet_hours_count_down);
     RUN_TEST(test_quiet_hours_repeat_daily);

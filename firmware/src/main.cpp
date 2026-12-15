@@ -31,6 +31,8 @@
 #include "hal/input_hal.h"
 #include "button_action.h"
 #include "multi_account.h"
+#include "board_v2.h"
+#include "board_v2_run.h"
 #include "hal/power_hal.h"
 #include "hal/imu_hal.h"
 #include "hal/sound_hal.h"
@@ -366,10 +368,18 @@ void setup() {
     ui_update_ble_status(ble_get_state(), ble_get_device_name(), ble_get_mac_address());
     ui_update_battery(power_hal_battery_pct(), power_hal_is_charging(), power_hal_is_vbus_in());
     director_init();    // rooms + beats; boots on the meters (home)
+    v2_setup();         // board v2: icon memory, the tap hook (board_v2_run.h)
     clawd_prefs_init();  // the saved device settings, before the app says otherwise
 
     Serial.printf("Dashboard ready (%s, %dx%d) %lu ms after boot, waiting for data on BLE...\n",
         board_caps().name, W, H, (unsigned long)millis());
+    {
+        lv_mem_monitor_t mon;
+        lv_mem_monitor(&mon);
+        Serial.printf("LVGL heap: %u of %u bytes used (%u%%), biggest free block %u\n",
+                      (unsigned)(mon.total_size - mon.free_size), (unsigned)mon.total_size,
+                      (unsigned)mon.used_pct, (unsigned)mon.free_biggest_size);
+    }
 }
 
 static ble_state_t last_ble_state = BLE_STATE_INIT;
@@ -499,7 +509,13 @@ static void button_run_press(ButtonSlot slot, ButtonRun* r, int32_t action, bool
         }
         break;
     case BTN_KIND_BRIGHTNESS:
-        brightness_cycle();
+        v2_brightness();   // the current mode's level (board v2: day or night)
+        break;
+    case BTN_KIND_DESK_CYCLE:
+        v2_desk_cycle();
+        break;
+    case BTN_KIND_HIDE_OR_NIGHT:
+        v2_hide_or_night();
         break;
     case BTN_KIND_NEXT_ACCOUNT:
         // The app picks the account and sends its numbers (and name, `an`).
@@ -636,11 +652,13 @@ void loop() {
         ui_update_ble_status(bs, ble_get_device_name(), ble_get_mac_address());
         if (bs != BLE_STATE_CONNECTED) {   // the list was this link's: back to the usage cards
             account_list_clear();
-            ui_multi_show(nullptr);
+            v2_list_changed();
         }
+        v2_link(bs == BLE_STATE_CONNECTED);
     }
-    // No list for MA_TTL_MS (the official app never sends one): usage cards.
-    if (ui_multi_showing() && !account_list_live(millis())) ui_multi_show(nullptr);
+    // No list for MA_TTL_MS (the official app never sends one), no chats for
+    // 90 s: the screens step back on their own (board_v2_run).
+    v2_tick();
 
     static int  last_pct      = -2;
     static bool last_charging = false;
@@ -661,16 +679,25 @@ void loop() {
     if (ble_has_data()) {
         const char* json = ble_get_data();
         AccountList list;
+        // Board v2's writes (chats, Desk Status, icons, night, brightness) are
+        // writes of their own, routed by their top-level key.
+        const WriteKind v2_kind = v2_classify(json);
         // The account list is a write of its own (`{"ma":[…]}`), never a
         // usage payload: it must not reach parse_json, which would read it
         // as "no data". A panel without room for the cards takes it and
         // keeps the usage cards.
-        if (account_list_parse(json, &list)) {
+        if (v2_kind != W_NONE && v2_kind != W_LIST) {
+            // Only from the link that's up, like the list.
+            bool ok = true;
+            if (ble_get_state() == BLE_STATE_CONNECTED) ok = v2_on_write(v2_kind, json);
+            if (ok) ble_send_ack();
+            else    ble_send_nack();
+        } else if (account_list_parse(json, &list)) {
             // Only from the link that's up: a list that arrived just before
             // a disconnect belonged to the computer that left.
             if (ble_get_state() == BLE_STATE_CONNECTED) {
                 account_list_set(&list, millis());
-                ui_multi_show(account_list_live(millis()));
+                v2_list_changed();
             }
             ble_send_ack();
         } else if (parse_json(json, &usage)) {
@@ -694,13 +721,13 @@ void loop() {
             // 5-hour session limit refilled → ding so the user knows they can
             // use Claude again (no-op on boards without sound). Gated on the
             // app's opt-in `c` (reset_chime); the `chime` serial cmd ignores it.
-            if (session_reset && usage.chime && !idle_in_quiet_hours()) {
+            if (session_reset && usage.chime && v2_sound_ok()) {
                 Serial.println("session reset detected — chime");
                 sound_hal_chime();
             }
             // Claude Code hook fired on the host: the same ding. Not gated on
             // `c`: the app only sets `b` when its alert chime is on.
-            if (usage.beep && !idle_in_quiet_hours()) {
+            if (usage.beep && v2_sound_ok()) {
                 Serial.println("attention — chime");
                 sound_hal_chime();
             }

@@ -27,6 +27,9 @@ void ble_send_dismiss(void);   // TX {"dismiss":true}: the user ended the alert 
 // A firmware-update reply (ota_proto.h) on TX to `conn` (0xFFFF: every subscriber).
 void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn);
 void ble_send_next_account(void); // TX {"next":true}: a button asked for the next account
+// TX any small JSON object (board v2: desk, hide, night, br, need); dropped
+// while no computer is connected.
+void ble_send_json(const char* json);
 void ble_request_refresh(void);
 
 void ble_set_battery_level(int pct);

@@ -38,6 +38,9 @@ bool director_take_dismissed(void);         // an alert ended on the device sinc
 // tapping the aquarium: the face comes up, curious, for a while (a tap on it
 // sends it back); anywhere else it means "show me the meters".
 void director_tap(int x);
+// Board v2: a tap goes here first; true means it was taken (the waiting
+// chats were hidden, or the night clock is up) and the director ignores it.
+void director_set_tap_hook(bool (*hook)(void));
 // While on, the panel is the pairing control (the touch-hold re-pair on
 // boards without a PWR button): a tap on the meters still counts as you
 // being here and dismisses an alert, but Clawd doesn't peek, so the hint

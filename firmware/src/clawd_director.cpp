@@ -5,6 +5,7 @@
 #include "performer.h"
 #include "face.h"
 #include "ui.h"
+#include "ui_v2.h"
 #include "idle.h"
 #include "minimal_mode.h"
 #include "ota_ui.h"
@@ -311,11 +312,15 @@ void director_set_tap_face(bool on) {
     apply_tuning();
 }
 
+static bool (*tap_hook)(void) = nullptr;
+void director_set_tap_hook(bool (*hook)(void)) { tap_hook = hook; }
+
 static void indev_cb(lv_event_t* e) {
     (void)e;
     // The firmware-update screen covers everything and takes every tap: one
     // that allows the update mustn't bring his face up over it or end an alert.
     if (ota_ui_visible()) return;
+    if (tap_hook && tap_hook()) return;
     lv_point_t p = { 0, 0 };
     if (touch_indev) lv_indev_get_point(touch_indev, &p);
     director_tap(p.x);
@@ -666,6 +671,7 @@ static void run_corner(uint32_t now) {
 static void run_home(uint32_t now) {
     if (minimal) return;
     if (idle_is_asleep()) return;                 // nobody's looking
+    if (ui_v2_night_on()) return;                 // the night clock covers the room: no screensaver, no show
     if (joy_pending) {
         if ((uint32_t)(now - joy_at) > clawd_tuning().joy_pending_ms) joy_pending = false;
         else if (mascot_act("jumping happy", 2)) { joy_pending = false; go(B_CORNER); return; }

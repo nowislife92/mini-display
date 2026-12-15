@@ -15,6 +15,14 @@ void ui_update(const UsageData* data);
 // for them (Layout.multi_ok false) keeps the usage cards whatever it gets.
 void ui_multi_show(const AccountList* list);
 bool ui_multi_showing(void);
+// The board v2 screens (ui_v2.h) cover the stock meters, the v1 cards, the
+// title and the status line while they show.
+void ui_stock_cover(bool covered);
+// The header clock's text now ("8:24" + "PM", or "20:24" + ""); false
+// while the app hasn't sent the time.
+bool ui_clock_text(char hm[6], char ampm[3]);
+// The same clock as local wall-clock seconds and its format (12 or 24).
+bool ui_clock_local(int64_t* epoch_local, int* fmt);
 // Pace marker on the Pro/Max usage bars (`pm`, pace.h); redraws the last data.
 void ui_set_pace_marker(bool on);
 void ui_set_reset_time(ResetTimeMode mode);   // countdown, time or both on the reset lines

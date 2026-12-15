@@ -53,9 +53,20 @@ static void test_consumer(void) {
     TEST_ASSERT_FALSE(b.repeat);
 }
 
+static void test_presets_8_and_9_round_trip(void) {
+    TEST_ASSERT_TRUE(button_action_valid(BTN_ACT_DESK_CYCLE));
+    TEST_ASSERT_TRUE(button_action_valid(BTN_ACT_HIDE_OR_NIGHT));
+    TEST_ASSERT_EQUAL_INT(8, BTN_ACT_DESK_CYCLE);
+    TEST_ASSERT_EQUAL_INT(9, BTN_ACT_HIDE_OR_NIGHT);
+    TEST_ASSERT_EQUAL(BTN_KIND_DESK_CYCLE, button_action_decode(8).kind);
+    TEST_ASSERT_EQUAL(BTN_KIND_HIDE_OR_NIGHT, button_action_decode(9).kind);
+    TEST_ASSERT_EQUAL(9, button_action_clamp(9, BTN_ACT_SPACE));
+    TEST_ASSERT_FALSE(button_action_valid(10));
+}
+
 static void test_invalid(void) {
     const int32_t bad[] = {
-        -1, 8, 99, 0xFFFF,
+        -1, 10, 99, 0xFFFF,
         0x10000,                       // keyboard, usage 0
         0x10000 | 0x03,                // keyboard error usage
         0x10000 | 0x74,                // past F24
@@ -101,6 +112,7 @@ static void test_keyboard_report(void) {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_presets);
+    RUN_TEST(test_presets_8_and_9_round_trip);
     RUN_TEST(test_chords);
     RUN_TEST(test_consumer);
     RUN_TEST(test_invalid);

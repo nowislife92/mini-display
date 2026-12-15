@@ -229,6 +229,7 @@ void face_look_at_x(int, uint32_t hold_ms) { f_busy_until = now() + hold_ms + 30
 
 // ─── The situation ───────────────────────────────────────────────────────────
 bool ui_meters_live(void) { return world.meters_live; }
+bool ui_v2_night_on(void) { return false; }   // board v2's night clock: never up here
 void ui_set_alert_text(const char*) {}
 bool idle_is_asleep(void) { return world.asleep; }
 bool ota_ui_visible(void) { return false; }

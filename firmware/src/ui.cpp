@@ -8,6 +8,7 @@
 #include <time.h>
 #include <stdio.h>
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include "logo.h"
 #include "clawd_still.h"
 #include "icons.h"
@@ -19,6 +20,7 @@
 #include "account_line.h"
 #include "reset_time.h"
 #include "multi_account.h"
+#include "ui_v2.h"
 
 // Where everything goes, from the panel's shape (layout.h). Computed once in
 // ui_init() and treated as const for the rest of the program; a new panel
@@ -628,7 +630,13 @@ void ui_set_pair_hint(PairHint hint) {
 
 // The title's font follows the clock format (a 12-hour clock may need a
 // smaller one); hidden where the header has no room for it at all.
+static bool stock_covered = false;   // the v2 screens are up (ui_stock_cover)
+
 static void apply_title_font(void) {
+    if (stock_covered) {
+        lv_obj_add_flag(lbl_title, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
     const int fmt = clock_base_epoch > 0 && clock_fmt == 12 ? 1 : 0;
     const lv_font_t* f = L.title_font[fmt];
     if (!f) {
@@ -833,19 +841,57 @@ static void redraw_multi(void) {
     }
 }
 
+void ui_stock_cover(bool covered) {
+    if (!stock_group || covered == stock_covered) return;
+    stock_covered = covered;
+    if (covered) {
+        lv_obj_add_flag(stock_group, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(multi_group, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(lbl_anim, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        if (multi_on) lv_obj_clear_flag(multi_group, LV_OBJ_FLAG_HIDDEN);
+        else          lv_obj_clear_flag(stock_group, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(lbl_anim, LV_OBJ_FLAG_HIDDEN);
+    }
+    apply_title_font();
+}
+
+bool ui_clock_text(char hm[6], char ampm[3]) {
+    if (clock_base_epoch <= 0) return false;
+    const time_t cur = (time_t)(clock_base_epoch + (lv_tick_get() - clock_base_ms) / 1000);
+    struct tm tmv;
+    gmtime_r(&cur, &tmv);   // the epoch is local wall-clock time already
+    if (clock_fmt == 12) {
+        const int h12 = tmv.tm_hour % 12 == 0 ? 12 : tmv.tm_hour % 12;
+        snprintf(hm, 6, "%d:%02d", h12, tmv.tm_min);
+        snprintf(ampm, 3, "%s", tmv.tm_hour < 12 ? "AM" : "PM");
+    } else {
+        snprintf(hm, 6, "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+        ampm[0] = '\0';
+    }
+    return true;
+}
+
+bool ui_clock_local(int64_t* epoch_local, int* fmt) {
+    if (clock_base_epoch <= 0) return false;
+    *epoch_local = (int64_t)clock_base_epoch + (lv_tick_get() - clock_base_ms) / 1000;
+    *fmt = clock_fmt;
+    return true;
+}
+
 void ui_multi_show(const AccountList* list) {
     if (!multi_group || !stock_group) return;
     if (!L.multi_ok || !list || list->n == 0) {
         if (!multi_on) return;
         multi_on = false;
         lv_obj_add_flag(multi_group, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(stock_group, LV_OBJ_FLAG_HIDDEN);
+        if (!stock_covered) lv_obj_clear_flag(stock_group, LV_OBJ_FLAG_HIDDEN);
         return;
     }
     multi_list = *list;
     multi_on = true;
     lv_obj_add_flag(stock_group, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(multi_group, LV_OBJ_FLAG_HIDDEN);
+    if (!stock_covered) lv_obj_clear_flag(multi_group, LV_OBJ_FLAG_HIDDEN);
     redraw_multi();
 }
 
@@ -920,6 +966,7 @@ static void init_usage_screen(lv_obj_t* scr) {
 
     build_resets_card();
     build_multi_cards();
+    ui_v2_build(scr, usage_group, L);
 
     build_pair_group(usage_container);
 
@@ -941,11 +988,29 @@ static bool alert_active = false;
 static bool idle_blank_shown = false;
 static const char* still_shown = nullptr;   // minimal mode: status word on screen
 
+// Board v2's widgets don't fit LVGL's built-in 64 KB pool beside the rest:
+// a PSRAM board lends it a second pool. Without one the panel keeps the
+// stock screens (and the v1 cards) instead of running out mid-draw.
+// One pool stays under LVGL's largest block (LV_MEM_SIZE, 64 KB here).
+#define V2_POOL_BYTES (60 * 1024)
+static bool add_v2_pool(void) {
+#ifdef BOARD_HAS_PSRAM
+    void* mem = heap_caps_malloc(V2_POOL_BYTES, MALLOC_CAP_SPIRAM);
+    if (mem && lv_mem_add_pool(mem, V2_POOL_BYTES)) return true;
+    if (mem) heap_caps_free(mem);
+#endif
+    return false;
+}
+
 // ======== Public API ========
 
 void ui_init(void) {
     const BoardCaps& caps = board_caps();
     L = layout_compute({ caps.width, caps.height, caps.round_panel });
+    if (L.v2 && !add_v2_pool()) {
+        Serial.println("ui: no PSRAM pool for board v2; the stock screens stay");
+        L.v2 = false;
+    }
 
     lv_obj_t* scr = lv_screen_active();
     themed_bg(scr, TH_BG);
@@ -960,7 +1025,7 @@ void ui_init(void) {
     // Static corner mascot (see clawd_still.h): fallback when the animated
     // one can't get its buffer. Baked art, so it keeps the official orange
     // whatever TH_CLAWD is.
-    if (L.small_icons) init_icon_dsc_rgb565a8(&logo_dsc, CLAWD_STILL_SMALL_W, CLAWD_STILL_SMALL_H, clawd_still_small_data);
+    if (L.small_icons || L.v2) init_icon_dsc_rgb565a8(&logo_dsc, CLAWD_STILL_SMALL_W, CLAWD_STILL_SMALL_H, clawd_still_small_data);
     else               init_icon_dsc_rgb565a8(&logo_dsc, CLAWD_STILL_W, CLAWD_STILL_H, clawd_still_data);
     init_battery_icons();
 
@@ -981,25 +1046,29 @@ void ui_init(void) {
     // Corner mascot in the old logo slot. The still Clawd is shorter than the
     // 80/40 px slot the spark logo used; center it vertically in that slot.
     {
-        const int slot  = L.small_icons ? LOGO_SMALL_HEIGHT : LOGO_HEIGHT;
-        const int art_h = L.small_icons ? CLAWD_STILL_SMALL_H : CLAWD_STILL_H;
-        const int top   = L.logo_y + (slot - art_h) / 2;
-        const int cell  = L.small_icons ? 2 : 3;
+        // Board v2 seats him small in its 64 px header, beside the clock.
+        const bool small = L.small_icons || L.v2;
+        const int slot  = L.v2 ? L.v2_clawd.h : L.small_icons ? LOGO_SMALL_HEIGHT : LOGO_HEIGHT;
+        const int art_h = small ? CLAWD_STILL_SMALL_H : CLAWD_STILL_H;
+        const int top   = (L.v2 ? 0 : L.logo_y) + (slot - art_h) / 2;
+        const int cell  = small ? 2 : 3;
+        const int seat_x = L.v2 ? L.v2_clawd.x : L.logo_x;
+        const int max_feet = L.v2 ? L.v2_row[0].y - 4 : L.card[0].y - 4;
         // His tallest act (jumping happy, the fresh-window joy) rises well
         // above the idle pose. Lower the seat just enough for it to clear the
         // top edge, without sitting on the first panel. Where the layout has
         // no room for that (240 px panels) the mascot swaps in a shorter
         // official act instead of clipping (mascot.cpp).
         const ClawdAnim* jump = clawd_anim("jumping happy");
-        const int feet = jump ? corner_seat_feet(top + art_h, jump->h * cell, L.card[0].y - 4, 2)
+        const int feet = jump ? corner_seat_feet(top + art_h, jump->h * cell, max_feet, 2)
                               : top + art_h;
         // Animated: idles, does acts, and takes walk-off/lurk trips (the
         // trips need PSRAM; without it he stays in his seat).
         // Created after the panels so he walks over the battery.
-        if (!mascot_create(scr, L.logo_x, feet, cell)) {
+        if (!mascot_create(scr, seat_x, feet, cell)) {
             logo_img = lv_image_create(scr);
             lv_image_set_src(logo_img, &logo_dsc);
-            lv_obj_set_pos(logo_img, L.logo_x, top);
+            lv_obj_set_pos(logo_img, seat_x, top);
         }
     }
 
@@ -1011,6 +1080,9 @@ void ui_init(void) {
 
     lv_obj_set_style_text_align(lbl_anim, LV_TEXT_ALIGN_CENTER, 0);
     anim_verb_idx = fitting_verb(0);
+
+    // The night clock and toasts over everything (board v2).
+    ui_v2_build_overlays(scr);
 }
 
 // A Codex account with its reset credits: the second card is the Resets
@@ -1350,6 +1422,7 @@ bool ui_meters_live(void) { return view_state == 2; }
 
 void ui_tick_anim(void) {
     update_view_state();
+    ui_v2_tick();
     if (pair_hint == PAIR_HINT_CLEARED && lv_tick_get() - pair_hint_since >= PAIR_CLEARED_SHOW_MS)
         ui_set_pair_hint(PAIR_HINT_NORMAL);
     const bool still = minimal_mode();   // minimal: nothing moves but the numbers

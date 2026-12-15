@@ -16,6 +16,7 @@
 // While either keeps the panel dark, a touch or a button lights it for a
 // moment (SLEEP_PEEK_MS). A firmware update's screen keeps it lit whatever
 // the mode: its question has to be answered on the board, within seconds.
+// So does the night clock (board v2), which is there to be read in the dark.
 
 enum DisplaySleepMode {
     DISPLAY_SLEEP_OFF           = 0,
@@ -53,6 +54,7 @@ struct DisplaySleepInputs {
     bool     computer_linked;       // the computer holds the BLE link
     uint32_t computer_gone_ms;      // how long the link has been down; unused while linked
     bool     update_on_screen;      // the firmware-update screen is up (ota_ui.h)
+    bool     night;                 // the night clock is up (night.h): it stays lit
 };
 
 // Whether the panel should be dark.
