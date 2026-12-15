@@ -794,6 +794,9 @@ pub struct Settings {
     pub brightness_day: u8,
     /// See `brightness_day`.
     pub brightness_night: u8,
+    /// The quiet hours silence the dings (`quiet_sound`), apart from
+    /// display sleep. Default: on when display sleep follows them.
+    pub quiet_sound: bool,
 }
 
 /// The Desk Status server's address by default.
@@ -1128,6 +1131,10 @@ impl Settings {
             orca_chats: on_off(cfg.get("orca_chats"), true),
             brightness_day: level(cfg.get("brightness_day"), 2),
             brightness_night: level(cfg.get("brightness_night"), 0),
+            quiet_sound: on_off(
+                cfg.get("quiet_sound"),
+                cfg.get("display_sleep").map(DisplaySleep::parse).unwrap_or_default() == DisplaySleep::QuietHours,
+            ),
         }
     }
 
@@ -1304,6 +1311,9 @@ impl Settings {
         }
         if current.brightness_day != self.brightness_day {
             cfg.set("brightness_day", &self.brightness_day.min(3).to_string());
+        }
+        if current.quiet_sound != self.quiet_sound {
+            cfg.set("quiet_sound", oo(self.quiet_sound));
         }
         if current.brightness_night != self.brightness_night {
             cfg.set("brightness_night", &self.brightness_night.min(3).to_string());

@@ -43,6 +43,9 @@ pub struct Entry {
     /// 1 = these are its last numbers, and they're stale.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub st: Option<u8>,
+    /// Where the weekly bar should be by now, % (board v2's pace tick).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub e: Option<u32>,
 }
 
 /// The write itself.
@@ -77,6 +80,7 @@ pub fn entry(
         cx: codex.then_some(1),
         u: in_use.then_some(1),
         st: None,
+        e: None,
     };
     let Some(r) = r else { return e };
     let p = Payload::from_reading(r, now);
@@ -127,6 +131,7 @@ mod tests {
             cx: Some(1),
             u: Some(1),
             st: Some(1),
+            e: Some(100),
         };
         let l = AccountList { ma: vec![e; LIST_MAX] };
         assert!(l.encode().len() <= 500, "{} bytes", l.encode().len());

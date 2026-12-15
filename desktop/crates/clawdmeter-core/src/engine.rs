@@ -7,6 +7,9 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::account_list::{self, AccountList};
+use crate::board_v2::{BoardV2, NightClock, V2Settings, V2Write};
+use crate::desk::DeskView;
+use crate::orca::{RepoBadge, Snapshot};
 use chrono::{DateTime, TimeZone, Utc};
 
 use crate::attention::{Alert, AttentionState};
@@ -133,6 +136,67 @@ pub struct EngineStatus {
     /// order of two values means nothing after a step of the clock). Read
     /// by the tray for `keep_awake = claude`; nothing is polled for it.
     pub claude_work_at: Option<i64>,
+    /// Every account in `account_order`, as the board's rows and the
+    /// Overview show them.
+    pub accounts: Vec<AccountRow>,
+    /// Every waiting Orca chat, oldest first (hidden ones flagged).
+    pub chats: Vec<ChatRow>,
+    /// Desk Status as shown.
+    pub desk: DeskView,
+    /// The board's night clock is up (the computer is locked, or the
+    /// board's own toggle).
+    pub night: bool,
+}
+
+/// One account's row (board v2 and the app's Overview).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountRow {
+    /// Its folder.
+    pub folder: PathBuf,
+    /// Its name (`account_labels`, else the folder's).
+    pub label: String,
+    /// Weekly % (spend % for a spend-capped account); `None` unread.
+    pub pct: Option<u32>,
+    /// Where the bar should be by now (the pace tick).
+    pub expected: Option<u32>,
+    /// When the week resets (unix seconds).
+    pub resets_at: Option<i64>,
+    /// "out in 12h", "on pace", "limit reached".
+    pub runs_out: Option<String>,
+    /// The account the device shows.
+    pub in_use: bool,
+    /// A Codex account.
+    pub codex: bool,
+    /// Its numbers are stale.
+    pub stale: bool,
+}
+
+/// One waiting chat (board v2 and the app).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatRow {
+    /// The episode id (what Hide names).
+    pub episode: String,
+    /// Project.
+    pub project: String,
+    /// Workspace.
+    pub workspace: String,
+    /// Title.
+    pub title: String,
+    /// When it started waiting (unix seconds).
+    pub since: i64,
+    /// Hidden by the owner.
+    pub hidden: bool,
+}
+
+/// A write to the board, of any kind ([`Engine::next_outgoing`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outgoing {
+    /// The usage payload.
+    Usage(Box<Write>),
+    /// The account list.
+    List(AccountList),
+    /// A board v2 write.
+    V2(V2Write),
 }
 
 /// Where a Claude account's main meter stood at its last answer, and how
@@ -211,6 +275,13 @@ pub struct Engine {
     /// The account list the board last got, and when.
     sent_list: Option<AccountList>,
     sent_list_at: i64,
+    /// Board v2: chats, Desk Status, night clock, brightness, icons.
+    v2: BoardV2,
+    /// The board's own night-clock toggle, until the next lock or unlock.
+    board_night: Option<bool>,
+    /// The last write was the usage payload (it doesn't take two ticks in
+    /// a row while something else waits).
+    last_out_usage: bool,
     fresh_poll: bool,
     logged_out: bool,
     last_write: Option<i64>,
@@ -299,6 +370,9 @@ impl Engine {
             device_multi: false,
             sent_list: None,
             sent_list_at: 0,
+            v2: BoardV2::default(),
+            board_night: None,
+            last_out_usage: false,
             fresh_poll: false,
             logged_out: false,
             last_write: None,
@@ -354,7 +428,8 @@ impl Engine {
     /// The quiet hours the device counts down to (`qs`/`qe`), when display
     /// sleep goes by them.
     fn quiet_hours(&self) -> Option<QuietHours> {
-        (self.settings.display_sleep == DisplaySleep::QuietHours).then_some(self.settings.quiet_hours)
+        (self.settings.display_sleep == DisplaySleep::QuietHours || self.settings.quiet_sound)
+            .then_some(self.settings.quiet_hours)
     }
 
     /// Apply re-read settings (the config is re-read every few seconds).
@@ -478,6 +553,9 @@ impl Engine {
         self.sent_tf = None;
         self.sent_clock_on = None;
         self.sent_list = None;
+        let v2 = self.v2.enabled;
+        self.v2.on_connected(v2);
+        self.last_out_usage = false;
         // A fresh poll still waiting for its write goes out as one.
         let resend = !self.fresh_poll;
         if self.active.is_some() || self.logged_out {
@@ -917,27 +995,51 @@ impl Engine {
         }
     }
 
-    /// Every account's card, in [`Settings::accounts`] order (at most
-    /// [`account_list::LIST_MAX`]).
+    /// The accounts the board lists: the first [`account_list::LIST_MAX`]
+    /// in `account_order`, with the one in use always among them (it takes
+    /// the last place when it would fall past it).
+    fn board_accounts(&self) -> Vec<(&PathBuf, bool)> {
+        let ordered = self.settings.accounts_in_order();
+        let mut shown: Vec<(&PathBuf, bool)> = ordered.iter().take(account_list::LIST_MAX).copied().collect();
+        if let Some(active) = self.active.as_ref() {
+            if !shown.iter().any(|(d, _)| *d == active) {
+                if let Some(a) = ordered.iter().find(|(d, _)| *d == active) {
+                    shown.pop();
+                    shown.push(*a);
+                }
+            }
+        }
+        shown
+    }
+
+    fn label_for(&self, dir: &PathBuf) -> String {
+        match self.settings.account_label(dir) {
+            Some(l) => l.to_owned(),
+            None => account_name(dir, self.home.as_deref()),
+        }
+    }
+
+    /// Every account's card, in `account_order` (at most
+    /// [`account_list::LIST_MAX`]), with the pace tick (`e`).
     fn account_list(&self, now: i64) -> AccountList {
         let ma = self
-            .settings
-            .accounts()
-            .take(account_list::LIST_MAX)
+            .board_accounts()
+            .into_iter()
             .map(|(dir, codex)| {
                 let st = self.accounts.get(dir);
-                let name = match self.settings.account_label(dir) {
-                    Some(l) => l.to_owned(),
-                    None => account_name(dir, self.home.as_deref()),
-                };
-                account_list::entry(
-                    &name,
-                    st.and_then(|a| a.last.as_ref()),
+                let last = st.and_then(|a| a.last.as_ref());
+                let mut e = account_list::entry(
+                    &self.label_for(dir),
+                    last,
                     codex,
                     self.active.as_ref() == Some(dir),
                     st.is_some_and(|a| a.is_stale(now)),
                     utc(now),
-                )
+                );
+                if e.w.is_some() {
+                    e.e = last.and_then(|r| r.week.as_ref()).and_then(|w| crate::runs_out::expected_pct(w, utc(now)));
+                }
+                e
             })
             .collect();
         AccountList { ma }
@@ -977,6 +1079,210 @@ impl Engine {
     pub fn mark_list_written(&mut self, now: i64, l: &AccountList) {
         self.sent_list = Some(l.clone());
         self.sent_list_at = now;
+    }
+
+    // ---- Board v2 ----
+
+    /// Whether the board on this connection takes v2 writes (`"v2":1` in its
+    /// INFO, read fresh on each connection). Going either way starts its
+    /// writes over.
+    pub fn set_device_v2(&mut self, enabled: bool) {
+        if enabled != self.v2.enabled {
+            self.v2.on_connected(enabled);
+        }
+    }
+
+    /// The v2 side, for the daemon's icon fetches.
+    pub fn v2(&self) -> &BoardV2 {
+        &self.v2
+    }
+
+    fn v2_settings(&self) -> V2Settings {
+        V2Settings {
+            orca_chats: self.settings.orca_chats,
+            desk_status: self.settings.desk_status,
+            night_clock: self.settings.night_clock,
+            night_style: self.settings.night_style.code(),
+            night_signals: self.settings.night_signals,
+            brightness: (self.settings.brightness_day, self.settings.brightness_night),
+            ding: self.settings.alert_chime,
+        }
+    }
+
+    /// The quiet hours are running now (no ding).
+    fn quiet_now(&self, now: i64, utc_offset_secs: i64) -> bool {
+        self.quiet_hours().is_some_and(|q| {
+            let (begins_in, ends_in) = quiet_countdown(q, utc(now), utc_offset_secs);
+            ends_in < begins_in
+        })
+    }
+
+    /// An Orca poll's answer (`Failed` changes nothing).
+    pub fn on_orca(&mut self, snapshot: Snapshot, now: i64, utc_offset_secs: i64) {
+        self.v2.tracker.update(snapshot, now);
+        let quiet = self.quiet_now(now, utc_offset_secs);
+        let s = self.v2_settings();
+        self.v2.note_ding(now, quiet, &s);
+    }
+
+    /// Time passing for the waiting chats (they go 90 s after Orca's last answer).
+    pub fn orca_tick(&mut self, now: i64) {
+        self.v2.tracker.tick(now);
+    }
+
+    /// Orca's repos (project names, colours, icon sources).
+    pub fn set_repos(&mut self, repos: Vec<RepoBadge>) {
+        self.v2.set_repos(repos);
+    }
+
+    /// A project's icon, made by the app.
+    pub fn set_board_icon(&mut self, repo_id: &str, bytes: Vec<u8>) {
+        self.v2.set_icon(repo_id, bytes);
+    }
+
+    /// The board asked for an icon (`{"need":key}`).
+    pub fn icon_needed(&mut self, key: &str) {
+        self.v2.icon_needed(key);
+    }
+
+    /// The owner hid these chats (on the board or in the app).
+    pub fn hide_chats(&mut self, episodes: &[String]) {
+        self.v2.tracker.hide(episodes);
+    }
+
+    /// Desk Status as the app shows it.
+    pub fn set_desk(&mut self, view: DeskView) {
+        self.v2.set_desk(view);
+    }
+
+    /// The computer locked or unlocked. A change ends the board's own toggle.
+    pub fn set_locked(&mut self, locked: bool) {
+        if locked != self.v2.locked() {
+            self.board_night = None;
+        }
+        self.v2.set_locked(locked);
+    }
+
+    /// The computer woke (or unlocked): say the night clock again.
+    pub fn resend_night(&mut self) {
+        self.v2.resend_night();
+    }
+
+    /// The board's own toggle (`{"night":1|0}`), until the next lock or unlock.
+    pub fn board_night(&mut self, on: bool) {
+        self.board_night = Some(on);
+    }
+
+    fn night_shown(&self) -> bool {
+        self.board_night.unwrap_or(self.settings.night_clock && self.v2.locked())
+    }
+
+    fn night_clock(&self, now: i64, host: HostClock) -> NightClock {
+        let twelve = match self.settings.clock {
+            ClockMode::H12 => true,
+            ClockMode::H24 => false,
+            ClockMode::Off | ClockMode::Auto => host.prefers_12h,
+        };
+        NightClock {
+            epoch: now,
+            utc_offset_min: (host.utc_offset_secs / 60) as i32,
+            hour_format: if twelve { 12 } else { 24 },
+            style: self.settings.night_style.code(),
+            signals: self.settings.night_signals,
+        }
+    }
+
+    /// The next write to the board, of any kind, one per tick:
+    /// 1. urgent v2 writes (the night clock changing, chats going away, Desk
+    ///    Status changing);
+    /// 2. an account list that has waited too long;
+    /// 3. the usage payload, unless it went last tick and something else waits;
+    /// 4. the chats, the account list, brightness;
+    /// 5. icon chunks, only when nothing else is due.
+    ///
+    /// Call [`Engine::mark_outgoing`] after a successful write.
+    pub fn next_outgoing(&mut self, now: i64, host: HostClock) -> Option<Outgoing> {
+        let s = self.v2_settings();
+        if let Some(w) = self.v2.next_urgent(&s, self.night_clock(now, host)) {
+            return Some(Outgoing::V2(w));
+        }
+        if self.list_overdue(now) {
+            if let Some(l) = self.next_list_write(now) {
+                return Some(Outgoing::List(l));
+            }
+        }
+        let others_wait = self.v2.next_chats(now, &s).is_some()
+            || self.next_list_write(now).is_some()
+            || self.v2.next_bright(&s).is_some();
+        if !(self.last_out_usage && others_wait) {
+            if let Some(w) = self.next_write(now, host) {
+                return Some(Outgoing::Usage(Box::new(w)));
+            }
+        }
+        if let Some(w) = self.v2.next_chats(now, &s) {
+            return Some(Outgoing::V2(w));
+        }
+        if let Some(l) = self.next_list_write(now) {
+            return Some(Outgoing::List(l));
+        }
+        if let Some(w) = self.v2.next_bright(&s) {
+            return Some(Outgoing::V2(w));
+        }
+        if let Some(w) = self.next_write(now, host) {
+            return Some(Outgoing::Usage(Box::new(w)));
+        }
+        self.v2.next_icon().map(Outgoing::V2)
+    }
+
+    /// `o` from [`Engine::next_outgoing`] reached the board.
+    pub fn mark_outgoing(&mut self, now: i64, o: &Outgoing) {
+        self.last_out_usage = matches!(o, Outgoing::Usage(_));
+        match o {
+            Outgoing::Usage(w) => self.mark_written(now, w),
+            Outgoing::List(l) => self.mark_list_written(now, l),
+            Outgoing::V2(w) => self.v2.mark_written(now, w),
+        }
+    }
+
+    fn account_rows(&self, now: i64) -> Vec<AccountRow> {
+        self.settings
+            .accounts_in_order()
+            .into_iter()
+            .map(|(dir, codex)| {
+                let st = self.accounts.get(dir);
+                let last = st.and_then(|a| a.last.as_ref());
+                let e = account_list::entry(&self.label_for(dir), last, codex, false, false, utc(now));
+                let week = last.and_then(|r| r.week.as_ref()).filter(|_| e.w.is_some());
+                AccountRow {
+                    folder: dir.clone(),
+                    label: self.label_for(dir),
+                    pct: e.w,
+                    expected: week.and_then(|w| crate::runs_out::expected_pct(w, utc(now))),
+                    resets_at: week.and_then(|w| w.resets_at).map(|t| t.timestamp()),
+                    runs_out: week.and_then(|w| crate::runs_out::runs_out(w, utc(now))).map(crate::runs_out::label),
+                    in_use: self.active.as_ref() == Some(dir),
+                    codex,
+                    stale: st.is_some_and(|a| a.is_stale(now)),
+                }
+            })
+            .collect()
+    }
+
+    fn chat_rows(&self) -> Vec<ChatRow> {
+        let visible: Vec<&str> = self.v2.tracker.visible().iter().map(|w| w.id.as_str()).collect();
+        self.v2
+            .tracker
+            .all()
+            .iter()
+            .map(|w| ChatRow {
+                episode: w.id.clone(),
+                project: w.chat.project.clone(),
+                workspace: w.chat.workspace.clone(),
+                title: w.chat.title.clone(),
+                since: w.since,
+                hidden: !visible.contains(&w.id.as_str()),
+            })
+            .collect()
     }
 
     /// The next write, if one is due. Call [`Engine::mark_written`] after a
@@ -1100,7 +1406,12 @@ impl Engine {
         };
 
         let att = self.attention.fields(self.settings.alert_chime);
-        if att.beep {
+        // Board v2: a hook question and a new waiting chat share one ding,
+        // and none rings under the night clock.
+        let beep = att.beep
+            && !(self.v2.enabled && self.night_shown())
+            && !(self.v2.enabled && self.settings.orca_chats && !self.v2.tracker.hook_alert_rings(now));
+        if beep {
             payload.b = Some(1);
         }
         payload.m = att.message;
@@ -1249,6 +1560,10 @@ impl Engine {
                 .active
                 .as_ref()
                 .is_some_and(|a| self.in_flight.contains(a) || self.codex_in_flight.contains(a)),
+            accounts: self.account_rows(now),
+            chats: self.chat_rows(),
+            desk: self.v2.desk_view(),
+            night: self.night_shown(),
         }
     }
 }
@@ -2903,5 +3218,228 @@ mod tests {
         fresh.restore_blocks(&blocks, T0 + 500);
         assert_eq!(fresh.begin_codex_poll(T0 + 500), None, "restored");
         assert_eq!(fresh.begin_codex_poll(T0 + 2100), Some(vec![cx]));
+    }
+
+    // ---- Board v2: the one scheduler (`next_outgoing`) ----
+
+    use crate::board_v2::V2Kind;
+    use crate::orca::OrcaChat;
+
+    fn out(e: &mut Engine, now: i64) -> Option<Outgoing> {
+        let o = e.next_outgoing(now, HostClock::default())?;
+        e.mark_outgoing(now, &o);
+        Some(o)
+    }
+
+    fn kind(o: &Outgoing) -> &'static str {
+        match o {
+            Outgoing::Usage(_) => "usage",
+            Outgoing::List(_) => "list",
+            Outgoing::V2(w) => match w.kind {
+                V2Kind::Chats => "wc",
+                V2Kind::Desk => "dk",
+                V2Kind::Night => "nc",
+                V2Kind::Bright => "br",
+                V2Kind::Icon => "ic",
+            },
+        }
+    }
+
+    fn q_alert() -> Alert {
+        Alert { message: "Q?".into(), session: "s9".into(), kind: AlertKind::Question, at: SystemTime::now() }
+    }
+
+    fn orca(session: &str) -> OrcaChat {
+        OrcaChat {
+            session: session.into(),
+            title: "T".into(),
+            project: "P".into(),
+            workspace: "w".into(),
+            agent: "claude".into(),
+            repo_id: "r".into(),
+        }
+    }
+
+    /// Drain everything due at `now`, in order.
+    fn drain(e: &mut Engine, now: i64) -> Vec<&'static str> {
+        let mut seen = Vec::new();
+        while let Some(o) = out(e, now) {
+            seen.push(kind(&o));
+            assert!(seen.len() < 60, "runaway: {seen:?}");
+        }
+        seen
+    }
+
+    #[test]
+    fn v2_needs_info_flag() {
+        let mut e = four(true);
+        let seen = drain(&mut e, T0);
+        assert!(seen.iter().all(|k| matches!(*k, "usage" | "list")), "{seen:?}");
+        e.set_device_v2(true);
+        let seen = drain(&mut e, T0 + 1);
+        assert!(
+            seen.contains(&"nc") && seen.contains(&"dk") && seen.contains(&"wc") && seen.contains(&"br"),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn v2_flag_is_per_connection() {
+        let mut e = four(true);
+        e.set_device_v2(true);
+        drain(&mut e, T0);
+        // Reconnect to a stock board: INFO without v2.
+        e.on_connected();
+        e.set_device_v2(false);
+        let seen = drain(&mut e, T0 + 1);
+        assert!(seen.iter().all(|k| matches!(*k, "usage" | "list")), "{seen:?}");
+    }
+
+    #[test]
+    fn night_and_clear_beat_usage() {
+        let mut e = four(true);
+        e.set_device_v2(true);
+        drain(&mut e, T0);
+        e.on_attention(Some(q_alert()), &HashMap::new());
+        e.set_locked(true);
+        assert_eq!(kind(&out(&mut e, T0 + 1).unwrap()), "nc", "the night clock goes before the alert");
+        assert_eq!(kind(&out(&mut e, T0 + 1).unwrap()), "usage");
+    }
+
+    #[test]
+    fn list_refresh_bounded_under_load() {
+        let mut e = four(true);
+        e.set_device_v2(true);
+        let first = drain(&mut e, T0);
+        assert!(first.contains(&"list"), "the first list goes at once: {first:?}");
+        // Constant usage traffic: an event every tick.
+        let mut last_list = T0;
+        for t in 1..400 {
+            let now = T0 + t;
+            e.on_hook_event(&ev(now, "UserPromptSubmit"), now);
+            if let Some(o) = out(&mut e, now) {
+                if kind(&o) == "list" {
+                    assert!(now - last_list <= 2 * LIST_RESEND_SECS + 1, "list waited {} s", now - last_list);
+                    last_list = now;
+                }
+            }
+        }
+        assert!(last_list > T0, "the list kept going out");
+    }
+
+    #[test]
+    fn hook_alert_suppressed_while_orca_waiting() {
+        let mut e = Engine::new(settings("alert_chime = on\n"));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        e.set_device_v2(true);
+        drain(&mut e, T0);
+        e.on_orca(Snapshot::Ok(vec![orca("a")]), T0 + 10, 0);
+        let mut seen_d = false;
+        for _ in 0..5 {
+            if let Some(Outgoing::V2(w)) = out(&mut e, T0 + 10) {
+                if w.kind == V2Kind::Chats {
+                    seen_d = serde_json::from_slice::<serde_json::Value>(&w.bytes).unwrap()["wc"]["d"] == 1;
+                }
+            }
+        }
+        assert!(seen_d, "the chat rang");
+        e.on_attention(Some(q_alert()), &HashMap::new());
+        let w = e.next_write(T0 + 12, HostClock::default()).unwrap();
+        assert_eq!(w.payload.b, None, "the hook's question shares that ding");
+        e.mark_written(T0 + 12, &w);
+    }
+
+    #[test]
+    fn sounds_share_one_gate() {
+        let mut e = Engine::new(settings("alert_chime = on\nnight_clock = on\n"));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        e.set_device_v2(true);
+        drain(&mut e, T0);
+        e.set_locked(true);
+        e.on_attention(Some(q_alert()), &HashMap::new());
+        let w = e.next_write(T0 + 1, HostClock::default()).unwrap();
+        assert_eq!(w.payload.b, None, "no ding under the night clock");
+        e.on_orca(Snapshot::Ok(vec![orca("a")]), T0 + 2, 0);
+        drain(&mut e, T0 + 2);
+        let Outgoing::V2(w) = e.next_outgoing(T0 + 40, HostClock::default()).unwrap() else { panic!() };
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&w.bytes).unwrap()["wc"]["d"], 0);
+        // Quiet hours (23:00–07:00), at 01:00 UTC.
+        let mut q = Engine::new(settings("alert_chime = on\nquiet_sound = on\n"));
+        q.set_device_v2(true);
+        let one_am = 1_765_760_400; // 2025-12-15 01:00 UTC
+        q.on_orca(Snapshot::Ok(vec![orca("a")]), one_am, 0);
+        let Some(Outgoing::V2(w)) = std::iter::from_fn(|| out(&mut q, one_am)).find(|o| kind(o) == "wc") else {
+            panic!()
+        };
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&w.bytes).unwrap()["wc"]["d"], 0);
+    }
+
+    #[test]
+    fn manual_night_holds_until_transition() {
+        let mut e = Engine::new(settings(""));
+        e.set_locked(false);
+        e.board_night(true);
+        assert!(e.status(T0).night);
+        e.set_locked(false);
+        assert!(e.status(T0).night, "a repeat keeps the board's toggle");
+        e.set_locked(true);
+        assert!(e.status(T0).night);
+        e.board_night(false);
+        e.set_locked(false);
+        assert!(!e.status(T0).night, "unlock: the lock's rule again");
+    }
+
+    #[test]
+    fn nc_sent_on_connect_and_wake() {
+        let mut e = Engine::new(settings(""));
+        e.set_device_v2(true);
+        assert_eq!(drain(&mut e, T0).first(), Some(&"nc"), "on connect");
+        e.resend_night();
+        assert_eq!(drain(&mut e, T0 + 5).first(), Some(&"nc"), "on wake");
+        e.on_connected();
+        assert_eq!(drain(&mut e, T0 + 9).first(), Some(&"nc"), "on reconnect");
+    }
+
+    #[test]
+    fn account_rows_in_order_with_runs_out() {
+        let mut e = Engine::new(settings(&format!("{FOUR}account_order = ~/w, ~/p\n")));
+        e.set_home(PathBuf::from("/h"));
+        e.on_poll_results(
+            T0,
+            vec![(PathBuf::from("/h/p"), Ok(weekly(91, 74))), (PathBuf::from("/h/w"), Ok(weekly(89, 82)))],
+        );
+        let rows = e.status(T0).accounts;
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["Work", "Personal", "Dev", "Codex"]);
+        assert_eq!(rows[0].pct, Some(89));
+        assert!(rows[0].expected.is_some());
+        assert!(rows[0].runs_out.is_some());
+        assert_eq!(rows[2].pct, None, "Dev unread: no number");
+    }
+
+    #[test]
+    fn fifth_account_in_use_reaches_board() {
+        let mut e = Engine::new(settings(
+            "config_dirs = ~/a, ~/b, ~/c, ~/d, ~/e\naccount_order = ~/a, ~/b, ~/c, ~/d\ndevice_account = ~/e\n",
+        ));
+        e.set_home(PathBuf::from("/h"));
+        e.set_device_multi(true);
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/e"), Ok(weekly(50, 0)))]);
+        let l = e.next_list_write(T0).unwrap();
+        assert_eq!(l.ma.len(), 4);
+        assert_eq!(l.ma[3].n, "~/e");
+        assert_eq!(l.ma[3].u, Some(1));
+    }
+
+    #[test]
+    fn icons_only_when_idle() {
+        let mut e = four(true);
+        e.set_device_v2(true);
+        e.set_repos(vec![RepoBadge { id: "r".into(), project: "P".into(), badge_color: None, icon: None }]);
+        e.on_orca(Snapshot::Ok(vec![orca("a")]), T0, 0);
+        e.set_board_icon("r", vec![1; crate::icon::ICON_BYTES]);
+        let seen = drain(&mut e, T0);
+        let first_icon = seen.iter().position(|k| *k == "ic").expect("icons went");
+        assert!(seen[first_icon..].iter().all(|k| *k == "ic"), "icons last: {seen:?}");
     }
 }

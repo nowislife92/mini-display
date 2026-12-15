@@ -28,6 +28,7 @@ pub mod account_list;
 pub mod attention;
 pub mod autostart;
 pub mod backoff;
+pub mod board_v2;
 pub mod buttons;
 pub mod cadence;
 pub mod codex;
