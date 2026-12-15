@@ -32,6 +32,9 @@ struct AccountList {
 // usage payload, bad JSON) is false and leaves *out alone.
 bool account_list_parse(const char* json, AccountList* out);
 
+// Whether `json` is a list write (account_list_parse would take it).
+bool account_list_is_list(const char* json);
+
 // Keep `l` as the live list, stamped at now_ms.
 void account_list_set(const AccountList* l, uint32_t now_ms);
 

@@ -744,7 +744,8 @@ static void build_multi_cards(void) {
         lv_obj_set_style_text_font(c.label, L.multi_label_font, 0);
         themed_text(c.label, TH_TEXT);
         lv_label_set_long_mode(c.label, LV_LABEL_LONG_DOT);
-        lv_obj_set_width(c.label, L.multi_label_w - 14);
+        // One line: without a fixed height LONG_DOT would wrap onto the reset line.
+        lv_obj_set_size(c.label, L.multi_label_w - 14, lv_font_get_line_height(L.multi_label_font));
         lv_obj_set_pos(c.label, 0, (top_row - lv_font_get_line_height(L.multi_label_font)) / 2);
         lv_label_set_text(c.label, "");
 
@@ -1398,6 +1399,7 @@ void ui_tick_anim(void) {
         if (!idle_blank_shown) {
             lv_label_set_text(lbl_anim, "");
             idle_blank_shown = true;
+            frozen_shown = nullptr;   // the next state word is drawn, even the one shown before
         }
         return;
     }

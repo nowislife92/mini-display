@@ -39,6 +39,15 @@ static void test_session_window_parsed(void) {
     TEST_ASSERT_EQUAL_INT16(120, l.e[0].session_reset_mins);
 }
 
+static void test_spaced_json_is_a_list(void) {
+    AccountList l = {};
+    TEST_ASSERT_TRUE(account_list_parse("{ \"ma\" : [ { \"n\" : \"P\" , \"w\" : 5 } ] }", &l));
+    TEST_ASSERT_EQUAL_UINT8(1, l.n);
+    TEST_ASSERT_EQUAL_INT16(5, l.e[0].weekly_pct);
+    TEST_ASSERT_TRUE(account_list_is_list("{ \"ma\" : [ ] }"));
+    TEST_ASSERT_FALSE(account_list_is_list("{\"ok\":true,\"m\":\"ma\"}"));
+}
+
 static void test_non_list_json_is_not_a_list(void) {
     AccountList l = {};
     l.n = 7;
@@ -101,6 +110,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_parses_three_claude_and_codex);
     RUN_TEST(test_session_window_parsed);
+    RUN_TEST(test_spaced_json_is_a_list);
     RUN_TEST(test_non_list_json_is_not_a_list);
     RUN_TEST(test_missing_w_is_unknown);
     RUN_TEST(test_label_truncated_ascii);

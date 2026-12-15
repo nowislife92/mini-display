@@ -25,6 +25,8 @@ static void copy_label(char* dst, const char* src) {
 }
 
 bool account_list_parse(const char* json, AccountList* out) {
+    // Most writes are usage payloads: turn them away before decoding.
+    if (!json || !strstr(json, "\"ma\"")) return false;
     // Not named doc: the app's keys_match_firmware_parser test
     // reads the usage payload's keys from every variable named doc.
     JsonDocument parsed;
@@ -47,6 +49,11 @@ bool account_list_parse(const char* json, AccountList* out) {
     }
     *out = l;
     return true;
+}
+
+bool account_list_is_list(const char* json) {
+    AccountList scratch;
+    return account_list_parse(json, &scratch);
 }
 
 void account_list_set(const AccountList* l, uint32_t now_ms) {

@@ -665,9 +665,13 @@ void loop() {
         // usage payload: it must not reach parse_json, which would read it
         // as "no data". A panel without room for the cards takes it and
         // keeps the usage cards.
-        if (strstr(json, "\"ma\":[") && account_list_parse(json, &list)) {
-            account_list_set(&list, millis());
-            ui_multi_show(account_list_live(millis()));
+        if (account_list_parse(json, &list)) {
+            // Only from the link that's up: a list that arrived just before
+            // a disconnect belonged to the computer that left.
+            if (ble_get_state() == BLE_STATE_CONNECTED) {
+                account_list_set(&list, millis());
+                ui_multi_show(account_list_live(millis()));
+            }
             ble_send_ack();
         } else if (parse_json(json, &usage)) {
             // Fast + slow clock bookkeeping: rate sample (replays skipped),
