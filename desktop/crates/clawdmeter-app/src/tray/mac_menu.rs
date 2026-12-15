@@ -547,12 +547,15 @@ pub fn glyph_rgba(connected: bool, waiting: bool) -> Vec<u8> {
     const PX: u32 = 36;
     let outline = if connected { "1" } else { "0.4" };
     let (cut, dot) = if waiting {
-        (r#"<circle cx="14.5" cy="3.5" r="4.6" fill="black"/>"#, r#"<circle cx="14.5" cy="3.5" r="3" fill="black"/>"#)
+        (
+            r#"<circle cx="14.25" cy="4.25" r="4" fill="black"/>"#,
+            r#"<circle cx="14.25" cy="4.25" r="2.6" fill="black"/>"#,
+        )
     } else {
         ("", "")
     };
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{PX}" height="{PX}" viewBox="0 0 18 18"><defs><mask id="m"><rect width="18" height="18" fill="white"/>{cut}</mask></defs><rect x="2.25" y="3.25" width="13.5" height="12" rx="3" fill="none" stroke="black" stroke-width="1.5" opacity="{outline}" mask="url(#m)"/>{dot}</svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{PX}" height="{PX}" viewBox="0 0 18 18"><defs><mask id="m"><rect width="18" height="18" fill="white"/>{cut}</mask></defs><rect x="3.25" y="4.25" width="11.5" height="10" rx="2.5" fill="none" stroke="black" stroke-width="1.4" opacity="{outline}" mask="url(#m)"/>{dot}</svg>"#
     );
     let mut rgba = vec![0u8; (PX * PX * 4) as usize];
     let Ok(tree) = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default()) else { return rgba };
