@@ -49,6 +49,10 @@ pub struct DeviceInfo {
     /// 1 = it takes the account list (`{"ma":[…]}`); stock firmware has none.
     #[serde(rename = "ma", default)]
     pub multi_accounts: u32,
+    /// 1 = board v2: it takes the chats, Desk Status, night clock,
+    /// brightness and icon writes.
+    #[serde(rename = "v2", default)]
+    pub board_v2: u32,
 }
 
 impl DeviceInfo {
@@ -60,6 +64,11 @@ impl DeviceInfo {
     /// It draws one card per account from the account list.
     pub fn takes_account_list(&self) -> bool {
         self.multi_accounts == 1
+    }
+
+    /// It takes board v2's writes.
+    pub fn takes_v2(&self) -> bool {
+        self.board_v2 == 1
     }
 
     /// It takes updates over Bluetooth, in a protocol this app speaks.
@@ -271,6 +280,14 @@ mod tests {
         let stock = DeviceInfo::parse(br#"{"env":"x","ver":"v2.8.0","ota":1,"otav":1}"#).unwrap();
         assert_eq!(stock.multi_accounts, 0);
         assert!(!stock.takes_account_list());
+    }
+
+    #[test]
+    fn device_info_reads_v2() {
+        let i = DeviceInfo::parse(br#"{"env":"x","ver":"v2.8.0","ota":1,"otav":1,"ma":1,"v2":1}"#).unwrap();
+        assert!(i.takes_v2());
+        let v1 = DeviceInfo::parse(br#"{"env":"x","ver":"v2.8.0","ota":1,"otav":1,"ma":1}"#).unwrap();
+        assert!(!v1.takes_v2());
     }
 
     #[test]

@@ -11,6 +11,7 @@
 
 pub mod art;
 pub mod board_icon;
+pub mod board_v2_run;
 pub mod boards;
 pub mod chime;
 pub mod daemon;

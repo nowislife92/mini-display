@@ -16,8 +16,9 @@ use clawdmeter_ble::{
 };
 use clawdmeter_core::attention::AttentionInbox;
 use clawdmeter_core::backoff;
+use clawdmeter_core::board_v2::V2Kind;
 use clawdmeter_core::codex::{self, CodexCache};
-use clawdmeter_core::engine::PollPlan;
+use clawdmeter_core::engine::{Outgoing, PollPlan};
 use clawdmeter_core::events::EventTail;
 use clawdmeter_core::platform::AppearanceWatch;
 use clawdmeter_core::probe;
@@ -74,6 +75,10 @@ pub enum Command {
     UpdateFirmware(FirmwareRequest),
     /// Stop the update in progress.
     CancelFirmwareUpdate,
+    /// Switch Desk Status (the app's switcher).
+    SetDesk(clawdmeter_core::desk::Desk),
+    /// Hide waiting chats (episode ids), from the app.
+    HideChats(Vec<String>),
     /// Stop the daemon thread.
     Shutdown,
 }
@@ -449,6 +454,9 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     engine.set_claude_found(claude.is_some());
     note_missing_folders(&paths, &mut engine);
 
+    // Board v2: Orca's chats, Desk Status, icons, the lock.
+    let mut v2 = crate::board_v2_run::V2Runner::new(&paths.home);
+
     let mut link: Option<DeviceLink> = None;
     let mut device_events: Option<DeviceEvents> = None;
     let mut connecting: Option<JoinHandle<ConnectResult>> = None;
@@ -523,6 +531,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         }
                     });
                 }
+                Ok(Command::SetDesk(d)) => {
+                    log::info!("desk status from the app: {}", d.word());
+                    v2.desk_set(d);
+                }
+                Ok(Command::HideChats(ids)) => engine.hide_chats(&ids),
                 Ok(Command::CancelFirmwareUpdate) => {
                     if let Some(u) = &update {
                         log::info!("firmware update: cancelling");
@@ -555,6 +568,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         }
         for ev in tail.poll() {
             log::debug!("hook {:?} {}", ev.kind, ev.session);
+            v2.on_hook(&ev);
             engine.on_hook_event(&ev, now);
         }
         engine.set_hooks_installed(tail.exists());
@@ -588,6 +602,33 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     DeviceEvent::Ack => {
                         acked_at.get_or_insert(now);
                     }
+                    DeviceEvent::DeskCycle => {
+                        let d = v2.desk_cycle();
+                        log::info!("desk status from the board: {}", d.word());
+                    }
+                    DeviceEvent::Hide(ids) => {
+                        log::info!("chats hidden on the board: {}", ids.join(", "));
+                        engine.hide_chats(&ids);
+                    }
+                    DeviceEvent::NightToggle(on) => {
+                        log::info!("night clock {} on the board", if on { "on" } else { "off" });
+                        engine.board_night(on);
+                    }
+                    DeviceEvent::Brightness { night, level } => {
+                        log::info!("{} brightness {level} on the board", if night { "night" } else { "day" });
+                        let saved = crate::ui::settings::write_settings(&paths, move |s, _| {
+                            if night {
+                                s.brightness_night = level;
+                            } else {
+                                s.brightness_day = level;
+                            }
+                        });
+                        match saved {
+                            Ok(()) => reload_settings(&paths, &mut engine, &mut claude),
+                            Err(e) => log::warn!("couldn't save the board's brightness: {e}"),
+                        }
+                    }
+                    DeviceEvent::NeedIcon(key) => engine.icon_needed(&key),
                 }
             }
         }
@@ -797,37 +838,45 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             _ => {}
         }
 
+        // ---- board v2: chats, Desk Status, icons, the lock ----
+        let utc_offset = clawdmeter_core::platform::utc_offset_secs();
+        v2.tick(&mut engine, now, utc_offset).await;
+
         // ---- write ----
-        // The account list goes only to a connected board whose INFO takes it.
+        // The account list and board v2's writes go only to a connected board
+        // whose INFO (read on this connection) takes them.
         engine.set_device_multi(link.is_some() && device.as_ref().is_some_and(DeviceInfo::takes_account_list));
-        // Nothing else goes to the board while an update streams.
+        engine.set_device_v2(link.is_some() && device.as_ref().is_some_and(DeviceInfo::takes_v2));
+        // Nothing else goes to the board while an update streams. One write a
+        // tick: the board holds one at a time.
         if let Some(l) = link.as_ref().filter(|_| update.is_none()) {
-            // An overdue list takes this tick; the usage write waits for the next.
-            let mut wrote = false;
-            let list_first = engine.list_overdue(now);
-            if let Some(w) = (!list_first)
-                .then(|| {
-                    engine.next_write(
-                        now,
-                        HostClock { utc_offset_secs: clawdmeter_core::platform::utc_offset_secs(), ..host },
-                    )
-                })
-                .flatten()
-            {
-                let bytes = w.payload.encode(MAX_WRITE);
-                let label = match w.kind {
-                    WriteKind::Poll => "Sending",
-                    WriteKind::Heartbeat => "Heartbeat",
-                    WriteKind::Attention => "Attention",
-                    WriteKind::Event => "Event",
-                    WriteKind::NoData => "No data",
+            let host = HostClock { utc_offset_secs: utc_offset, ..host };
+            if let Some(o) = engine.next_outgoing(now, host) {
+                let (bytes, label) = match &o {
+                    Outgoing::Usage(w) => (
+                        w.payload.encode(MAX_WRITE),
+                        match w.kind {
+                            WriteKind::Poll => "Sending",
+                            WriteKind::Heartbeat => "Heartbeat",
+                            WriteKind::Attention => "Attention",
+                            WriteKind::Event => "Event",
+                            WriteKind::NoData => "No data",
+                        },
+                    ),
+                    Outgoing::List(list) => (list.encode(), "Accounts"),
+                    Outgoing::V2(w) => (w.bytes.clone(), v2_label(w.kind)),
                 };
-                log::info!("{label}: {}", String::from_utf8_lossy(&bytes));
-                wrote = true;
+                if label == "Icon" {
+                    log::debug!("{label}: {} bytes", bytes.len());
+                } else {
+                    log::info!("{label}: {}", String::from_utf8_lossy(&bytes));
+                }
                 match l.write(&bytes).await {
                     Ok(()) => {
-                        engine.mark_written(now, &w);
-                        last_write_at = Some(now);
+                        engine.mark_outgoing(now, &o);
+                        if matches!(o, Outgoing::Usage(_)) {
+                            last_write_at = Some(now);
+                        }
                     }
                     Err(e) => {
                         log::warn!("write failed: {e}");
@@ -837,20 +886,6 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                             device = None;
                             link_state = LinkState::Searching;
                             reconnect.retry_in(now, 2);
-                        }
-                    }
-                }
-            }
-            // The board holds one write at a time: the list waits for a tick
-            // with nothing else to send.
-            if !wrote {
-                if let Some(list) = link.as_ref().and(engine.next_list_write(now)) {
-                    let bytes = list.encode();
-                    log::info!("Accounts: {}", String::from_utf8_lossy(&bytes));
-                    if let Some(l) = link.as_ref() {
-                        match l.write(&bytes).await {
-                            Ok(()) => engine.mark_list_written(now, &list),
-                            Err(e) => log::warn!("account list write failed: {e}"),
                         }
                     }
                 }
@@ -866,6 +901,17 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             firmware_update: firmware_update.clone(),
             firmware_update_id,
         });
+    }
+}
+
+/// The log's name for a board v2 write.
+fn v2_label(kind: V2Kind) -> &'static str {
+    match kind {
+        V2Kind::Chats => "Chats",
+        V2Kind::Desk => "Desk",
+        V2Kind::Night => "Night",
+        V2Kind::Bright => "Brightness",
+        V2Kind::Icon => "Icon",
     }
 }
 
@@ -983,6 +1029,34 @@ pub fn once(paths: &Paths) -> i32 {
     if let Some(list) = engine.next_list_write(now) {
         println!("{}", String::from_utf8_lossy(&list.encode()));
     }
+    // What a board v2 would also get (read-only: Orca's lists and a Desk
+    // Status GET; icons are left out).
+    let offset = clawdmeter_core::platform::utc_offset_secs();
+    if let Some(cli) = clawdmeter_core::orca::find_orca(&paths.home) {
+        engine.on_orca(clawdmeter_core::orca::poll_agents(&cli), now, offset);
+        if let Ok(repos) = clawdmeter_core::orca::poll_repos(&cli) {
+            engine.set_repos(repos);
+        }
+    }
+    if engine.settings().desk_status {
+        let url = engine.settings().desk_url.clone();
+        engine.set_desk(match clawdmeter_core::desk::get_state(&url, clawdmeter_core::desk::DESK_TIMEOUT) {
+            Ok(Some(d)) => clawdmeter_core::desk::DeskView::Known(d),
+            _ => clawdmeter_core::desk::DeskView::Unknown,
+        });
+    }
+    engine.set_locked(crate::board_v2_run::screen_locked());
+    engine.set_device_v2(true);
+    for _ in 0..20 {
+        let Some(o) = engine.next_outgoing(now, host) else { break };
+        if let Outgoing::V2(w) = &o {
+            if w.kind == V2Kind::Icon {
+                break;
+            }
+            println!("{}", String::from_utf8_lossy(&w.bytes));
+        }
+        engine.mark_outgoing(now, &o);
+    }
     if ok {
         0
     } else {
@@ -1002,6 +1076,7 @@ mod tests {
             ota_slot: 1,
             ota_proto: 1,
             multi_accounts: 0,
+            board_v2: 0,
         }
     }
 

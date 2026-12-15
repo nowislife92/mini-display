@@ -147,6 +147,46 @@ pub struct AccountError {
     pub retrying: bool,
 }
 
+/// One account's row (board v2's rows, the Overview, the dropdown).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRowSnap {
+    /// Its folder (what rename and reorder save under).
+    pub folder: String,
+    /// Its name.
+    pub label: String,
+    /// Weekly % (spend %), `None` unread.
+    pub pct: Option<u32>,
+    /// The pace tick, %.
+    pub expected: Option<u32>,
+    /// When the week resets (unix seconds).
+    pub resets_at: Option<i64>,
+    /// "out in 12h", "on pace", "limit reached".
+    pub runs_out: Option<String>,
+    /// The account the board shows.
+    pub in_use: bool,
+    /// Codex.
+    pub codex: bool,
+    /// Stale numbers.
+    pub stale: bool,
+}
+
+/// One waiting Orca chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSnap {
+    /// The episode id (what Hide sends).
+    pub episode: String,
+    /// Project.
+    pub project: String,
+    /// Workspace.
+    pub workspace: String,
+    /// Title.
+    pub title: String,
+    /// When it started waiting (unix seconds).
+    pub since: i64,
+    /// Hidden by the owner.
+    pub hidden: bool,
+}
+
 /// The window-facing view of [`Status`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StatusSnapshot {
@@ -256,6 +296,24 @@ pub struct StatusSnapshot {
     /// A firmware update over Bluetooth, running or just finished.
     #[serde(default)]
     pub firmware_update: Option<UpdateSnapshot>,
+    /// Every account, in `account_order` (board v2).
+    #[serde(default)]
+    pub accounts: Vec<AccountRowSnap>,
+    /// Every waiting Orca chat, oldest first.
+    #[serde(default)]
+    pub chats: Vec<ChatSnap>,
+    /// Desk Status shown: `here`, `phone`, `away`, or `None` (unknown).
+    #[serde(default)]
+    pub desk: Option<String>,
+    /// A change asked for, not confirmed yet.
+    #[serde(default)]
+    pub desk_pending: bool,
+    /// The last change failed.
+    #[serde(default)]
+    pub desk_failed: bool,
+    /// The board's night clock is up.
+    #[serde(default)]
+    pub night: bool,
 }
 
 impl StatusSnapshot {
@@ -327,6 +385,37 @@ impl StatusSnapshot {
             device_ota: s.device.as_ref().map(clawdmeter_ble::DeviceInfo::can_update),
             device_ota_slot: s.device.as_ref().map(|d| d.ota_slot),
             firmware_update: s.firmware_update.as_ref().map(|u| UpdateSnapshot::from_update(s.firmware_update_id, u)),
+            accounts: e
+                .accounts
+                .iter()
+                .map(|a| AccountRowSnap {
+                    folder: a.folder.display().to_string(),
+                    label: a.label.clone(),
+                    pct: a.pct,
+                    expected: a.expected,
+                    resets_at: a.resets_at,
+                    runs_out: a.runs_out.clone(),
+                    in_use: a.in_use,
+                    codex: a.codex,
+                    stale: a.stale,
+                })
+                .collect(),
+            chats: e
+                .chats
+                .iter()
+                .map(|c| ChatSnap {
+                    episode: c.episode.clone(),
+                    project: c.project.clone(),
+                    workspace: c.workspace.clone(),
+                    title: c.title.clone(),
+                    since: c.since,
+                    hidden: c.hidden,
+                })
+                .collect(),
+            desk: e.desk.shown().map(|d| d.word().to_owned()),
+            desk_pending: matches!(e.desk, clawdmeter_core::desk::DeskView::Pending(_)),
+            desk_failed: matches!(e.desk, clawdmeter_core::desk::DeskView::Failed(_)),
+            night: e.night,
         }
     }
 
@@ -446,6 +535,10 @@ pub enum AppCommand {
     FirmwareUpdate,
     /// Stop that update.
     CancelFirmwareUpdate,
+    /// Switch Desk Status (`here`, `phone` or `away`).
+    SetDesk(String),
+    /// Hide a waiting chat (its episode id) on the board and in the app.
+    HideChat(String),
     /// Stop the daemon and exit.
     Quit,
 }
@@ -462,6 +555,8 @@ impl AppCommand {
             AppCommand::SettingsChanged => "settings-changed".into(),
             AppCommand::FirmwareUpdate => "firmware-update".into(),
             AppCommand::CancelFirmwareUpdate => "cancel-firmware-update".into(),
+            AppCommand::SetDesk(d) => format!("desk {d}"),
+            AppCommand::HideChat(id) => format!("hide-chat {id}"),
             AppCommand::Quit => "quit".into(),
         }
     }
@@ -478,6 +573,12 @@ impl AppCommand {
             ("settings-changed", None) => AppCommand::SettingsChanged,
             ("firmware-update", None) => AppCommand::FirmwareUpdate,
             ("cancel-firmware-update", None) => AppCommand::CancelFirmwareUpdate,
+            ("desk", Some(d)) if clawdmeter_core::desk::Desk::parse(d).is_some() => {
+                AppCommand::SetDesk(d.to_ascii_lowercase())
+            }
+            ("hide-chat", Some(id)) if id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                AppCommand::HideChat(id.to_owned())
+            }
             ("quit", None) => AppCommand::Quit,
             _ => return None,
         })
@@ -800,6 +901,8 @@ mod tests {
             AppCommand::SettingsChanged,
             AppCommand::FirmwareUpdate,
             AppCommand::CancelFirmwareUpdate,
+            AppCommand::SetDesk("phone".into()),
+            AppCommand::HideChat("a1b2c3d4".into()),
             AppCommand::Quit,
         ];
         for c in &cmds {
@@ -808,6 +911,8 @@ mod tests {
         }
         assert_eq!(AppCommand::decode("open nowhere"), None);
         assert_eq!(AppCommand::decode("rm -rf"), None);
+        assert_eq!(AppCommand::decode("desk lunch"), None);
+        assert_eq!(AppCommand::decode("hide-chat ../../x"), None);
         assert_eq!(take_commands(&paths), cmds.to_vec());
         assert!(take_commands(&paths).is_empty());
         let _ = fs::remove_dir_all(dir);

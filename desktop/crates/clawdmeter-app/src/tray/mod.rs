@@ -845,6 +845,12 @@ impl TrayApp {
                 ),
             },
             AppCommand::CancelFirmwareUpdate => self.send(Command::CancelFirmwareUpdate),
+            AppCommand::SetDesk(d) => {
+                if let Some(d) = clawdmeter_core::desk::Desk::parse(&d) {
+                    self.send(Command::SetDesk(d));
+                }
+            }
+            AppCommand::HideChat(id) => self.send(Command::HideChats(vec![id])),
             AppCommand::Quit => return false,
         }
         true

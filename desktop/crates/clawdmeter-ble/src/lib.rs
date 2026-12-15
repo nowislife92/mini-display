@@ -401,7 +401,7 @@ pub fn pinned_address() -> Option<String> {
 }
 
 /// What the device asks or tells the app through its notifications.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceEvent {
     /// REQ: it has no data yet and wants a payload.
     Refresh,
@@ -413,6 +413,21 @@ pub enum DeviceEvent {
     /// TX `{"ack":true}`: a payload parsed on the board (sent after the
     /// board has taken it, so a freshly updated image is kept).
     Ack,
+    /// Board v2, TX `{"desk":"cycle"}`: switch Desk Status to the next state.
+    DeskCycle,
+    /// Board v2, TX `{"hide":[ids]}`: the owner hid these chats on the board.
+    Hide(Vec<String>),
+    /// Board v2, TX `{"night":1|0}`: the owner turned the night clock on or off.
+    NightToggle(bool),
+    /// Board v2, TX `{"br":{"m":"d"|"n","l":0..3}}`: a brightness level changed on the board.
+    Brightness {
+        /// The night clock's level (else the day's).
+        night: bool,
+        /// The level, 0–3.
+        level: u8,
+    },
+    /// Board v2, TX `{"need":key}`: the board lacks this icon.
+    NeedIcon(String),
 }
 
 /// The device's events, in order.
@@ -427,6 +442,9 @@ pub fn device_event(uuid: Uuid, value: &[u8]) -> Option<DeviceEvent> {
     if uuid != TX_UUID {
         return None;
     }
+    if let Some(ev) = v2_event(value) {
+        return Some(ev);
+    }
     let text: String = std::str::from_utf8(value).ok()?.chars().filter(|c| !c.is_whitespace()).collect();
     if text.contains("\"dismiss\":true") {
         Some(DeviceEvent::Dismissed)
@@ -435,6 +453,40 @@ pub fn device_event(uuid: Uuid, value: &[u8]) -> Option<DeviceEvent> {
     } else {
         text.contains("\"ack\":true").then_some(DeviceEvent::Ack)
     }
+}
+
+/// Board v2's TX messages, parsed as JSON (anything malformed is nothing).
+fn v2_event(value: &[u8]) -> Option<DeviceEvent> {
+    let v: serde_json::Value = serde_json::from_slice(value).ok()?;
+    let o = v.as_object()?;
+    if o.get("desk").and_then(|d| d.as_str()) == Some("cycle") {
+        return Some(DeviceEvent::DeskCycle);
+    }
+    if let Some(ids) = o.get("hide").and_then(|h| h.as_array()) {
+        let ids: Vec<String> = ids
+            .iter()
+            .filter_map(|i| i.as_str())
+            .filter(|i| i.len() == 8 && i.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_owned)
+            .collect();
+        return (!ids.is_empty()).then_some(DeviceEvent::Hide(ids));
+    }
+    if let Some(n) = o.get("night").and_then(serde_json::Value::as_u64) {
+        return (n <= 1).then_some(DeviceEvent::NightToggle(n == 1));
+    }
+    if let Some(br) = o.get("br").and_then(|b| b.as_object()) {
+        let night = match br.get("m").and_then(|m| m.as_str())? {
+            "n" => true,
+            "d" => false,
+            _ => return None,
+        };
+        let level = br.get("l").and_then(serde_json::Value::as_u64).filter(|l| *l <= 3)? as u8;
+        return Some(DeviceEvent::Brightness { night, level });
+    }
+    if let Some(k) = o.get("need").and_then(|k| k.as_str()) {
+        return (k.len() == 6 && k.bytes().all(|b| b.is_ascii_hexdigit())).then(|| DeviceEvent::NeedIcon(k.to_owned()));
+    }
+    None
 }
 
 /// An open GATT link.
@@ -1299,6 +1351,35 @@ mod tests {
         assert_eq!(device_event(TX_UUID, br#"{ "dismiss": true }"#), Some(DeviceEvent::Dismissed));
         assert_eq!(device_event(TX_UUID, br#"{"next":true}"#), Some(DeviceEvent::NextAccount));
         assert_eq!(device_event(TX_UUID, br#"{"ack":true}"#), Some(DeviceEvent::Ack));
+    }
+
+    #[test]
+    fn device_events_parse_new_tx() {
+        assert_eq!(device_event(TX_UUID, br#"{"desk":"cycle"}"#), Some(DeviceEvent::DeskCycle));
+        assert_eq!(
+            device_event(TX_UUID, br#"{"hide":["a1b2c3d4","b1b2c3d4"]}"#),
+            Some(DeviceEvent::Hide(vec!["a1b2c3d4".into(), "b1b2c3d4".into()]))
+        );
+        assert_eq!(device_event(TX_UUID, br#"{"night":1}"#), Some(DeviceEvent::NightToggle(true)));
+        assert_eq!(device_event(TX_UUID, br#"{"night":0}"#), Some(DeviceEvent::NightToggle(false)));
+        assert_eq!(
+            device_event(TX_UUID, br#"{"br":{"m":"n","l":2}}"#),
+            Some(DeviceEvent::Brightness { night: true, level: 2 })
+        );
+        assert_eq!(device_event(TX_UUID, br#"{"need":"3f9a1c"}"#), Some(DeviceEvent::NeedIcon("3f9a1c".into())));
+        // Malformed: nothing.
+        for bad in [
+            &br#"{"desk":"up"}"#[..],
+            br#"{"hide":["zz"]}"#,
+            br#"{"hide":[]}"#,
+            br#"{"night":7}"#,
+            br#"{"br":{"m":"x","l":1}}"#,
+            br#"{"br":{"m":"d","l":9}}"#,
+            br#"{"need":"xyz"}"#,
+            br#"{"desk":"cycle""#,
+        ] {
+            assert_eq!(device_event(TX_UUID, bad), None, "{}", String::from_utf8_lossy(bad));
+        }
         assert_eq!(device_event(TX_UUID, br#"{"err":true}"#), None);
         assert_eq!(device_event(TX_UUID, &[0xff, 0xfe]), None);
         assert_eq!(device_event(RX_UUID, br#"{"dismiss":true}"#), None);
