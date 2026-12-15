@@ -20,7 +20,7 @@ use super::widgets::{
 };
 use super::{command, live_status, not_running_text, Navigate, REFRESH};
 use crate::art::TrayState;
-use crate::ipc::{AppCommand, StatusSnapshot};
+use crate::ipc::{AccountRowSnap, AppCommand, ChatSnap, StatusSnapshot};
 use crate::{ago, tilde, Page};
 
 /// The overview page.
@@ -48,6 +48,11 @@ pub struct OverviewView {
     account_menu_focus: FocusHandle,
     /// The dots after "Searching" in the header.
     dots: Entity<Dots>,
+    /// Board v2: every account on the board (`device_layout = all`), so the
+    /// page shows them all as rows, and the waiting chats above them.
+    board_rows: bool,
+    /// The Desk Status switcher (`desk_status`).
+    desk_status: bool,
 }
 
 impl EventEmitter<Navigate> for OverviewView {}
@@ -74,6 +79,8 @@ impl OverviewView {
             account_menu_open: false,
             account_menu_focus: cx.focus_handle(),
             dots: cx.new(Dots::new),
+            board_rows: false,
+            desk_status: false,
         };
         v.reload(clawdmeter_core::unix_now());
         v
@@ -88,6 +95,8 @@ impl OverviewView {
             self.account_menu_open &= self.accounts.len() > 1;
             self.device_account = s.chosen_account().cloned();
             self.skipped_firmware = s.skipped_firmware;
+            self.board_rows = s.device_layout == clawdmeter_core::config::DeviceLayout::All;
+            self.desk_status = s.desk_status;
         }
         if let Some(at) = self.refreshing {
             if self.snap.as_ref().is_none_or(|s| refresh_settled(s, at, now)) {
@@ -489,8 +498,29 @@ impl Render for OverviewView {
         } else {
             div().child(title)
         };
-        let refresh = self.snap.as_ref().map(|s| self.refresh_control(&t, s, now, cx));
-        let several = self.accounts.len() > 1;
+        // Board v2: the accounts as rows, the waiting chats above them, and
+        // Desk Status in the header's corner.
+        let v2 = self.board_rows && self.snap.as_ref().is_some_and(|s| s.accounts.len() > 1);
+        let waiting = self.snap.as_ref().map_or(0, |s| s.chats.iter().filter(|c| !c.hidden).count());
+        let sub = match self.snap.as_ref().filter(|_| v2) {
+            Some(s) => match s.accounts.iter().find(|a| a.in_use) {
+                Some(a) => format!("{} is in use · board shows all accounts", a.label),
+                None => "The board shows all accounts".into(),
+            },
+            None => sub,
+        };
+        let tone = if v2 && waiting > 0 { Tone::Accent } else { tone };
+        let title = if v2 && waiting > 0 {
+            div().text_color(t.accent).child(if waiting == 1 {
+                "1 chat waiting".to_owned()
+            } else {
+                format!("{waiting} chats waiting")
+            })
+        } else {
+            title
+        };
+        let refresh = self.snap.as_ref().filter(|_| !v2).map(|s| self.refresh_control(&t, s, now, cx));
+        let several = self.accounts.len() > 1 && !v2;
         // The top right: the refresh button, its note before it. With
         // several accounts the account drop-down comes first and the note
         // goes under them both. Either way that side gives way (the note or
@@ -551,6 +581,12 @@ impl Render for OverviewView {
         // the column about 1 % of the shortfall: a pixel or so, enough to
         // cut the last letters of the account line while the refresh note
         // had room.
+        let controls = if v2 && self.desk_status {
+            let s = self.snap.as_ref().expect("v2 has a snapshot");
+            div().flex_shrink_0().child(self.desk_switcher(&t, s, cx))
+        } else {
+            controls
+        };
         let controls = controls.map(|mut d| {
             d.style().flex_shrink = Some(10_000.);
             d
@@ -652,7 +688,27 @@ impl Render for OverviewView {
             return page.child(foot);
         };
 
-        if s.codex {
+        if v2 {
+            let chats: Vec<ChatSnap> = s.chats.iter().filter(|c| !c.hidden).cloned().collect();
+            if !chats.is_empty() {
+                page = page.child(section(&t, "Waiting on you")).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .children(chats.into_iter().map(|c| self.chat_card(&t, c, now, cx))),
+                );
+                page = page.child(section(&t, "Usage"));
+            }
+            let compact = waiting > 0;
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(if compact { 8. } else { 10. }))
+                    .children(s.accounts.iter().map(|a| account_row(&t, a, now, compact))),
+            );
+        } else if s.codex {
             // A Codex account (never spend-capped), as the device draws it:
             // its main meter (the 5-hour window, else the week) is "Codex";
             // the second card is the week with a 5-hour window, else the
@@ -728,7 +784,216 @@ impl Render for OverviewView {
     }
 }
 
+/// The board's salmon bar fill and pace tick (CodexBar style).
+const BAR_FILL: u32 = 0xC87D62;
+const PACE_TICK: u32 = 0xF94B4A;
+/// Desk Status colours: fill, text.
+pub fn desk_colors(word: &str) -> (u32, u32) {
+    match word {
+        "here" => (0x0055FF, 0xFFFFFF),
+        "phone" => (0xFFC400, 0x0F1115),
+        "away" => (0xCC0000, 0xFFFFFF),
+        _ => (0x555555, 0xFFFFFF),
+    }
+}
+
+/// A small caps heading over a group.
+fn section(t: &Theme, label: &'static str) -> impl IntoElement {
+    div()
+        .mt(px(4.))
+        .text_size(px(12.))
+        .font_family(FONT_BODY)
+        .text_color(if label == "Waiting on you" { t.accent } else { t.mute })
+        .child(label.to_uppercase())
+}
+
+/// A bar with the pace tick, as the board draws it.
+pub fn pace_bar(t: &Theme, pct: Option<u32>, expected: Option<u32>, h: f32) -> gpui::Div {
+    let frac = pct.unwrap_or(0).min(100) as f32 / 100.;
+    let tick = expected.filter(|_| pct.is_some()).map(|e| {
+        div()
+            .absolute()
+            .top(px(-3.))
+            .left(relative(e.min(100) as f32 / 100.))
+            .ml(px(-2.))
+            .w(px(4.))
+            .h(px(h + 6.))
+            .border_l_1()
+            .border_r_1()
+            .border_color(t.panel)
+            .bg(rgb(PACE_TICK))
+    });
+    div()
+        .relative()
+        .h(px(h))
+        .w_full()
+        .rounded(px(h / 2.))
+        .bg(t.track)
+        .child(div().h_full().w(relative(frac)).rounded(px(h / 2.)).bg(rgb(BAR_FILL)))
+        .children(tick)
+}
+
+/// One account's row: name (a dot on the one in use), its reset and
+/// run-out line unless `compact`, the bar with the pace tick, the %.
+fn account_row(t: &Theme, a: &AccountRowSnap, now: i64, compact: bool) -> impl IntoElement {
+    let value = a.pct.map_or_else(|| "--".to_owned(), |p| format!("{p}%"));
+    let line = match (&a.runs_out, a.pct) {
+        (_, None) => "Waiting for usage".to_owned(),
+        (Some(r), _) => format!("{} / {r}", reset_text(a.resets_at, now, "---")),
+        (None, _) => reset_text(a.resets_at, now, "---"),
+    };
+    let name = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_size(px(if compact { 15. } else { 17. }))
+        .text_color(t.text)
+        .child(a.label.clone())
+        .when(a.in_use, |d| d.child(div().size(px(7.)).rounded_full().bg(t.accent)));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .px(px(18.))
+        .py(px(if compact { 10. } else { 14. }))
+        .rounded(px(R_M))
+        .bg(t.panel)
+        .font_family(FONT_BODY)
+        .when(a.stale, |d| d.opacity(0.6))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(name)
+                .when(!compact, |d| d.child(div().text_size(px(12.)).text_color(t.mute).child(line))),
+        )
+        .child(div().w(px(250.)).flex_shrink_0().child(pace_bar(t, a.pct, a.expected, 10.)))
+        .child(
+            div()
+                .w(px(76.))
+                .flex_shrink_0()
+                .text_right()
+                .text_size(px(if compact { 18. } else { 24. }))
+                .text_color(if a.pct.is_some() { t.text } else { t.mute })
+                .child(value),
+        )
+}
+
+/// "just now", "2 min", "1 h 5 min".
+fn waited(secs: i64) -> String {
+    let m = secs.max(0) / 60;
+    match m {
+        0 => "just now".into(),
+        1..=59 => format!("{m} min"),
+        _ => format!("{} h {} min", m / 60, m % 60),
+    }
+}
+
 impl OverviewView {
+    /// Here / Phone / Away, as the Desk Status page switches it (it tells the
+    /// PM chat too). The state being asked for is lit and dimmed until
+    /// Desk Status agrees; unavailable when the server doesn't answer.
+    fn desk_switcher(&self, t: &Theme, s: &StatusSnapshot, _cx: &mut Context<Self>) -> impl IntoElement {
+        let current = s.desk.clone();
+        let pending = s.desk_pending;
+        let note = if s.desk.is_none() {
+            "Desk Status unavailable"
+        } else if s.desk_failed {
+            "That didn't go through"
+        } else {
+            "Also tells your PM chat"
+        };
+        let mut seg = div().flex().p(px(2.)).gap(px(2.)).rounded(px(8.)).bg(t.panel).border_1().border_color(t.line);
+        for (word, label) in [("here", "Here"), ("phone", "Phone"), ("away", "Away")] {
+            let on = current.as_deref() == Some(word);
+            let (fill, ink) = desk_colors(word);
+            let paths = self.paths.clone();
+            let enabled = current.is_some() && !on && !pending;
+            seg = seg.child(
+                div()
+                    .id(SharedString::from(format!("desk-{word}")))
+                    .debug_selector(move || format!("desk-{word}"))
+                    .px(px(12.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .text_size(px(13.))
+                    .when(on, |d| d.bg(rgb(fill)).text_color(rgb(ink)).when(pending, |d| d.opacity(0.55)))
+                    .when(!on, |d| d.text_color(if current.is_some() { t.dim } else { t.mute }))
+                    .when(enabled, |d| {
+                        d.cursor_pointer()
+                            .on_click(move |_, _, _| super::command(&paths, AppCommand::SetDesk(word.into())))
+                    })
+                    .child(label),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(6.))
+            .child(seg)
+            .child(div().text_size(px(11.)).text_color(if s.desk_failed { t.bad } else { t.mute }).child(note))
+    }
+
+    /// One waiting chat: its project's badge, where it is and how long it
+    /// has waited, its title, and Hide (here and on the board).
+    fn chat_card(&self, t: &Theme, c: ChatSnap, now: i64, _cx: &mut Context<Self>) -> impl IntoElement {
+        let paths = self.paths.clone();
+        let episode = c.episode.clone();
+        let mut meta = c.project.clone();
+        if !c.workspace.is_empty() && c.workspace != c.project {
+            meta.push_str(&format!(" / {}", c.workspace));
+        }
+        meta.push_str(&format!(" / waiting {}", waited(now - c.since)));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .px(px(16.))
+            .py(px(12.))
+            .rounded(px(R_M))
+            .bg(t.panel)
+            .border_1()
+            .border_color(t.accent)
+            .font_family(FONT_BODY)
+            .child(
+                div()
+                    .size(px(28.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .bg(t.selected)
+                    .text_size(px(12.))
+                    .text_color(t.text)
+                    .child(clawdmeter_core::orca::initials(&c.project)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(one_line(div().text_size(px(12.)).text_color(t.mute), meta))
+                    .child(one_line(
+                        div().text_size(px(17.)).text_color(t.text),
+                        if c.title.is_empty() { "Waiting".to_owned() } else { c.title.clone() },
+                    )),
+            )
+            .child(button(
+                t,
+                SharedString::from(format!("hide-{}", c.episode)),
+                "Hide",
+                ButtonKind::Normal,
+                true,
+                move |_, _, _| super::command(&paths, AppCommand::HideChat(episode.clone())),
+            ))
+    }
+
     /// The refresh icon at the top right, with a quiet note when a press
     /// can't check right away.
     /// The refresh button and the note that goes with it (checking, how long

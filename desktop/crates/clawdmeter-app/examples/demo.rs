@@ -169,6 +169,8 @@ struct FakeUsage {
     fable: Option<u32>,
     week_pct: Option<u32>,
     bluetooth: Option<String>,
+    /// Board v2: `rows` (four accounts, Desk Status) or `chats` (and three waiting chats).
+    v2: Option<String>,
 }
 
 /// `--bluetooth on`: a made-up update for the window's request, by the
@@ -197,7 +199,20 @@ fn fake_update(req: &clawdmeter_app::daemon::FirmwareRequest, secs: f32, reinsta
 }
 
 fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<String>, usage: FakeUsage) {
-    let FakeUsage { session, codex, resets, fable, week_pct, bluetooth } = usage;
+    let FakeUsage { session, codex, resets, fable, week_pct, bluetooth, v2 } = usage;
+    if let Some(v2) = &v2 {
+        // Board v2: four accounts on the board, named.
+        for d in [".claude", ".claude-work", ".claude-dev"] {
+            std::fs::create_dir_all(paths.home.join(d)).unwrap();
+        }
+        std::fs::create_dir_all(paths.home.join(".codex")).unwrap();
+        let _ = v2;
+        std::fs::write(
+            &paths.config_file,
+            "config_dirs = ~/.claude, ~/.claude-work, ~/.claude-dev\ncodex_dirs = ~/.codex\naccount_labels = Personal: ~/.claude, Work: ~/.claude-work, Dev: ~/.claude-dev, Codex: ~/.codex\ndevice_layout = all\n",
+        )
+        .unwrap();
+    }
     // `idle`: session not started; `week`: no 5-hour limit (verified Ultra).
     let idle = session.as_deref() == Some("idle");
     let week = session.as_deref() == Some("week");
@@ -301,6 +316,43 @@ fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<S
             }
             _ => {}
         }
+        if let Some(v2) = &v2 {
+            let row = |folder: &str, label: &str, pct: Option<u32>, expected: Option<u32>, out: &str, in_use: bool| {
+                ipc::AccountRowSnap {
+                    folder: paths.home.join(folder).display().to_string(),
+                    label: label.into(),
+                    pct,
+                    expected,
+                    resets_at: Some(started + (24 + 14) * 3600),
+                    runs_out: pct.map(|_| out.to_owned()),
+                    in_use,
+                    codex: folder == ".codex",
+                    stale: false,
+                }
+            };
+            snap.accounts = vec![
+                row(".claude", "Personal", Some(91), Some(82), "out in 12h", false),
+                row(".claude-work", "Work", Some(89), Some(38), "out in 7h", false),
+                row(".claude-dev", "Dev", Some(100), Some(52), "limit reached", true),
+                row(".codex", "Codex", Some(0), Some(1), "on pace", false),
+            ];
+            snap.desk = Some("phone".into());
+            if v2 == "chats" {
+                let chat = |ep: &str, project: &str, ws: &str, title: &str, ago: i64| ipc::ChatSnap {
+                    episode: ep.into(),
+                    project: project.into(),
+                    workspace: ws.into(),
+                    title: title.into(),
+                    since: now - ago,
+                    hidden: false,
+                };
+                snap.chats = vec![
+                    chat("a1b2c3d4", "Project_Alpha", "dev", "Bugs & Testing", 120),
+                    chat("b1b2c3d4", "Mini Display", "Mini Display", "Display", 10),
+                    chat("c1b2c3d4", "Project_Alpha", "dev", "Picture Artist", 300),
+                ];
+            }
+        }
         if searching {
             snap = StatusSnapshot {
                 link: "searching".into(),
@@ -336,6 +388,13 @@ fn demo_notes() -> Vec<clawdmeter_flash::release::ReleaseNotes> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let paths = Paths::for_user();
+    // Everything it writes is under these (point HOME at a scratch dir).
+    eprintln!(
+        "demo writes under: home {} state {} cache {}",
+        paths.home.display(),
+        paths.state_dir.display(),
+        paths.cache_dir.display()
+    );
     std::fs::create_dir_all(paths.home.join(".claude")).unwrap();
     std::fs::create_dir_all(&paths.state_dir).unwrap();
     if arg(&args, "--codex").is_some() {
@@ -355,6 +414,7 @@ fn main() {
                 fable: arg(&args, "--fable").and_then(|p| p.parse().ok()),
                 week_pct: arg(&args, "--week").and_then(|p| p.parse().ok()),
                 bluetooth: arg(&args, "--bluetooth"),
+                v2: arg(&args, "--v2"),
             },
         );
         let _ = ipc::save_firmware_record(&paths, &FirmwareRecord { env: ENV.into(), ver: OLD_VERSION.into() });
