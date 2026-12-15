@@ -173,7 +173,8 @@ Mockups (Mac app: `macapp.html`, `menu-normal.html`, `menu-waiting.html`, `menub
 
 ## Decided with the owner
 
-- Header clock: **Sans** (Styrene '8:24' with a smaller 'PM').
+- Header clock: **Sans**, larger: Styrene 48 '8:24' with 'PM' in Styrene 24 (existing fonts).
+- Percentages a notch smaller: **Styrene 40** (new, full ASCII). The waiting-chat titles use the same Styrene 40 in place of the planned 36, so there is one new text font plus the night clock's digits. The waiting header uses the same small corner Clawd as the normal header.
 - Bars, board and Mac app: CodexBar style.
   - Fill #C87D62 on a dark track.
   - A red pace tick #F94B4A at the expected-by-now share of the window,
