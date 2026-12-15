@@ -335,6 +335,14 @@ impl BoardV2 {
         }
     }
 
+    /// A ding waiting for chats that are gone (expired, or chats turned off)
+    /// is dropped: it never rings later for them.
+    pub fn settle_ding(&mut self, s: &V2Settings) {
+        if !s.orca_chats || self.tracker.visible().is_empty() {
+            self.ding_pending = false;
+        }
+    }
+
     /// The owner hid these chats: if nothing is left, no ding is due.
     pub fn hide(&mut self, ids: &[String]) {
         self.tracker.hide(ids);
@@ -371,7 +379,9 @@ impl BoardV2 {
     fn chats_write(&self, s: &V2Settings) -> V2Write {
         let entries = if s.orca_chats { self.entries() } else { Vec::new() };
         let total = if s.orca_chats { self.tracker.visible().len() } else { 0 };
-        let rev = self.tracker.revision().wrapping_add(self.meta_rev);
+        // With chats off the list is empty and stays one write: the tracker's
+        // own changes don't count.
+        let rev = if s.orca_chats { self.tracker.revision().wrapping_add(self.meta_rev) } else { 0 };
         // A ding only rings with something to show.
         let ding = self.ding_pending && !entries.is_empty();
         V2Write {
@@ -416,13 +426,15 @@ impl BoardV2 {
             return None;
         }
         let w = self.chats_write(s);
-        let Tag::Chats { rev, empty, .. } = w.tag else { return None };
+        let Tag::Chats { rev, empty, ding } = w.tag else { return None };
         let due = match self.sent_wc {
             None => true,
             Some((sent_rev, sent_empty)) => {
                 sent_rev != rev
                     || sent_empty != empty
-                    || self.ding_pending
+                    // A ding this write would carry (one with nothing to
+                    // show carries none, so it doesn't make a write due).
+                    || ding
                     // The refresh renews the board's 90 s only from a newer
                     // successful Orca answer, never a replay.
                     || (!empty
@@ -471,12 +483,11 @@ impl BoardV2 {
     /// `w` reached the board.
     pub fn mark_written(&mut self, now: i64, w: &V2Write) {
         match &w.tag {
-            Tag::Chats { rev, ding, empty } => {
+            Tag::Chats { rev, empty, .. } => {
                 self.sent_wc = Some((*rev, *empty));
                 self.sent_wc_at = now;
-                if *ding {
-                    self.ding_pending = false;
-                }
+                // Rung, or obsolete (nothing to show it for): done either way.
+                self.ding_pending = false;
             }
             Tag::Night(sent) => {
                 self.sent_nc = Some(*sent);

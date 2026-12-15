@@ -446,6 +446,9 @@ impl Engine {
             self.usage_marks.retain(|k, _| settings.config_dirs.contains(k));
         }
         self.settings = settings;
+        // Chats turned off: a ding waiting for them goes too.
+        let s = self.v2_settings();
+        self.v2.settle_ding(&s);
         // A removed account leaves the automatic choice now, not at the next
         // poll. The others' values haven't changed, so no rise is recorded.
         if accounts_changed {
@@ -1074,9 +1077,10 @@ impl Engine {
     /// every tick busy. It goes first then, before the board's five minutes
     /// without one run out; the write it displaces waits a tick.
     pub fn list_overdue(&mut self, now: i64) -> bool {
-        self.sent_list.is_some()
-            && now - self.sent_list_at >= 2 * LIST_RESEND_SECS
-            && self.next_list_write(now).is_some()
+        // The first list on a link goes at once: nothing may keep the board
+        // on its single-account screen.
+        let waited = self.sent_list.is_none() || now - self.sent_list_at >= 2 * LIST_RESEND_SECS;
+        waited && self.next_list_write(now).is_some()
     }
 
     /// `l` reached the board at `now`.
@@ -1132,6 +1136,8 @@ impl Engine {
     /// Time passing for the waiting chats (they go 90 s after Orca's last answer).
     pub fn orca_tick(&mut self, now: i64) {
         self.v2.tracker.tick(now);
+        let s = self.v2_settings();
+        self.v2.settle_ding(&s);
     }
 
     /// Orca's repos (project names, colours, icon sources).
@@ -1787,7 +1793,7 @@ mod tests {
     #[test]
     fn list_overdue_after_two_minutes() {
         let mut e = four(true);
-        assert!(!e.list_overdue(T0), "none sent yet: it waits its turn");
+        assert!(e.list_overdue(T0), "the first list on a link goes at once");
         assert!(list(&mut e, T0).is_some());
         assert!(!e.list_overdue(T0 + 61), "due, not overdue");
         assert!(e.list_overdue(T0 + 120), "two minutes: it goes before other writes");
@@ -3514,5 +3520,77 @@ mod tests {
         let seen = drain(&mut e, T0);
         let first_icon = seen.iter().position(|k| *k == "ic").expect("icons went");
         assert!(seen[first_icon..].iter().all(|k| *k == "ic"), "icons last: {seen:?}");
+    }
+
+    fn pending_ding_never_blocks_the_list(disable: bool) {
+        let mut e = four(true);
+        let mut s = e.settings().clone();
+        s.alert_chime = true;
+        s.orca_chats = true;
+        e.update_settings(s.clone());
+        e.on_orca(Snapshot::Ok(vec![orca("a")]), T0, 0);
+        let now = if disable {
+            s.orca_chats = false;
+            e.update_settings(s);
+            T0 + 2
+        } else {
+            e.orca_tick(T0 + 91);
+            T0 + 92
+        };
+        e.on_connected();
+        e.set_device_multi(true);
+        e.set_device_v2(true);
+        let mut kinds = Vec::new();
+        for i in 0..360 {
+            e.orca_tick(now + i);
+            if let Some(o) = out(&mut e, now + i) {
+                kinds.push(kind(&o));
+            }
+        }
+        let wc = kinds.iter().filter(|k| **k == "wc").count();
+        assert!(wc <= 1 && kinds.contains(&"list") && kinds.contains(&"br"), "wc {wc}, {kinds:?}");
+    }
+
+    #[test]
+    fn a_ding_for_chats_turned_off_never_blocks_the_list() {
+        pending_ding_never_blocks_the_list(true);
+    }
+
+    #[test]
+    fn a_ding_for_expired_chats_never_blocks_the_list() {
+        pending_ding_never_blocks_the_list(false);
+    }
+
+    #[test]
+    fn an_alert_write_that_failed_keeps_its_chime() {
+        let mut e = four(true);
+        e.set_device_v2(true);
+        let mut s = e.settings().clone();
+        s.alert_chime = true;
+        e.update_settings(s);
+        drain(&mut e, T0);
+        e.on_attention(Some(q_alert()), &HashMap::new());
+        assert_eq!(e.next_write(T0 + 1, HostClock::default()).unwrap().payload.b, Some(1));
+        assert_eq!(e.next_write(T0 + 2, HostClock::default()).unwrap().payload.b, Some(1), "the retry rings too");
+    }
+
+    #[test]
+    fn no_ding_for_a_chat_already_answered() {
+        let mut e = four(true);
+        let mut s = e.settings().clone();
+        s.alert_chime = true;
+        e.update_settings(s);
+        e.on_orca(Snapshot::Ok(vec![orca("a")]), T0, 0);
+        e.on_orca(Snapshot::Ok(vec![]), T0 + 15, 0);
+        e.set_device_v2(true);
+        e.on_connected();
+        for _ in 0..8 {
+            if let Some(Outgoing::V2(w)) = out(&mut e, T0 + 20) {
+                if w.kind == V2Kind::Chats {
+                    assert_eq!(serde_json::from_slice::<serde_json::Value>(&w.bytes).unwrap()["wc"]["d"], 0);
+                    return;
+                }
+            }
+        }
     }
 }

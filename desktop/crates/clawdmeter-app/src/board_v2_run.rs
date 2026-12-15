@@ -29,9 +29,9 @@ const LOCK_EVERY: i64 = 2;
 const ICON_RETRY: i64 = 600;
 /// A tick this late means the computer slept.
 const WAKE_GAP: i64 = 30;
-/// A change goes out only this soon after a `GET` confirmed where things
-/// stand; otherwise it reads the state first.
-const DESK_FRESH: i64 = 3;
+
+/// A Desk Status `GET` running.
+type DeskGet = JoinHandle<Result<Option<Desk>, String>>;
 
 /// Board v2's tasks.
 #[derive(Default)]
@@ -44,11 +44,10 @@ pub struct V2Runner {
     repos_at: Option<i64>,
     /// Desk Status requests and what's shown.
     pub desk: DeskQueue,
-    desk_get: Option<JoinHandle<Result<Option<Desk>, String>>>,
+    /// A `GET` and its number (`DeskQueue::begin_poll`).
+    desk_get: Option<(u64, DeskGet)>,
     desk_set: Option<JoinHandle<Result<(), String>>>,
     desk_at: i64,
-    /// When a `GET` last answered.
-    desk_polled_at: Option<i64>,
     /// The Desk Status server the queue's state and requests belong to
     /// (`None` while Desk Status is off). Turning it off or pointing it
     /// elsewhere forgets them, and results of calls made before are dropped.
@@ -110,8 +109,12 @@ impl V2Runner {
             log::info!("the computer woke: night clock and chats again");
             engine.resend_night();
             self.orca_nudged = true;
-            // A read started before the sleep answers for back then: dropped.
+            // A read started before the sleep answers for back then: dropped,
+            // and so is a Desk Status change not sent yet (chosen again, if
+            // still wanted).
             self.orca_job = None;
+            self.desk_get = None;
+            self.desk.cancel_waiting();
         }
 
         // ---- the lock (the night clock) ----
@@ -208,7 +211,6 @@ impl V2Runner {
             self.desk_get = None;
             self.desk_set = None;
             self.desk_at = 0;
-            self.desk_polled_at = None;
             self.desk_failure_shown_at = None;
             self.desk_url = want_url;
         }
@@ -221,34 +223,27 @@ impl V2Runner {
             // Confirm with a GET soon.
             self.desk_at = now - DESK_EVERY + 1;
         }
-        if let Some(job) = self.desk_get.take_if(|j| j.is_finished()) {
+        if let Some((n, job)) = self.desk_get.take_if(|(_, j)| j.is_finished()) {
             if let Ok(answer) = job.await {
-                if answer.is_ok() {
-                    self.desk_polled_at = Some(now);
-                }
-                self.desk.polled(answer);
+                self.desk.polled_from(n, answer);
             }
         }
         if let Some(url) = self.desk_url.clone() {
             let idle = self.desk_set.is_none() && self.desk_get.is_none();
-            let fresh = self.desk_polled_at.is_some_and(|t| now - t <= DESK_FRESH);
-            if idle && self.desk.has_waiting() {
-                if fresh {
-                    if let Some(d) = self.desk.take() {
-                        log::info!("desk status: asking for {}", d.word());
-                        let u = url.clone();
-                        self.desk_set = Some(tokio::task::spawn_blocking(move || desk::set_state(&u, d, DESK_TIMEOUT)));
-                    }
-                } else {
-                    // Where things stand first: a change made elsewhere
-                    // meanwhile drops this one unsent.
-                    self.desk_at = now - DESK_EVERY;
+            // A change goes out only once a GET begun after it found the
+            // server still where it started (DeskQueue).
+            if idle {
+                if let Some(d) = self.desk.take() {
+                    log::info!("desk status: asking for {}", d.word());
+                    let u = url.clone();
+                    self.desk_set = Some(tokio::task::spawn_blocking(move || desk::set_state(&u, d, DESK_TIMEOUT)));
                 }
             }
-            let due = now - self.desk_at >= DESK_EVERY;
+            let due = now - self.desk_at >= DESK_EVERY || self.desk.needs_check();
             if due && self.desk_get.is_none() && self.desk_set.is_none() {
                 self.desk_at = now;
-                self.desk_get = Some(tokio::task::spawn_blocking(move || desk::get_state(&url, DESK_TIMEOUT)));
+                let n = self.desk.begin_poll();
+                self.desk_get = Some((n, tokio::task::spawn_blocking(move || desk::get_state(&url, DESK_TIMEOUT))));
             }
         }
         // A failure is shown for a while, then the state as known again.
@@ -322,11 +317,18 @@ mod tests {
     /// A Desk Status server on a spare port: answers `GET /state` with
     /// `here` and `POST /set` with 303, and records every request line.
     fn fake_desk() -> (String, Arc<Mutex<Vec<String>>>) {
+        fake_desk_scripted(vec!["200 here"])
+    }
+
+    /// The same, with `GET /state` answering from `gets` in turn ("200
+    /// away", "200 busy", "503"), the last one from then on.
+    fn fake_desk_scripted(gets: Vec<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://{}", listener.local_addr().expect("addr"));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
+            let mut g = 0usize;
             for stream in listener.incoming().flatten() {
                 let mut reader = BufReader::new(stream.try_clone().expect("clone"));
                 let mut line = String::new();
@@ -351,7 +353,10 @@ mod tests {
                 let reply = if line.starts_with("POST") {
                     "HTTP/1.1 303 See Other\r\nLocation: /\r\nContent-Length: 0\r\n\r\n".to_owned()
                 } else {
-                    "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nhere".to_owned()
+                    let step = gets[g.min(gets.len() - 1)];
+                    g += 1;
+                    let (code, body) = step.split_once(' ').unwrap_or((step, ""));
+                    format!("HTTP/1.1 {code} X\r\nContent-Length: {}\r\n\r\n{body}", body.len())
                 };
                 let _ = out.write_all(reply.as_bytes());
             }
@@ -375,6 +380,35 @@ mod tests {
 
     fn posts(seen: &Arc<Mutex<Vec<String>>>) -> usize {
         seen.lock().unwrap().iter().filter(|l| l.starts_with("POST")).count()
+    }
+
+    /// Confirmed Here, a few quiet seconds, then Phone chosen while the
+    /// server answers `then`: how many POSTs went out.
+    async fn choose_phone_while(then: Vec<&'static str>) -> usize {
+        let mut gets = vec!["200 here"];
+        gets.extend(then);
+        let (url, seen) = fake_desk_scripted(gets);
+        let mut e = engine_with("");
+        e.update_settings(Settings::from_config(
+            &ConfigFile::parse(&format!("desk_status = on\ndesk_url = {url}\n")),
+            &Paths::under(&std::env::temp_dir()),
+            None,
+        ));
+        let mut r = V2Runner::default();
+        let mut now = 1_000;
+        run(&mut r, &mut e, &mut now, 3).await;
+        assert_eq!(r.desk.confirmed(), Some(Desk::Here));
+        assert!(r.desk_set(Desk::Phone));
+        run(&mut r, &mut e, &mut now, 40).await;
+        posts(&seen)
+    }
+
+    #[tokio::test]
+    async fn a_change_never_overrides_a_newer_choice_or_outlives_an_outage() {
+        assert_eq!(choose_phone_while(vec!["200 away"]).await, 0, "chosen elsewhere meanwhile");
+        assert_eq!(choose_phone_while(vec!["200 busy"]).await, 0, "an answer it can't read");
+        assert_eq!(choose_phone_while(vec!["503", "503", "503", "200 here"]).await, 0, "back after an outage");
+        assert_eq!(choose_phone_while(vec!["200 here"]).await, 1, "still Here: it goes, once");
     }
 
     #[tokio::test]

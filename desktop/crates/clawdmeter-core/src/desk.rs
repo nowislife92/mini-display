@@ -120,17 +120,32 @@ impl DeskView {
 /// The owner's change requests, one at a time. A change is taken only from a
 /// state the server confirmed, with nothing of ours still pending, and only
 /// when it differs from that state (a press on the state already set tells
-/// the PM chat nothing). After a POST, the state stays pending until a
-/// `GET` agrees (or says otherwise). A `GET` that finds the server already
-/// in the asked-for state drops the request unsent.
+/// the PM chat nothing). It remembers the state it started from, and goes
+/// out only once a `GET` begun after it still finds the server there: an
+/// answer that differs (someone chose elsewhere), can't be read, or fails
+/// drops it unsent, so the owner chooses again. After a POST, the state
+/// stays pending until a `GET` agrees (or says otherwise).
 #[derive(Debug, Default)]
 pub struct DeskQueue {
     known: Option<Desk>,
-    waiting: Option<Desk>,
+    waiting: Option<Ask>,
     in_flight: Option<Desk>,
     confirming: Option<Desk>,
     failed: bool,
     reachable: bool,
+    /// `GET`s begun ([`DeskQueue::begin_poll`]).
+    polls: u64,
+}
+
+/// A change asked for and not sent yet.
+#[derive(Debug, Clone, Copy)]
+struct Ask {
+    to: Desk,
+    from: Desk,
+    /// `GET`s begun before it: only a later one can check it.
+    after: u64,
+    /// A later `GET` found the server still at `from`.
+    checked: bool,
 }
 
 impl DeskQueue {
@@ -147,8 +162,8 @@ impl DeskQueue {
     /// only as a change from it.
     pub fn request_change(&mut self, d: Desk) -> bool {
         match self.confirmed() {
-            Some(known) if known != d => {
-                self.waiting = Some(d);
+            Some(from) if from != d => {
+                self.waiting = Some(Ask { to: d, from, after: self.polls, checked: false });
                 self.failed = false;
                 true
             }
@@ -163,17 +178,23 @@ impl DeskQueue {
         self.request_change(d).then_some(d)
     }
 
-    /// A request is waiting to go out.
-    pub fn has_waiting(&self) -> bool {
-        self.waiting.is_some()
+    /// A request is waiting for a `GET` to check it before it can go.
+    pub fn needs_check(&self) -> bool {
+        self.waiting.is_some_and(|a| !a.checked)
     }
 
-    /// The request to send now, if any (it's then in flight).
+    /// Forget a request not sent yet (the computer slept).
+    pub fn cancel_waiting(&mut self) {
+        self.waiting = None;
+    }
+
+    /// The request to send now, if any (it's then in flight): only one a
+    /// later `GET` checked.
     pub fn take(&mut self) -> Option<Desk> {
-        if self.in_flight.is_some() {
+        if self.in_flight.is_some() || !self.waiting.is_some_and(|a| a.checked) {
             return None;
         }
-        let d = self.waiting.take()?;
+        let d = self.waiting.take()?.to;
         self.in_flight = Some(d);
         Some(d)
     }
@@ -188,16 +209,37 @@ impl DeskQueue {
         }
     }
 
-    /// A `GET` answered (`Ok`), or didn't (`Err`).
+    /// A `GET` is starting: its number, for [`DeskQueue::polled_from`].
+    pub fn begin_poll(&mut self) -> u64 {
+        self.polls += 1;
+        self.polls
+    }
+
+    /// A `GET` begun now answered (`Ok`: the state, `None` when it couldn't
+    /// be read), or didn't (`Err`).
     pub fn polled(&mut self, answer: Result<Option<Desk>, String>) {
+        let n = self.begin_poll();
+        self.polled_from(n, answer);
+    }
+
+    /// `GET` number `n` answered.
+    pub fn polled_from(&mut self, n: u64, answer: Result<Option<Desk>, String>) {
+        // A request waiting to go: still where it started (checked, if this
+        // GET began after it), or dropped unsent.
+        if let Some(ask) = self.waiting.as_mut() {
+            match &answer {
+                Ok(Some(state)) if *state == ask.from => {
+                    if n > ask.after {
+                        ask.checked = true;
+                    }
+                }
+                _ => self.waiting = None,
+            }
+        }
         match answer {
             Ok(state) => {
                 self.reachable = true;
                 self.known = state;
-                // Already there (set elsewhere meanwhile): nothing to send.
-                if self.waiting.is_some() && self.waiting == state {
-                    self.waiting = None;
-                }
                 if let Some(want) = self.confirming.take() {
                     // The server says otherwise: the change didn't take.
                     if state != Some(want) && self.waiting.is_none() && self.in_flight.is_none() {
@@ -228,7 +270,7 @@ impl DeskQueue {
 
     /// What to draw.
     pub fn view(&self) -> DeskView {
-        if let Some(d) = self.waiting.or(self.in_flight).or(self.confirming) {
+        if let Some(d) = self.waiting.map(|a| a.to).or(self.in_flight).or(self.confirming) {
             return DeskView::Pending(d);
         }
         if self.failed {
@@ -340,6 +382,8 @@ mod tests {
         assert_eq!(q.request_next(), Some(Desk::Phone));
         assert_eq!(q.view(), DeskView::Pending(Desk::Phone));
         assert_eq!(q.request_next(), None, "nothing more while one is pending");
+        assert_eq!(q.take(), None, "not before a GET checks it");
+        q.polled(Ok(Some(Desk::Here)));
         assert_eq!(q.take(), Some(Desk::Phone));
         q.finished(true);
         assert!(q.wants_confirm());
@@ -358,8 +402,48 @@ mod tests {
         assert!(!q.request_change(Desk::Here), "the state already set: nothing to send");
         assert!(q.request_change(Desk::Away));
         assert!(!q.request_change(Desk::Phone), "one at a time");
+        q.polled(Ok(Some(Desk::Here)));
         assert_eq!(q.take(), Some(Desk::Away));
         assert_eq!(q.take(), None);
+    }
+
+    #[test]
+    fn a_newer_choice_elsewhere_an_unreadable_answer_or_an_outage_drops_it() {
+        for answer in [Ok(Some(Desk::Away)), Ok(None), Err("503".to_owned())] {
+            let mut q = DeskQueue::default();
+            q.polled(Ok(Some(Desk::Here)));
+            assert!(q.request_change(Desk::Phone));
+            q.polled(answer.clone());
+            assert_eq!(q.take(), None, "{answer:?}: never sent");
+            assert!(!q.needs_check());
+            // Back (or still elsewhere): nothing goes out on its own.
+            q.polled(Ok(Some(Desk::Here)));
+            assert_eq!(q.take(), None, "{answer:?}: chosen again or nothing");
+        }
+    }
+
+    #[test]
+    fn only_a_get_begun_after_the_request_checks_it() {
+        let mut q = DeskQueue::default();
+        q.polled(Ok(Some(Desk::Here)));
+        let early = q.begin_poll();
+        assert!(q.request_change(Desk::Phone));
+        q.polled_from(early, Ok(Some(Desk::Here)));
+        assert_eq!(q.take(), None, "that GET began before the press");
+        let later = q.begin_poll();
+        q.polled_from(later, Ok(Some(Desk::Here)));
+        assert_eq!(q.take(), Some(Desk::Phone));
+    }
+
+    #[test]
+    fn sleep_forgets_a_waiting_request() {
+        let mut q = DeskQueue::default();
+        q.polled(Ok(Some(Desk::Here)));
+        assert!(q.request_change(Desk::Phone));
+        q.cancel_waiting();
+        q.polled(Ok(Some(Desk::Here)));
+        assert_eq!(q.take(), None);
+        assert_eq!(q.view(), DeskView::Known(Desk::Here));
     }
 
     #[test]
@@ -377,6 +461,7 @@ mod tests {
         let mut q = DeskQueue::default();
         q.polled(Ok(Some(Desk::Here)));
         assert!(q.request_change(Desk::Away));
+        q.polled(Ok(Some(Desk::Here)));
         q.take();
         q.finished(false);
         assert_eq!(q.view(), DeskView::Failed(Some(Desk::Here)));
@@ -384,6 +469,7 @@ mod tests {
         assert_eq!(q.view(), DeskView::Known(Desk::Here));
         // A POST that "worked" but the server still says the old state.
         assert!(q.request_change(Desk::Phone));
+        q.polled(Ok(Some(Desk::Here)));
         q.take();
         q.finished(true);
         q.polled(Ok(Some(Desk::Here)));
