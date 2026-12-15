@@ -415,6 +415,9 @@ pub enum DeviceEvent {
     Ack,
     /// Board v2, TX `{"desk":"cycle"}`: switch Desk Status to the next state.
     DeskCycle,
+    /// Board v2, TX `{"desk":"here"|"phone"|"away"}`: the board's picker (or
+    /// button) chose this state.
+    DeskPick(String),
     /// Board v2, TX `{"hide":[ids]}`: the owner hid these chats on the board.
     Hide(Vec<String>),
     /// Board v2, TX `{"night":1|0}`: the owner turned the night clock on or off.
@@ -459,8 +462,11 @@ pub fn device_event(uuid: Uuid, value: &[u8]) -> Option<DeviceEvent> {
 fn v2_event(value: &[u8]) -> Option<DeviceEvent> {
     let v: serde_json::Value = serde_json::from_slice(value).ok()?;
     let o = v.as_object()?;
-    if o.get("desk").and_then(|d| d.as_str()) == Some("cycle") {
-        return Some(DeviceEvent::DeskCycle);
+    match o.get("desk").and_then(|d| d.as_str()) {
+        Some("cycle") => return Some(DeviceEvent::DeskCycle),
+        Some(w @ ("here" | "phone" | "away")) => return Some(DeviceEvent::DeskPick(w.to_owned())),
+        Some(_) => return None,
+        None => {}
     }
     if let Some(ids) = o.get("hide").and_then(|h| h.as_array()) {
         let ids: Vec<String> = ids
@@ -1356,6 +1362,9 @@ mod tests {
     #[test]
     fn device_events_parse_new_tx() {
         assert_eq!(device_event(TX_UUID, br#"{"desk":"cycle"}"#), Some(DeviceEvent::DeskCycle));
+        assert_eq!(device_event(TX_UUID, br#"{"desk":"away"}"#), Some(DeviceEvent::DeskPick("away".into())));
+        assert_eq!(device_event(TX_UUID, br#"{"desk":"lunch"}"#), None);
+        assert_eq!(device_event(TX_UUID, br#"{"aux":true}"#), None, "an aux ack is not a payload ack");
         assert_eq!(
             device_event(TX_UUID, br#"{"hide":["a1b2c3d4","b1b2c3d4"]}"#),
             Some(DeviceEvent::Hide(vec!["a1b2c3d4".into(), "b1b2c3d4".into()]))

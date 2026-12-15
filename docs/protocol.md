@@ -167,8 +167,9 @@ chunks of 270 bytes (360 base64 characters), `n` counting from 0 of `of`.
 The key is the first 6 hex digits of the image's SHA-256. The board keeps
 up to 8 (LRU, the icons on screen pinned).
 
-**Night clock** (`nc`): `{"nc":{"on":1,"t":1765740000,"z":-300,"f":12,"s":0,"q":1}}`
-or `{"nc":{"on":0}}`. `t` epoch seconds, `z` UTC offset in minutes, `f` 12
+**Night clock** (`nc`): `{"nc":{"on":1,"t":1765740000,"z":-300,"f":12,"s":0,"q":1}}`,
+and the same fields with `"on":0` (so a clock turned on by hand on the board
+has its time). `t` epoch seconds, `z` UTC offset in minutes, `f` 12
 or 24, `s` style (0 Sans, 1 Serif, 2 Warm), `q` quiet signals (Desk Status
 and a chat count under the clock). It carries everything the clock needs,
 so it works before any usage payload. Sent on connect, on every lock or
@@ -182,14 +183,26 @@ board keeps each in NVS.
 
 | Write | Meaning |
 | --- | --- |
-| `{"desk":"cycle"}` | The Desk Status button (preset 8): next state. Taken only from the connected, authorized board. |
+| `{"desk":"phone"}` | The board's Desk Status picker (casing taps) or button (preset 8): this state, explicitly. The app takes it only from a v2 board on this connection, with Desk Status on, from a state the server confirmed, and only as a change from it; it reads the server first and drops a change already made elsewhere. |
+| `{"desk":"cycle"}` | Older v2 firmware's button: the next state, under the same rules. |
 | `{"hide":["a1b2c3d4"]}` | The hide button (preset 9) with chats showing: these episodes. |
 | `{"night":1}` / `{"night":0}` | The same button with no chats: the night clock on or off by hand, until the next lock or unlock. |
 | `{"br":{"m":"d","l":2}}` | PWR changed the brightness for `m` (`d` day, `n` night) to level `l`. |
 | `{"need":"3f9a1c"}` | A chat on screen names an icon the board doesn't hold (at most once per key per 30 s). |
 
 Button presets 8 (Desk Status) and 9 (hide chats, or the night clock) are
-sent as `k1`–`k3` codes only to a v2 board.
+sent as `k1`–`k3` codes only to a v2 board; any other board gets 0
+(nothing) for them. With board v2 the clock is always on (`clock = off`
+sends the time as Auto would), since the header shows it.
+
+The board answers the account list and every v2 write with `{"aux":true}`
+(`{"err":true}` when it didn't parse), never `{"ack":true}`: the app reads an
+ack as a usage payload taken, which is what keeps a freshly updated image.
+Board v2's TX goes to the owner alone (the encrypted link whose identity is
+the stored owner), not every subscriber.
+
+An empty list, `{"ma":[]}`, drops the board's list at once: the app sends
+one when the list stops being wanted (One at a time, or one account left).
 
 ## Firmware updates
 

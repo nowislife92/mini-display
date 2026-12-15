@@ -64,7 +64,13 @@ pins and hardware gotchas, which loads when you work in that folder.
   the seat on these screens: hook alerts wave there instead of
   `director_alert`, and he never draws over the night clock. `ui.cpp` adds a
   60 KB PSRAM pool to LVGL (one TLSF pool must stay under 64 KB). Sim
-  scenario: `sim/board_v2.jsonl`.
+  scenario: `sim/board_v2.jsonl`. Casing taps: the 2.16's `imu.cpp` streams
+  the QMI8658 at 448 Hz through its FIFO into the pure `tap_detect.cpp`
+  (`imu_hal_take_taps`; weak defaults in `imu_hal_defaults.cpp` for boards
+  without), `main.cpp` vetoes taps near a touch, a button or the chime
+  (`sound_hal_busy`), and `board_v2_run.cpp` runs the pure `desk_picker.cpp`
+  (`ui_v2_picker` draws it, in the 96 px Styrene subset). v2 TX is
+  owner-only (`ble_send_json`); list and v2 writes are acked `{"aux":true}`.
 - **Codex (a trial)**: a `pv:"codex"` payload draws the Codex screen in
   `ui.cpp` (white bars, "Codex" pill); the Resets card is all in
   `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd

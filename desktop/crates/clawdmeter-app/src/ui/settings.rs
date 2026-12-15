@@ -1489,7 +1489,8 @@ impl SettingsView {
         });
     }
 
-    /// Move the account at `from` (in `account_order`) to `to`, and save the order.
+    /// Move the account at `from` (in `account_order`) to the final place
+    /// `to`, and save the order.
     fn move_account(&mut self, from: usize, to: usize) {
         let mut order: Vec<PathBuf> = self.settings.accounts_in_order().into_iter().map(|(d, _)| d.clone()).collect();
         if from >= order.len() || from == to {
@@ -2161,7 +2162,9 @@ impl SettingsView {
                     .border_color(t.panel)
                     .drag_over::<DraggedAccount>(move |s, _, _, _| s.border_color(accent))
                     .on_drop(cx.listener(move |v, from: &DraggedAccount, _, cx| {
-                        v.move_account(from.from, i);
+                        // The lit top edge means "before this row"; moving one
+                        // down, its own place closes up first.
+                        v.move_account(from.from, drop_slot(from.from, i));
                         cx.notify();
                     }))
                     .child(handle)
@@ -3274,8 +3277,24 @@ fn attention_anim_label(a: AttentionAnim) -> &'static str {
     }
 }
 
+/// The final place of the account at `from` dropped before row `before`.
+fn drop_slot(from: usize, before: usize) -> usize {
+    if from < before {
+        before - 1
+    } else {
+        before
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_drop_lands_before_the_lit_row() {
+        assert_eq!(super::drop_slot(0, 2), 1, "down: before row 2 is place 1 once row 0 leaves");
+        assert_eq!(super::drop_slot(3, 1), 1, "up: place 1");
+        assert_eq!(super::drop_slot(2, 2), 2, "onto itself: stays");
+    }
+
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;

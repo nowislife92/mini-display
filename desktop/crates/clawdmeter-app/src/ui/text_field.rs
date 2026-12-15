@@ -15,12 +15,15 @@ pub struct TextFieldState {
 
 /// A URL's characters: printable ASCII, no spaces.
 pub fn url_char(c: char) -> bool {
-    ('!'..='~').contains(&c)
+    // `#` starts a comment in the config file.
+    ('!'..='~').contains(&c) && c != '#'
 }
 
 /// A board name's characters: printable ASCII but the config's separators.
 pub fn board_name_char(c: char) -> bool {
-    (' '..='~').contains(&c) && c != ',' && c != ':'
+    // `,` and `:` separate the config's `Name: folder` pairs, and `#` starts
+    // a comment there.
+    (' '..='~').contains(&c) && c != ',' && c != ':' && c != '#'
 }
 
 impl TextFieldState {
@@ -138,6 +141,13 @@ impl TextFieldState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_the_config_file_would_misread() {
+        assert!(!board_name_char('#') && !board_name_char(',') && !board_name_char(':'));
+        assert!(board_name_char('2') && board_name_char(' '));
+        assert!(!url_char('#') && !url_char(' ') && url_char(':'));
+    }
 
     fn field(s: &str) -> TextFieldState {
         TextFieldState::new(s, 12, board_name_char)

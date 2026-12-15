@@ -23,6 +23,9 @@ use crate::usage::{run_cli, UsageError};
 pub const STALE_AFTER_SECS: i64 = 90;
 /// New waiting episodes this close together (or to a hook alert) share one ding.
 pub const DING_WINDOW_SECS: i64 = 5;
+/// A new Orca episode first seen this soon after a hook question rang is
+/// that question: one Orca poll and its nudge's gap.
+pub const HOOK_SHARE_SECS: i64 = 20;
 /// The CLI's time limit per call.
 pub const ORCA_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -213,6 +216,8 @@ pub struct WaitingTracker {
     hidden: HashSet<String>,
     dinged: HashSet<String>,
     last_ding: Option<i64>,
+    /// When a hook question last rang the board.
+    last_hook_ding: Option<i64>,
     rev: u16,
     ever_ok: bool,
 }
@@ -276,6 +281,11 @@ impl WaitingTracker {
         &self.known
     }
 
+    /// When Orca last answered.
+    pub fn last_ok(&self) -> Option<i64> {
+        self.last_ok
+    }
+
     /// Whether Orca has ever answered (no answer yet: nothing to say).
     pub fn ever_answered(&self) -> bool {
         self.ever_ok
@@ -294,15 +304,18 @@ impl WaitingTracker {
         }
     }
 
-    /// A hook question just rang the board (`b`): it opens the ding window
-    /// an Orca episode would share. False when a ding already rang inside
-    /// the window (the hook's own ding should stay quiet).
-    pub fn hook_alert_rings(&mut self, now: i64) -> bool {
-        if self.last_ding.is_some_and(|t| now - t < DING_WINDOW_SECS) {
-            return false;
-        }
+    /// Whether a hook question should ring now: not when a ding rang inside
+    /// the window. Asking changes nothing (a write that fails is asked again).
+    pub fn hook_alert_may_ring(&self, now: i64) -> bool {
+        !self.last_ding.is_some_and(|t| now - t < DING_WINDOW_SECS)
+    }
+
+    /// A hook question's ding reached the board. An Orca episode first seen
+    /// within [`HOOK_SHARE_SECS`] after it is the same question (Orca is
+    /// polled every 15 s), and doesn't ring again.
+    pub fn note_hook_ding(&mut self, now: i64) {
         self.last_ding = Some(now);
-        true
+        self.last_hook_ding = Some(now);
     }
 
     /// Whether a new waiting episode should ring now. Each episode rings at
@@ -315,8 +328,15 @@ impl WaitingTracker {
         if fresh.is_empty() {
             return false;
         }
+        // New since the hook's ding: the same question, already rung.
+        let after_hook = self.last_hook_ding.is_some_and(|h| {
+            self.visible()
+                .iter()
+                .filter(|w| fresh.contains(&w.id))
+                .all(|w| w.since >= h && w.since - h <= HOOK_SHARE_SECS)
+        });
         self.dinged.extend(fresh);
-        if quiet || self.last_ding.is_some_and(|t| now - t < DING_WINDOW_SECS) {
+        if quiet || after_hook || self.last_ding.is_some_and(|t| now - t < DING_WINDOW_SECS) {
             return false;
         }
         self.last_ding = Some(now);
@@ -486,9 +506,28 @@ mod tests {
     #[test]
     fn hook_first_then_poll_one_ding() {
         let mut t = WaitingTracker::default();
-        assert!(t.hook_alert_rings(100));
+        assert!(t.hook_alert_may_ring(100));
+        t.note_hook_ding(100);
         t.update(Snapshot::Ok(vec![chat("a", "A")]), 102);
         assert!(!t.take_ding(102, false));
+    }
+
+    #[test]
+    fn hook_then_a_late_poll_still_one_ding() {
+        // Orca is polled every 15 s: its episode can show up after the window.
+        let mut t = WaitingTracker::default();
+        t.note_hook_ding(100);
+        t.update(Snapshot::Ok(vec![chat("a", "A")]), 106);
+        assert!(!t.take_ding(106, false), "the hook's question, seen late");
+        t.update(Snapshot::Ok(vec![chat("a", "A"), chat("b", "B")]), 160);
+        assert!(t.take_ding(160, false), "a later chat rings");
+    }
+
+    #[test]
+    fn asking_whether_a_hook_rings_changes_nothing() {
+        let t = WaitingTracker::default();
+        assert!(t.hook_alert_may_ring(100));
+        assert!(t.hook_alert_may_ring(100), "a failed write asks again: same answer");
     }
 
     #[test]
@@ -496,8 +535,8 @@ mod tests {
         let mut t = WaitingTracker::default();
         t.update(Snapshot::Ok(vec![chat("a", "A")]), 100);
         assert!(t.take_ding(100, false));
-        assert!(!t.hook_alert_rings(103));
-        assert!(t.hook_alert_rings(110), "a later question rings");
+        assert!(!t.hook_alert_may_ring(103));
+        assert!(t.hook_alert_may_ring(110), "a later question rings");
     }
 
     #[test]

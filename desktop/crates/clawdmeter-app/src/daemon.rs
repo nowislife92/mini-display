@@ -532,8 +532,14 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     });
                 }
                 Ok(Command::SetDesk(d)) => {
-                    log::info!("desk status from the app: {}", d.word());
-                    v2.desk_set(d);
+                    if v2.desk_set(d) {
+                        log::info!("desk status from the app: {}", d.word());
+                    } else {
+                        log::info!(
+                            "desk status from the app: {} ignored (off, unknown, pending or unchanged)",
+                            d.word()
+                        );
+                    }
                 }
                 Ok(Command::HideChats(ids)) => engine.hide_chats(&ids),
                 Ok(Command::CancelFirmwareUpdate) => {
@@ -602,19 +608,31 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     DeviceEvent::Ack => {
                         acked_at.get_or_insert(now);
                     }
-                    DeviceEvent::DeskCycle => {
-                        let d = v2.desk_cycle();
-                        log::info!("desk status from the board: {}", d.word());
+                    // Desk Status from the board: only a v2 board on this
+                    // connection, and only a change from a confirmed state
+                    // (V2Runner::desk_set).
+                    DeviceEvent::DeskCycle if engine.v2().enabled => match v2.desk_cycle() {
+                        Some(d) => log::info!("desk status from the board: {}", d.word()),
+                        None => log::info!("desk status from the board: ignored (off, unknown or pending)"),
+                    },
+                    DeviceEvent::DeskPick(word) if engine.v2().enabled => {
+                        match clawdmeter_core::desk::Desk::parse(&word) {
+                            Some(d) if v2.desk_set(d) => log::info!("desk status picked on the board: {word}"),
+                            _ => log::info!("desk status picked on the board: {word} ignored (no change to make)"),
+                        }
                     }
-                    DeviceEvent::Hide(ids) => {
+                    DeviceEvent::DeskCycle | DeviceEvent::DeskPick(_) => {
+                        log::info!("desk status from a board without v2: ignored");
+                    }
+                    DeviceEvent::Hide(ids) if engine.v2().enabled => {
                         log::info!("chats hidden on the board: {}", ids.join(", "));
                         engine.hide_chats(&ids);
                     }
-                    DeviceEvent::NightToggle(on) => {
+                    DeviceEvent::NightToggle(on) if engine.v2().enabled => {
                         log::info!("night clock {} on the board", if on { "on" } else { "off" });
                         engine.board_night(on);
                     }
-                    DeviceEvent::Brightness { night, level } => {
+                    DeviceEvent::Brightness { night, level } if engine.v2().enabled => {
                         log::info!("{} brightness {level} on the board", if night { "night" } else { "day" });
                         let saved = crate::ui::settings::write_settings(&paths, move |s, _| {
                             if night {
@@ -628,7 +646,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                             Err(e) => log::warn!("couldn't save the board's brightness: {e}"),
                         }
                     }
-                    DeviceEvent::NeedIcon(key) => engine.icon_needed(&key),
+                    DeviceEvent::NeedIcon(key) if engine.v2().enabled => engine.icon_needed(&key),
+                    DeviceEvent::Hide(_)
+                    | DeviceEvent::NightToggle(_)
+                    | DeviceEvent::Brightness { .. }
+                    | DeviceEvent::NeedIcon(_) => log::debug!("board v2 event from a board without v2: ignored"),
                 }
             }
         }
@@ -868,6 +890,13 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 };
                 if label == "Icon" {
                     log::debug!("{label}: {} bytes", bytes.len());
+                } else if label == "Chats" {
+                    // Titles and workspaces stay out of the log.
+                    let n = serde_json::from_slice::<serde_json::Value>(&bytes)
+                        .ok()
+                        .and_then(|v| v["wc"]["c"].as_array().map(Vec::len))
+                        .unwrap_or(0);
+                    log::info!("{label}: {n} shown, {} bytes", bytes.len());
                 } else {
                     log::info!("{label}: {}", String::from_utf8_lossy(&bytes));
                 }

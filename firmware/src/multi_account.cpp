@@ -58,6 +58,12 @@ bool account_list_is_list(const char* json) {
 }
 
 void account_list_set(const AccountList* l, uint32_t now_ms) {
+    // An empty list ({"ma":[]}) is the app saying it stopped sending one:
+    // the screen goes back to the usage cards now, not in five minutes.
+    if (l->n == 0) {
+        has_live = false;
+        return;
+    }
     live_list = *l;
     has_live = true;
     live_at_ms = now_ms;

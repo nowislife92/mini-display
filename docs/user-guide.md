@@ -479,6 +479,17 @@ screen.
   on or off by hand until the next lock or unlock.
 - **Brightness**: the day and the night clock each keep their own level;
   PWR changes the one showing.
+- **Tap the casing** (the 2.16, with its accelerometer) to pick Desk
+  Status: the first tap shows the status as it is, each further tap moves it
+  on (Here, Phone, Away), and a bar along the bottom counts down three
+  seconds from the last tap. Then only a change goes out, once, as with the
+  app's buttons (so your PM chat hears once); a lone tap or a full loop sends
+  nothing. Taps are ignored while Desk Status isn't answering, right after a
+  touch or button press, while the board's chime plays, and while a speaker
+  under the board is playing. Over USB, `taps on` prints what it makes of
+  each knock (to tune it to your desk) and `tap` taps once.
+- **A Claude Code question** with no chat card for it (Orca off or down, or
+  another session) shows as a banner over the header; tap it to dismiss.
 
 On macOS the menu bar icon is a plain screen: it fades while the board is
 away and gets a dot while a chat waits. Its menu has the same Desk Status

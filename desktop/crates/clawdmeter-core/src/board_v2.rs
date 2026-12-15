@@ -137,14 +137,19 @@ pub struct NightClock {
     pub signals: bool,
 }
 
-/// The night clock write: on with its time, or off.
-pub fn encode_nc(on: Option<NightClock>) -> Vec<u8> {
-    let v = match on {
-        Some(c) => json!({ "nc": { "on": 1, "t": c.epoch, "z": c.utc_offset_min, "f": c.hour_format,
-                                   "s": c.style, "q": u8::from(c.signals) } }),
-        None => json!({ "nc": { "on": 0 } }),
-    };
+/// The night clock write: on or off, always with its time, format and
+/// signals, so one turned on by hand on the board has them.
+pub fn encode_nc(on: bool, c: NightClock) -> Vec<u8> {
+    let v = json!({ "nc": { "on": u8::from(on), "t": c.epoch, "z": c.utc_offset_min, "f": c.hour_format,
+                             "s": c.style, "q": u8::from(c.signals) } });
     serde_json::to_vec(&v).expect("nc serializes")
+}
+
+/// What an `nc` says, bar the time: a change of any of it is sent again.
+type NcSent = (bool, i32, u8, u8, bool);
+
+fn nc_sent(on: bool, c: &NightClock) -> NcSent {
+    (on, c.utc_offset_min, c.hour_format, c.style, c.signals)
 }
 
 /// The brightness levels write.
@@ -182,7 +187,7 @@ pub struct V2Write {
 enum Tag {
     None,
     Chats { rev: u16, ding: bool, empty: bool },
-    Night(bool),
+    Night(NcSent),
     Bright(u8, u8),
     Icon { key: String, n: usize, of: usize },
 }
@@ -212,7 +217,10 @@ pub struct BoardV2 {
     sent_wc_at: i64,
     ding_pending: bool,
     sent_dk: Option<Vec<u8>>,
-    sent_nc: Option<bool>,
+    sent_nc: Option<NcSent>,
+    /// Bumped when what the chat entries show changes outside the tracker
+    /// (a repo's name or colour, an icon made): the chats go again.
+    meta_rev: u16,
     nc_resend: bool,
     sent_br: Option<(u8, u8)>,
     icons_sent: HashSet<String>,
@@ -255,6 +263,9 @@ impl BoardV2 {
 
     /// The repos Orca listed (names, colours, icon sources).
     pub fn set_repos(&mut self, repos: Vec<RepoBadge>) {
+        if repos != self.repos {
+            self.meta_rev = self.meta_rev.wrapping_add(1);
+        }
         self.repos = repos;
     }
 
@@ -272,6 +283,10 @@ impl BoardV2 {
     /// The app made a project's icon (or couldn't: it stays on initials).
     pub fn set_icon(&mut self, repo_id: &str, bytes: Vec<u8>) {
         let key = icon::key(&bytes);
+        if self.icons.get(repo_id).is_none_or(|i| i.key != key) {
+            // The cards name the icon by its key: send them again with it.
+            self.meta_rev = self.meta_rev.wrapping_add(1);
+        }
         self.icons.insert(repo_id.to_owned(), BoardIcon { key, bytes });
     }
 
@@ -314,6 +329,18 @@ impl BoardV2 {
         if self.tracker.take_ding(now, quiet) {
             self.ding_pending = true;
         }
+        // Nothing left to ring for (hidden, ended): no ding goes out.
+        if self.tracker.visible().is_empty() {
+            self.ding_pending = false;
+        }
+    }
+
+    /// The owner hid these chats: if nothing is left, no ding is due.
+    pub fn hide(&mut self, ids: &[String]) {
+        self.tracker.hide(ids);
+        if self.tracker.visible().is_empty() {
+            self.ding_pending = false;
+        }
     }
 
     fn entries(&self) -> Vec<ChatEntry> {
@@ -344,11 +371,13 @@ impl BoardV2 {
     fn chats_write(&self, s: &V2Settings) -> V2Write {
         let entries = if s.orca_chats { self.entries() } else { Vec::new() };
         let total = if s.orca_chats { self.tracker.visible().len() } else { 0 };
-        let rev = self.tracker.revision();
+        let rev = self.tracker.revision().wrapping_add(self.meta_rev);
+        // A ding only rings with something to show.
+        let ding = self.ding_pending && !entries.is_empty();
         V2Write {
             kind: V2Kind::Chats,
-            bytes: encode_wc(rev, total, self.ding_pending, &entries),
-            tag: Tag::Chats { rev, ding: self.ding_pending, empty: entries.is_empty() },
+            bytes: encode_wc(rev, total, ding, &entries),
+            tag: Tag::Chats { rev, ding, empty: entries.is_empty() },
         }
     }
 
@@ -363,9 +392,10 @@ impl BoardV2 {
             return None;
         }
         let night = self.night_on(s);
-        if self.sent_nc != Some(night) || self.nc_resend {
-            let bytes = encode_nc(night.then_some(clock));
-            return Some(V2Write { kind: V2Kind::Night, bytes, tag: Tag::Night(night) });
+        let sent = nc_sent(night, &clock);
+        if self.sent_nc != Some(sent) || self.nc_resend {
+            let bytes = encode_nc(night, clock);
+            return Some(V2Write { kind: V2Kind::Night, bytes, tag: Tag::Night(sent) });
         }
         let w = self.chats_write(s);
         if let Tag::Chats { empty: true, .. } = w.tag {
@@ -393,7 +423,11 @@ impl BoardV2 {
                 sent_rev != rev
                     || sent_empty != empty
                     || self.ding_pending
-                    || (!empty && now - self.sent_wc_at >= WC_REFRESH_SECS)
+                    // The refresh renews the board's 90 s only from a newer
+                    // successful Orca answer, never a replay.
+                    || (!empty
+                        && now - self.sent_wc_at >= WC_REFRESH_SECS
+                        && self.tracker.last_ok().is_some_and(|t| t > self.sent_wc_at))
             }
         };
         due.then_some(w)
@@ -444,8 +478,8 @@ impl BoardV2 {
                     self.ding_pending = false;
                 }
             }
-            Tag::Night(on) => {
-                self.sent_nc = Some(*on);
+            Tag::Night(sent) => {
+                self.sent_nc = Some(*sent);
                 self.nc_resend = false;
             }
             Tag::Bright(d, n) => self.sent_br = Some((*d, *n)),
@@ -561,13 +595,18 @@ mod tests {
 
     #[test]
     fn nc_and_br_bytes() {
-        let on = String::from_utf8(encode_nc(Some(clock()))).unwrap();
+        let on = String::from_utf8(encode_nc(true, clock())).unwrap();
         let v: Value = serde_json::from_str(&on).unwrap();
         assert_eq!(v["nc"]["on"], 1);
         assert_eq!(v["nc"]["t"], 1_797_296_640i64);
         assert_eq!(v["nc"]["z"], -300);
         assert_eq!(v["nc"]["f"], 12);
-        assert_eq!(encode_nc(None), br#"{"nc":{"on":0}}"#);
+        let off: Value = serde_json::from_slice(&encode_nc(false, clock())).unwrap();
+        assert_eq!(
+            (off["nc"]["on"].as_u64(), off["nc"]["t"].as_i64()),
+            (Some(0), Some(1_797_296_640)),
+            "off seeds the time"
+        );
         assert_eq!(encode_br(3, 9), br#"{"br":{"d":3,"n":3}}"#);
     }
 
@@ -587,7 +626,7 @@ mod tests {
         b.on_connected(true);
         let w = b.next_urgent(&s(), clock()).unwrap();
         assert_eq!(w.kind, V2Kind::Night, "the night clock's state first");
-        assert_eq!(w.bytes, encode_nc(None));
+        assert_eq!(w.bytes, encode_nc(false, clock()));
         b.mark_written(0, &w);
         let w = b.next_urgent(&s(), clock()).unwrap();
         assert_eq!(w.kind, V2Kind::Desk);
@@ -618,7 +657,15 @@ mod tests {
         let mut off = s();
         off.night_clock = false;
         let w = b.next_urgent(&off, clock()).unwrap();
-        assert_eq!(w.bytes, encode_nc(None), "the setting off: no clock even when locked");
+        assert_eq!(w.bytes, encode_nc(false, clock()), "the setting off: no clock even when locked");
+        b.mark_written(0, &w);
+        // Locked with the clock on: a change of its signals goes out again.
+        let w = b.next_urgent(&s(), clock()).unwrap();
+        b.mark_written(0, &w);
+        let quiet = NightClock { signals: false, ..clock() };
+        assert_eq!(b.next_urgent(&s(), quiet).map(|w| w.kind), Some(V2Kind::Night), "signals changed while locked");
+        let later = NightClock { epoch: clock().epoch + 60, ..clock() };
+        assert!(b.next_urgent(&s(), later).is_none_or(|w| w.kind != V2Kind::Night), "the time alone isn't a change");
     }
 
     #[test]
@@ -647,8 +694,10 @@ mod tests {
         let w = b.next_chats(10, &s()).unwrap();
         b.mark_written(10, &w);
         assert!(b.next_chats(39, &s()).is_none());
-        assert!(b.next_chats(40, &s()).is_some(), "30 s later while chats wait");
-        b.tracker.tick(10 + crate::orca::STALE_AFTER_SECS + 1);
+        assert!(b.next_chats(40, &s()).is_none(), "no newer answer: no replay");
+        b.tracker.update(Snapshot::Ok(vec![chat("a", "A", "r")]), 35);
+        assert!(b.next_chats(40, &s()).is_some(), "30 s later, from a newer answer");
+        b.tracker.tick(35 + crate::orca::STALE_AFTER_SECS + 1);
         let w = b.next_urgent(&s(), clock()).unwrap();
         assert_eq!(w.kind, V2Kind::Night);
         b.mark_written(200, &w);
@@ -665,6 +714,7 @@ mod tests {
         let w = b.next_chats(10, &s()).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&w.bytes).unwrap()["wc"]["d"], 1);
         b.mark_written(10, &w);
+        b.tracker.update(Snapshot::Ok(vec![chat("a", "A", "r")]), 45);
         let w = b.next_chats(50, &s()).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&w.bytes).unwrap()["wc"]["d"], 0);
     }

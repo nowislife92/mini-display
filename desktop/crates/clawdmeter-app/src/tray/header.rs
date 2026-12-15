@@ -124,7 +124,7 @@ impl Header {
             refresh,
             desk: desk(s),
             chats,
-            rows: s.accounts.iter().take(ACCOUNT_ROWS).map(row).collect(),
+            rows: board_rows(&s.accounts).into_iter().map(row).collect(),
             chime: desktop_chime,
             update: None,
             provider: super::provider(s),
@@ -192,6 +192,18 @@ fn chat(c: &crate::ipc::ChatSnap, now: i64) -> Chat {
         meta,
         title: if c.title.is_empty() { "Waiting".into() } else { c.title.clone() },
     }
+}
+
+/// The board's four: the first in the owner's order, with the account in
+/// use in the last place when it's further down (`Engine::board_accounts`).
+fn board_rows(all: &[crate::ipc::AccountRowSnap]) -> Vec<&crate::ipc::AccountRowSnap> {
+    let mut rows: Vec<&crate::ipc::AccountRowSnap> = all.iter().take(ACCOUNT_ROWS).collect();
+    if rows.len() == ACCOUNT_ROWS && !rows.iter().any(|a| a.in_use) {
+        if let Some(used) = all.iter().skip(ACCOUNT_ROWS).find(|a| a.in_use) {
+            rows[ACCOUNT_ROWS - 1] = used;
+        }
+    }
+    rows
 }
 
 fn row(a: &crate::ipc::AccountRowSnap) -> Row {
@@ -303,6 +315,15 @@ mod tests {
         assert_eq!((rows[0].value.as_str(), rows[0].frac, rows[0].tick), ("91%", 0.91, Some(0.8)));
         assert!(rows[2].in_use && !rows[0].in_use);
         assert_eq!((rows[3].value.as_str(), rows[3].frac), ("0%", 0.0), "a real zero");
+    }
+
+    #[test]
+    fn a_fifth_account_in_use_takes_the_last_row() {
+        let mut s = snap();
+        s.accounts[2].in_use = false;
+        s.accounts[4].in_use = true;
+        let names: Vec<_> = h(&s).rows.iter().map(|r| r.label.clone()).collect();
+        assert_eq!(names, ["Personal", "Work", "Dev", "Fifth"]);
     }
 
     #[test]

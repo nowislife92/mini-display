@@ -686,18 +686,20 @@ impl Render for OverviewView {
             return page.child(foot);
         };
 
+        // The waiting chats, whatever the board's layout (the menu bar's
+        // "View all" opens this page).
+        let chats: Vec<ChatSnap> = s.chats.iter().filter(|c| !c.hidden).cloned().collect();
+        if !chats.is_empty() {
+            page = page.child(section(&t, "Waiting on you")).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(chats.into_iter().map(|c| self.chat_card(&t, c, now, cx))),
+            );
+            page = page.child(section(&t, "Usage"));
+        }
         if v2 {
-            let chats: Vec<ChatSnap> = s.chats.iter().filter(|c| !c.hidden).cloned().collect();
-            if !chats.is_empty() {
-                page = page.child(section(&t, "Waiting on you")).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .children(chats.into_iter().map(|c| self.chat_card(&t, c, now, cx))),
-                );
-                page = page.child(section(&t, "Usage"));
-            }
             let compact = waiting > 0;
             page = page.child(
                 div()

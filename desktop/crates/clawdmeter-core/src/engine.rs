@@ -957,7 +957,8 @@ impl Engine {
     /// ([`Engine::next_write`]), so the press goes on to another account.
     /// `None` when none would.
     pub fn next_device_account(&self, now: i64) -> Option<Option<PathBuf>> {
-        let accounts: Vec<&PathBuf> = self.settings.accounts().map(|(d, _)| d).collect();
+        // In the owner's order (the board's rows, the Accounts page).
+        let accounts: Vec<&PathBuf> = self.settings.accounts_in_order().into_iter().map(|(d, _)| d).collect();
         if accounts.len() < 2 {
             return None;
         }
@@ -1052,11 +1053,14 @@ impl Engine {
     /// drops a list after five minutes without one). Call
     /// [`Engine::mark_list_written`] after a successful write.
     pub fn next_list_write(&mut self, now: i64) -> Option<AccountList> {
-        if !self.device_multi
-            || self.settings.device_layout != DeviceLayout::All
-            || self.settings.accounts().nth(1).is_none()
-        {
+        if !self.device_multi {
             return None;
+        }
+        if self.settings.device_layout != DeviceLayout::All || self.settings.accounts().nth(1).is_none() {
+            // Not wanted any more (One at a time, or one account left): an
+            // empty list once, so the board drops the one it has now.
+            let board_has_one = self.sent_list.as_ref().is_some_and(|l| !l.ma.is_empty());
+            return board_has_one.then(|| AccountList { ma: Vec::new() });
         }
         let list = self.account_list(now);
         let due = match &self.sent_list {
@@ -1147,7 +1151,7 @@ impl Engine {
 
     /// The owner hid these chats (on the board or in the app).
     pub fn hide_chats(&mut self, episodes: &[String]) {
-        self.v2.tracker.hide(episodes);
+        self.v2.hide(episodes);
     }
 
     /// Desk Status as the app shows it.
@@ -1177,8 +1181,17 @@ impl Engine {
         self.board_night.unwrap_or(self.settings.night_clock && self.v2.locked())
     }
 
+    /// The clock the board shows: board v2's header always has one, so
+    /// "off" is Auto there (the Device page shows it so).
+    fn clock_mode(&self) -> ClockMode {
+        match self.settings.clock {
+            ClockMode::Off if self.v2.enabled => ClockMode::Auto,
+            c => c,
+        }
+    }
+
     fn night_clock(&self, now: i64, host: HostClock) -> NightClock {
-        let twelve = match self.settings.clock {
+        let twelve = match self.clock_mode() {
             ClockMode::H12 => true,
             ClockMode::H24 => false,
             ClockMode::Off | ClockMode::Auto => host.prefers_12h,
@@ -1269,6 +1282,10 @@ impl Engine {
     }
 
     fn chat_rows(&self) -> Vec<ChatRow> {
+        // Orca off: no chats anywhere, at once (not after their 90 s).
+        if !self.settings.orca_chats {
+            return Vec::new();
+        }
         let visible: Vec<&str> = self.v2.tracker.visible().iter().map(|w| w.id.as_str()).collect();
         self.v2
             .tracker
@@ -1305,9 +1322,15 @@ impl Engine {
         let pk = u8::from(self.settings.tap_face);
         let ds = self.settings.display_sleep.code();
         let quiet = self.quiet_hours();
-        let k = self.settings.buttons.map(ButtonAction::code);
+        // Presets 8 and 9 are board v2's: another board would keep its old
+        // action (or misread the code), so it gets "nothing" for them.
+        let v2 = self.v2.enabled;
+        let k = self.settings.buttons.map(|b| match b {
+            ButtonAction::DeskCycle | ButtonAction::HideOrNight if !v2 => ButtonAction::None.code(),
+            b => b.code(),
+        });
         let th = self.colors();
-        let clock = clock_fields(self.settings.clock, utc(now), host.utc_offset_secs, host.prefers_12h);
+        let clock = clock_fields(self.clock_mode(), utc(now), host.utc_offset_secs, host.prefers_12h);
         // With the title clock off, the reset lines still need the time to
         // say when a reset falls: `lt`, in this computer's hour format.
         let reset_times = self.settings.reset_time != ResetTime::Countdown;
@@ -1410,7 +1433,7 @@ impl Engine {
         // and none rings under the night clock.
         let beep = att.beep
             && !(self.v2.enabled && self.night_shown())
-            && !(self.v2.enabled && self.settings.orca_chats && !self.v2.tracker.hook_alert_rings(now));
+            && !(self.v2.enabled && self.settings.orca_chats && !self.v2.tracker.hook_alert_may_ring(now));
         if beep {
             payload.b = Some(1);
         }
@@ -1437,6 +1460,11 @@ impl Engine {
         self.fresh_poll = false;
         if w.payload.b.is_some() || w.payload.m.is_some() || w.payload.x.is_some() || self.attention.pending() {
             self.attention.mark_sent();
+        }
+        // The hook's ding rang (it reached the board): Orca's episode for the
+        // same question shares it.
+        if w.payload.b.is_some() {
+            self.v2.tracker.note_hook_ding(now);
         }
         if let Some(es) = w.payload.es {
             self.sent_seq = es;
@@ -1710,6 +1738,50 @@ mod tests {
         e.on_poll_results(T0 + 70, vec![(PathBuf::from("/h/d"), Ok(weekly(34, 12)))]);
         let l = list(&mut e, T0 + 70).unwrap();
         assert_eq!(l.ma[2].w, Some(34), "a change goes out at once");
+    }
+
+    #[test]
+    fn one_at_a_time_clears_the_boards_list_once() {
+        let mut e = four(true);
+        assert!(list(&mut e, T0).is_some());
+        let mut one = e.settings().clone();
+        one.device_layout = DeviceLayout::One;
+        e.update_settings(one);
+        let l = list(&mut e, T0 + 5).expect("an empty list, so the board drops its own");
+        assert!(l.ma.is_empty());
+        assert!(e.next_list_write(T0 + 200).is_none(), "once");
+    }
+
+    #[test]
+    fn a_v2_board_always_gets_the_time() {
+        let mut e = Engine::new(settings(""));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        e.set_device_v2(true);
+        let host = HostClock { utc_offset_secs: 0, prefers_12h: true };
+        let w = std::iter::from_fn(|| match e.next_outgoing(T0, host) {
+            Some(Outgoing::Usage(w)) => Some(Some(*w)),
+            Some(o) => {
+                e.mark_outgoing(T0, &o);
+                Some(None)
+            }
+            None => None,
+        })
+        .flatten()
+        .next()
+        .expect("a usage write");
+        assert!(w.payload.t.is_some(), "clock off in the config: the v2 header still has the time");
+    }
+
+    #[test]
+    fn presets_8_and_9_only_to_a_v2_board() {
+        let mut e = Engine::new(settings("button_primary = desk-status\nbutton_secondary = hide-or-night\n"));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        let w = e.next_write(T0, HostClock::default()).unwrap();
+        assert_eq!((w.payload.k1, w.payload.k2), (Some(0), Some(0)), "stock firmware: nothing, not 8/9");
+        e.mark_written(T0, &w);
+        e.set_device_v2(true);
+        let w = e.next_write(T0 + 1, HostClock::default()).unwrap();
+        assert_eq!((w.payload.k1, w.payload.k2), (Some(8), Some(9)));
     }
 
     #[test]
@@ -3361,6 +3433,7 @@ mod tests {
         assert_eq!(w.payload.b, None, "no ding under the night clock");
         e.on_orca(Snapshot::Ok(vec![orca("a")]), T0 + 2, 0);
         drain(&mut e, T0 + 2);
+        e.on_orca(Snapshot::Ok(vec![orca("a")]), T0 + 35, 0);
         let Outgoing::V2(w) = e.next_outgoing(T0 + 40, HostClock::default()).unwrap() else { panic!() };
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&w.bytes).unwrap()["wc"]["d"], 0);
         // Quiet hours (23:00–07:00), at 01:00 UTC.

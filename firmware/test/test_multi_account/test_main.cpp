@@ -97,6 +97,16 @@ static void test_clear_drops_list(void) {
     TEST_ASSERT_NULL(account_list_live(200));
 }
 
+static void test_an_empty_list_drops_the_live_one(void) {
+    AccountList l = {};
+    account_list_parse(FOUR, &l);
+    account_list_set(&l, 100);
+    AccountList empty = {};
+    TEST_ASSERT_TRUE(account_list_parse("{\"ma\":[]}", &empty));
+    account_list_set(&empty, 150);
+    TEST_ASSERT_NULL(account_list_live(200));
+}
+
 static void test_none_at_boot(void) { TEST_ASSERT_NULL(account_list_live(0)); }
 
 static void test_millis_wraparound(void) {
@@ -117,6 +127,7 @@ int main(int, char**) {
     RUN_TEST(test_extra_entries_ignored);
     RUN_TEST(test_ttl_expires_list);
     RUN_TEST(test_clear_drops_list);
+    RUN_TEST(test_an_empty_list_drops_the_live_one);
     RUN_TEST(test_none_at_boot);
     RUN_TEST(test_millis_wraparound);
     return UNITY_END();
