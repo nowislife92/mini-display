@@ -22,7 +22,7 @@ lv_font_conv --font assets/TiemposText-400-Regular.otf \
   --size 44 --format lvgl --bpp 4 --no-compress \
   -o firmware/src/font_tiempos_44.c --lv-include "lvgl.h"
 
-for size in 48 28 24 20 18 16 14 12; do
+for size in 48 44 36 28 24 20 18 16 14 12; do
   lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20-0x7E \
     --size "$size" --format lvgl --bpp 4 --no-compress \
     -o "firmware/src/font_styrene_${size}.c" --lv-include "lvgl.h"
@@ -36,6 +36,13 @@ lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x25,0x2D,0x30-0x39,0x73
   --size 32 --format lvgl --bpp 4 --no-compress \
   -o firmware/src/font_styrene_32.c --lv-include "lvgl.h"
 
+# The board clock's digits: digits, ":", space and "A", "M", "P" only. After
+# the LVGL 9 steps below, set line_height = 140 and base_line = 30 (the full
+# ASCII range's at this size).
+lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x30-0x3A,0x41,0x4D,0x50 \
+  --size 132 --format lvgl --bpp 4 --no-compress \
+  -o firmware/src/font_styrene_132.c --lv-include "lvgl.h"
+
 for size in 32 24 18; do
   lv_font_conv --font assets/DejaVuSansMono.ttf \
     -r 0x20-0x7E,0xB7,0x2026,0x2722,0x2733,0x2736,0x273B,0x273D \
@@ -44,7 +51,7 @@ for size in 32 24 18; do
 done
 ```
 
-For the subset fonts (Styrene 32, Tiempos 44), also add a line under the
+For the subset fonts (Styrene 32 and 132, Tiempos 44), also add a line under the
 `Opts:` header saying which glyphs they hold and that the line metrics are
 the full range's, so nobody draws other text with them.
 
