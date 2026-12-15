@@ -1,0 +1,11 @@
+# Four-account screen (multi_account.h, ui_multi_show): the app's list-only
+# write puts one card per account over the usage cards; alerts, themes and
+# settings still work; with no list for MA_TTL_MS the usage cards come back.
+#   SDL_VIDEODRIVER=dummy SIM_SCENARIO=sim/multi_account.jsonl .pio/build/sim/program
+{"name":"usage only (stock screen)","hold_ms":2500,"s":0,"sr":-1,"w":89,"wr":6300,"wf":82,"st":"allowed","acct":"week","t":1797278000,"tf":12,"ok":true,"an":"Work","al":1}
+{"name":"account list","hold_ms":3000,"ma":[{"n":"Personal","w":91,"wr":2580,"wf":74},{"n":"Work","w":89,"wr":6300,"wf":82,"u":1},{"n":"Dev"},{"n":"Codex","w":0,"wr":10079,"cx":1}]}
+{"name":"alert over the cards","hold_ms":3000,"s":0,"sr":-1,"w":89,"wr":6300,"wf":82,"st":"allowed","acct":"week","t":1797278000,"tf":12,"ok":true,"an":"Work","al":1,"m":"Question for you","b":1}
+{"name":"alert cleared","hold_ms":2500,"s":0,"sr":-1,"w":89,"wr":6300,"wf":82,"st":"allowed","acct":"week","t":1797278000,"tf":12,"ok":true,"an":"Work","al":1,"x":1}
+{"name":"light theme","hold_ms":2500,"s":0,"sr":-1,"w":89,"wr":6300,"wf":82,"st":"allowed","acct":"week","t":1797278000,"tf":12,"ok":true,"an":"Work","al":1,"th":"fdf6e3eee8d5073642657b83268bd2859900b58900dc322fe0dbc6cb4b16073642"}
+{"name":"list update: Dev read, Work stale, Personal in use","hold_ms":3000,"ma":[{"n":"Personal","w":93,"wr":2500,"wf":76,"u":1},{"n":"Work","w":89,"wr":6200,"wf":82,"st":1},{"n":"Dev","w":34,"wr":9000,"wf":12},{"n":"Codex","w":5,"wr":10000,"cx":1}]}
+{"name":"no list for 5 min: usage cards back","hold_ms":310000,"s":0,"sr":-1,"w":89,"wr":6300,"wf":82,"st":"allowed","acct":"week","t":1797278000,"tf":12,"ok":true,"an":"Work","al":1}

@@ -18,6 +18,7 @@
 #include "fable.h"
 #include "account_line.h"
 #include "reset_time.h"
+#include "multi_account.h"
 
 // Where everything goes, from the panel's shape (layout.h). Computed once in
 // ui_init() and treated as const for the rest of the program; a new panel
@@ -46,7 +47,7 @@ static_assert(LAYOUT_BATT_W == ICON_BATTERY_W && LAYOUT_BATT_W_MID == ICON_BATTE
 // follow the data (bar fills, the pace text) are recomputed instead.
 enum ThemedPart : uint8_t { PART_BG, PART_TEXT, PART_IMAGE };
 struct Themed { lv_obj_t* obj; ThemeColor tok; ThemedPart part; lv_style_selector_t sel; };
-static Themed themed[40];
+static Themed themed[72];   // the usage screen plus the account cards
 static int    n_themed = 0;
 
 static void paint(const Themed& t) {
@@ -79,6 +80,8 @@ static uint32_t clock_base_ms = 0;
 static int      clock_fmt = 24;   // 12 or 24, set from the daemon payload
 static int      clock_last_min = -1;   // last rendered minute; avoids redrawing the title every tick
 static lv_obj_t* usage_group;   // the two usage panels — shown when connected
+static lv_obj_t* stock_group;   // inside usage_group: the two usage cards, hidden while account cards show
+static lv_obj_t* multi_group;   // inside usage_group: the account cards (ui_multi_show)
 static lv_obj_t* pair_group;    // pairing hint — shown when disconnected
 static lv_obj_t* pair_lines[4]; // its lines: heading, two steps, the hold note
 static PairHint  pair_hint = PAIR_HINT_NORMAL;
@@ -358,8 +361,8 @@ static lv_obj_t* make_plain(lv_obj_t* parent, int h) {
     return o;
 }
 
-static FableOverlay make_fable_overlay(lv_obj_t* bar) {
-    const int h = L.bar_h - 2 * lv_obj_get_style_border_width(bar, LV_PART_MAIN);
+static FableOverlay make_fable_overlay(lv_obj_t* bar, int bar_h = -1) {
+    const int h = (bar_h < 0 ? L.bar_h : bar_h) - 2 * lv_obj_get_style_border_width(bar, LV_PART_MAIN);
     FableOverlay f;
     f.clip = make_plain(bar, h);
     f.strip = make_plain(f.clip, h);
@@ -702,6 +705,151 @@ static void build_resets_card(void) {
                    L.resets_chips_y + (L.resets_chip_h - lv_font_get_line_height(L.resets_font)) / 2);
 }
 
+// ---- Account cards (multi_account.h, Layout.multi*). One compact card per
+// account, in place of the two usage cards while the app's list is live: the
+// label (and a dot on the account in use), the weekly bar with the Fable
+// strip (Claude) or white (Codex), the percentage, and the reset line under
+// them. An unread account shows "--", never 0 %; a stale one is faded.
+struct MultiCard {
+    lv_obj_t *panel, *label, *dot, *pct, *bar, *session, *reset;
+    FableOverlay fable;
+};
+static MultiCard multi_cards[MA_MAX];
+static AccountList multi_list;
+static bool multi_on = false;
+
+static void build_multi_cards(void) {
+    multi_group = lv_obj_create(usage_group);
+    lv_obj_remove_style_all(multi_group);
+    lv_obj_set_size(multi_group, L.w, L.h);
+    lv_obj_clear_flag(multi_group, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_add_flag(multi_group, (lv_obj_flag_t)(LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_HIDDEN));
+    if (!L.multi_ok) return;
+    const int inner = L.multi[0].w - 2 * L.multi_pad_x;
+    const int top_row = lv_font_get_line_height(L.multi_label_font) > lv_font_get_line_height(L.multi_pct_font)
+                      ? lv_font_get_line_height(L.multi_label_font) : lv_font_get_line_height(L.multi_pct_font);
+    const int bar_x = L.multi_label_w + MULTI_GAP;
+    const int bar_w = inner - L.multi_label_w - L.multi_pct_w - 2 * MULTI_GAP;
+    const int bar_y = (top_row - L.multi_bar_h) / 2;
+    for (int i = 0; i < MA_MAX; i++) {
+        MultiCard& c = multi_cards[i];
+        const LayoutRect& r = L.multi[i];
+        c.panel = make_panel(multi_group, r.x, r.y, r.w, r.h);
+        lv_obj_set_style_pad_left(c.panel, L.multi_pad_x, 0);
+        lv_obj_set_style_pad_right(c.panel, L.multi_pad_x, 0);
+        lv_obj_set_style_pad_top(c.panel, L.multi_pad_y, 0);
+        lv_obj_set_style_pad_bottom(c.panel, L.multi_pad_y, 0);
+
+        c.label = lv_label_create(c.panel);
+        lv_obj_set_style_text_font(c.label, L.multi_label_font, 0);
+        themed_text(c.label, TH_TEXT);
+        lv_label_set_long_mode(c.label, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(c.label, L.multi_label_w - 14);
+        lv_obj_set_pos(c.label, 0, (top_row - lv_font_get_line_height(L.multi_label_font)) / 2);
+        lv_label_set_text(c.label, "");
+
+        c.dot = lv_obj_create(c.panel);
+        lv_obj_remove_style_all(c.dot);
+        lv_obj_set_size(c.dot, 8, 8);
+        lv_obj_set_style_radius(c.dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(c.dot, LV_OPA_COVER, 0);
+        themed_bg(c.dot, TH_ACCENT);
+        lv_obj_add_flag(c.dot, LV_OBJ_FLAG_HIDDEN);
+
+        c.bar = make_bar(c.panel, bar_x, bar_y, bar_w, L.multi_bar_h);
+        c.fable = make_fable_overlay(c.bar, L.multi_bar_h);
+        c.session = make_bar(c.panel, bar_x, bar_y + L.multi_bar_h + 2, bar_w, 4);
+        lv_obj_set_style_radius(c.session, 2, LV_PART_MAIN);
+        lv_obj_set_style_radius(c.session, 2, LV_PART_INDICATOR);
+        lv_obj_add_flag(c.session, LV_OBJ_FLAG_HIDDEN);
+
+        c.pct = lv_label_create(c.panel);
+        lv_obj_set_style_text_font(c.pct, L.multi_pct_font, 0);
+        lv_obj_set_width(c.pct, L.multi_pct_w);
+        lv_obj_set_style_text_align(c.pct, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(c.pct, inner - L.multi_pct_w, (top_row - lv_font_get_line_height(L.multi_pct_font)) / 2);
+        lv_label_set_text(c.pct, "");
+
+        c.reset = lv_label_create(c.panel);
+        lv_obj_set_style_text_font(c.reset, L.multi_reset_font, 0);
+        themed_text(c.reset, TH_DIM);
+        lv_obj_set_pos(c.reset, 0, L.multi_reset_y);
+        lv_label_set_text(c.reset, "");
+    }
+}
+
+static void draw_multi_card(MultiCard& c, const AccountEntry& a) {
+    lv_label_set_text(c.label, a.label);
+    // The dot just past the label's text (or its clipped width).
+    if (a.in_use) {
+        int tw = layout_text_width(L.multi_label_font, a.label);
+        const int max_w = L.multi_label_w - 14;
+        if (tw > max_w) tw = max_w;
+        const int lh = lv_font_get_line_height(L.multi_label_font);
+        lv_obj_set_pos(c.dot, tw + 6, lv_obj_get_y(c.label) + (lh - 8) / 2);
+        lv_obj_clear_flag(c.dot, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(c.dot, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    const bool known = a.weekly_pct >= 0;
+    const int w = known ? (a.weekly_pct > 100 ? 100 : a.weekly_pct) : 0;
+    lv_bar_set_value(c.bar, w, LV_ANIM_OFF);
+    const lv_color_t fill = a.codex ? COL_TEXT : bar_color((float)a.weekly_pct, a.weekly_reset_mins, 7 * 24 * 60);
+    lv_obj_set_style_bg_color(c.bar, fill, LV_PART_INDICATOR);
+    if (known) lv_label_set_text_fmt(c.pct, "%d%%", (int)a.weekly_pct);
+    else       lv_label_set_text(c.pct, "--");
+    lv_obj_set_style_text_color(c.pct, known ? COL_TEXT : COL_DIM, 0);
+    if (!a.codex && known && a.fable_pct > 0) place_fable(c.fable, a.fable_pct, w);
+    else hide_fable(c.fable);
+
+    if (a.session_pct >= 0) {
+        lv_bar_set_value(c.session, a.session_pct > 100 ? 100 : a.session_pct, LV_ANIM_OFF);
+        lv_obj_set_style_bg_color(c.session,
+            a.codex ? COL_TEXT : bar_color((float)a.session_pct, a.session_reset_mins, 5 * 60), LV_PART_INDICATOR);
+        lv_obj_clear_flag(c.session, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(c.session, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    char buf[48];
+    if (known) format_reset_time(a.weekly_reset_mins, 0, have_last_data ? last_data.clock_fmt : 24,
+                                 buf, sizeof(buf), "---");
+    else snprintf(buf, sizeof(buf), "Waiting for usage");
+    lv_label_set_text(c.reset, buf);
+    lv_obj_set_style_opa(c.panel, a.stale ? LV_OPA_60 : LV_OPA_COVER, 0);
+}
+
+static void redraw_multi(void) {
+    if (!multi_on) return;
+    for (int i = 0; i < MA_MAX; i++) {
+        if (i < multi_list.n) {
+            draw_multi_card(multi_cards[i], multi_list.e[i]);
+            lv_obj_clear_flag(multi_cards[i].panel, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(multi_cards[i].panel, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+void ui_multi_show(const AccountList* list) {
+    if (!multi_group || !stock_group) return;
+    if (!L.multi_ok || !list || list->n == 0) {
+        if (!multi_on) return;
+        multi_on = false;
+        lv_obj_add_flag(multi_group, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(stock_group, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    multi_list = *list;
+    multi_on = true;
+    lv_obj_add_flag(stock_group, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(multi_group, LV_OBJ_FLAG_HIDDEN);
+    redraw_multi();
+}
+
+bool ui_multi_showing(void) { return multi_on; }
+
 static void init_usage_screen(lv_obj_t* scr) {
     usage_container = lv_obj_create(scr);
     lv_obj_set_size(usage_container, L.w, L.h);
@@ -727,7 +875,13 @@ static void init_usage_screen(lv_obj_t* scr) {
     lv_obj_clear_flag(usage_group, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(usage_group, LV_OBJ_FLAG_EVENT_BUBBLE);
 
-    panel_session = make_usage_panel(usage_group, L.card[0], L.pills[0],
+    stock_group = lv_obj_create(usage_group);
+    lv_obj_remove_style_all(stock_group);
+    lv_obj_set_size(stock_group, L.w, L.h);
+    lv_obj_clear_flag(stock_group, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_add_flag(stock_group, LV_OBJ_FLAG_EVENT_BUBBLE);
+
+    panel_session = make_usage_panel(stock_group, L.card[0], L.pills[0],
                      &lbl_session_pct, &lbl_session_label,
                      &bar_session, &lbl_session_reset);
 
@@ -751,7 +905,7 @@ static void init_usage_screen(lv_obj_t* scr) {
     lv_obj_set_pos(lbl_spending_status, 0, L.reset_y + 20);
     lv_obj_add_flag(lbl_spending_status, LV_OBJ_FLAG_HIDDEN);
 
-    panel_weekly = make_usage_panel(usage_group, L.card[1], L.pills[1],
+    panel_weekly = make_usage_panel(stock_group, L.card[1], L.pills[1],
                      &lbl_weekly_pct, &lbl_weekly_label,
                      &bar_weekly, &lbl_weekly_reset);
     // Recolor enabled so enterprise period box can color pace and reset separately
@@ -764,6 +918,7 @@ static void init_usage_screen(lv_obj_t* scr) {
     tick_weekly  = make_pace_tick(bar_weekly);
 
     build_resets_card();
+    build_multi_cards();
 
     build_pair_group(usage_container);
 
@@ -777,6 +932,12 @@ static void init_usage_screen(lv_obj_t* scr) {
 
 // ---- Attention message on the status line (the director sequences the rest).
 static bool alert_active = false;
+// This build's quieter screen: no battery icon (a desk board on USB), and an
+// empty status line while all is well (no whimsical verbs, no account
+// reminder); it still names alerts, "Connected", waiting and stale.
+#define SHOW_BATTERY_ICON false
+#define SHOW_IDLE_VERBS   false
+static bool idle_blank_shown = false;
 static const char* still_shown = nullptr;   // minimal mode: status word on screen
 
 // ======== Public API ========
@@ -1040,12 +1201,14 @@ void ui_set_pace_marker(bool on) {
     if (on == pace_marker) return;
     pace_marker = on;
     if (have_last_data) apply_bar_colors(&last_data);
+    redraw_multi();
 }
 
 // Redraws the reset lines from the last numbers, as ui_update() would.
 void ui_set_reset_time(ResetTimeMode mode) {
     if (mode == reset_time_mode) return;
     reset_time_mode = mode;
+    redraw_multi();
     if (!have_last_data || last_data.enterprise) return;
     draw_session_reset(&last_data);
     if (!codex_resets_card(&last_data)) draw_weekly_reset(&last_data);
@@ -1054,6 +1217,7 @@ void ui_set_reset_time(ResetTimeMode mode) {
 void ui_apply_theme(void) {
     for (int i = 0; i < n_themed; i++) paint(themed[i]);
     apply_pair_text();   // its last line follows the hold state
+    redraw_multi();
     if (have_last_data) {
         apply_bar_colors(&last_data);
         if (codex_resets_card(&last_data)) draw_resets_card(&last_data);
@@ -1230,6 +1394,15 @@ void ui_tick_anim(void) {
         return;
     }
 
+    if (!SHOW_IDLE_VERBS && s_ble_connected && view_state != 1 && now - connected_at_ms >= CONNECTED_SHOW_MS) {
+        if (!idle_blank_shown) {
+            lv_label_set_text(lbl_anim, "");
+            idle_blank_shown = true;
+        }
+        return;
+    }
+    idle_blank_shown = false;
+
     // The verb changes every verb_ms; at No-nonsense that's once a minute
     // and the spinner holds still, so the line only redraws when the word
     // does (clawd_policy.h, liveliness).
@@ -1297,7 +1470,9 @@ void ui_tick_anim(void) {
 }
 
 static void apply_battery_visibility(void) {
-    if (battery_img) lv_obj_clear_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
+    if (!battery_img) return;
+    if (SHOW_BATTERY_ICON) lv_obj_clear_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
+    else                   lv_obj_add_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
 }
 
 void ui_update_ble_status(ble_state_t state, const char* name, const char* mac) {
@@ -1345,6 +1520,7 @@ void ui_set_alert_text(const char* message) {
     }
     if (!alert_active) return;
     alert_active = false;
+    idle_blank_shown = false;   // the alert's text is still up: blank it on the next tick
     lv_label_set_long_mode(lbl_anim, LV_LABEL_LONG_WRAP);
     lv_obj_set_size(lbl_anim, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     anim_last_ms = 0;          // whimsical line redraws on the next tick

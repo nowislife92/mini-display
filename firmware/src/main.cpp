@@ -30,6 +30,7 @@
 #include "hal/touch_hal.h"
 #include "hal/input_hal.h"
 #include "button_action.h"
+#include "multi_account.h"
 #include "hal/power_hal.h"
 #include "hal/imu_hal.h"
 #include "hal/sound_hal.h"
@@ -633,7 +634,13 @@ void loop() {
         last_ble_state = bs;
         idle_set_computer_linked(bs == BLE_STATE_CONNECTED);
         ui_update_ble_status(bs, ble_get_device_name(), ble_get_mac_address());
+        if (bs != BLE_STATE_CONNECTED) {   // the list was this link's: back to the usage cards
+            account_list_clear();
+            ui_multi_show(nullptr);
+        }
     }
+    // No list for MA_TTL_MS (the official app never sends one): usage cards.
+    if (ui_multi_showing() && !account_list_live(millis())) ui_multi_show(nullptr);
 
     static int  last_pct      = -2;
     static bool last_charging = false;
@@ -652,7 +659,17 @@ void loop() {
     check_serial_cmd();
 
     if (ble_has_data()) {
-        if (parse_json(ble_get_data(), &usage)) {
+        const char* json = ble_get_data();
+        AccountList list;
+        // The account list is a write of its own (`{"ma":[…]}`), never a
+        // usage payload: it must not reach parse_json, which would read it
+        // as "no data". A panel without room for the cards takes it and
+        // keeps the usage cards.
+        if (strstr(json, "\"ma\":[") && account_list_parse(json, &list)) {
+            account_list_set(&list, millis());
+            ui_multi_show(account_list_live(millis()));
+            ble_send_ack();
+        } else if (parse_json(json, &usage)) {
             // Fast + slow clock bookkeeping: rate sample (replays skipped),
             // hook activity lift, event dedupe. See signals.h.
             const SignalsUpdate sig = signals_ingest(&usage);

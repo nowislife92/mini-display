@@ -2,6 +2,7 @@
 #include "data.h"
 #include "ble.h"
 #include "reset_time.h"
+#include "multi_account.h"
 
 // The meters room: clock, the two usage cards, the status line, battery and
 // the corner Clawd's seat. Rooms, transitions and attention sequencing belong
@@ -9,6 +10,11 @@
 
 void ui_init(void);
 void ui_update(const UsageData* data);
+// Account cards (multi_account.h): one compact card per account in place of
+// the two usage cards; NULL brings the usage cards back. A panel without room
+// for them (Layout.multi_ok false) keeps the usage cards whatever it gets.
+void ui_multi_show(const AccountList* list);
+bool ui_multi_showing(void);
 // Pace marker on the Pro/Max usage bars (`pm`, pace.h); redraws the last data.
 void ui_set_pace_marker(bool on);
 void ui_set_reset_time(ResetTimeMode mode);   // countdown, time or both on the reset lines
