@@ -27,6 +27,7 @@ use gpui::{
     KeyDownEvent, Modifiers, ModifiersChangedEvent, PathBuilder, PathPromptOptions, Pixels, SharedString, Window,
 };
 
+use super::text_field::{board_name_char, TextFieldState};
 use super::theme::{Theme, FONT_DISPLAY, FONT_MONO, R_ITEM, R_M, R_S};
 use super::update::UpdateView;
 use super::widgets::{
@@ -123,6 +124,10 @@ pub struct SettingsView {
     hex_focus: FocusHandle,
     hex_draft: String,
     hex_focused: bool,
+    /// The Accounts page's name fields, one focus per row (by position).
+    name_focus: Vec<FocusHandle>,
+    /// The name being edited: its account's folder and the field's state.
+    name_edit: Option<(PathBuf, TextFieldState)>,
     /// The quiet hours' four number fields, by [`TimeField::index`].
     time_focus: [FocusHandle; 4],
     /// The digits typed into the focused one.
@@ -207,6 +212,8 @@ impl SettingsView {
             hex_focus: cx.focus_handle(),
             hex_draft: String::new(),
             hex_focused: false,
+            name_focus: (0..16).map(|_| cx.focus_handle()).collect(),
+            name_edit: None,
             time_focus: std::array::from_fn(|_| cx.focus_handle()),
             time_draft: String::new(),
             time_focused: None,
@@ -1128,6 +1135,158 @@ impl SettingsView {
 
     /// A field for an exact colour: click it, then type or paste six hex
     /// digits (a leading `#` is fine); the sixth one applies it.
+    /// The board name field on an Accounts row: the name (or the folder's,
+    /// dimmed, when it has none), and while editing the text, a caret and
+    /// the count.
+    fn name_field(&self, t: &Theme, i: usize, dir: &PathBuf, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus = self.name_focus[i.min(self.name_focus.len() - 1)].clone();
+        let editing = self.name_edit.as_ref().filter(|(d, _)| d == dir).map(|(_, f)| f.clone());
+        let saved = self.settings.account_label(dir).map(str::to_owned);
+        let (text, color, count) = match &editing {
+            Some(f) => (f.text(), t.text, f.count()),
+            None => match &saved {
+                Some(l) => (l.clone(), t.text, (l.chars().count(), 12)),
+                None => (
+                    clawdmeter_core::account_list::label(&tilde(&dir.display().to_string(), &self.paths.home)),
+                    t.mute,
+                    (0, 12),
+                ),
+            },
+        };
+        let caret = editing.as_ref().map(|f| f.caret());
+        let all = editing.as_ref().is_some_and(TextFieldState::all_selected);
+        let selection = t.selected;
+        let mut body = div().flex().items_center().min_w_0().overflow_hidden();
+        match caret {
+            Some(c) if !all => {
+                let chars: Vec<char> = text.chars().collect();
+                let (a, b): (String, String) = (chars[..c].iter().collect(), chars[c..].iter().collect());
+                body = body.child(a).child(div().w(px(1.)).h(px(15.)).bg(t.text)).child(b);
+            }
+            Some(_) => body = body.child(div().bg(selection).child(text)),
+            None => body = body.child(text),
+        }
+        let dir_click = dir.clone();
+        let focus_click = focus.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .w(px(170.))
+            .flex_shrink_0()
+            .child(div().text_size(px(11.)).text_color(t.mute).child("Name on the board"))
+            .child(
+                div()
+                    .id(SharedString::from(format!("name-{i}")))
+                    .debug_selector(move || format!("name-{i}"))
+                    .track_focus(&focus)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .h(px(30.))
+                    .px(px(9.))
+                    .rounded(px(R_ITEM))
+                    .bg(t.surface)
+                    .border_1()
+                    .border_color(if editing.is_some() { t.focus } else { t.line })
+                    .cursor_text()
+                    .text_size(px(13.5))
+                    .text_color(color)
+                    .child(body)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .text_color(t.mute)
+                            .child(format!("{}/{}", count.0, count.1)),
+                    )
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        if v.name_edit.as_ref().is_none_or(|(d, _)| *d != dir_click) {
+                            v.commit_name();
+                            let current = v.settings.account_label(&dir_click).unwrap_or("").to_owned();
+                            v.name_edit = Some((dir_click.clone(), TextFieldState::new(&current, 12, board_name_char)));
+                        }
+                        window.focus(&focus_click);
+                        cx.notify();
+                    }))
+                    .on_key_down(cx.listener(move |v, ev: &KeyDownEvent, window, cx| v.name_key(i, ev, window, cx))),
+            )
+    }
+
+    fn name_key(&mut self, i: usize, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        if k.modifiers.alt && matches!(k.key.as_str(), "up" | "down") {
+            // Alt+Up / Alt+Down move the row (the keyboard's drag).
+            let to = if k.key == "up" { i.saturating_sub(1) } else { i + 1 };
+            self.commit_name();
+            self.move_account(i, to);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        let Some((_, f)) = self.name_edit.as_mut() else { return };
+        if k.modifiers.secondary() && k.key == "v" {
+            if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                f.insert(&text);
+            }
+        } else if k.modifiers.secondary() && k.key == "a" {
+            f.select_all();
+        } else {
+            match k.key.as_str() {
+                "backspace" => f.backspace(),
+                "delete" => f.delete(),
+                "left" => f.left(),
+                "right" => f.right(),
+                "home" => f.home(),
+                "end" => f.end(),
+                "enter" | "tab" => {
+                    self.commit_name();
+                    window.blur();
+                }
+                "escape" => {
+                    self.name_edit = None;
+                    window.blur();
+                }
+                _ if k.modifiers.control || k.modifiers.platform => {}
+                key => {
+                    let typed = k.key_char.as_deref().unwrap_or(key);
+                    if typed.chars().count() == 1 {
+                        f.insert(typed);
+                    }
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Save the name being edited (empty: the folder's name again).
+    fn commit_name(&mut self) {
+        let Some((dir, f)) = self.name_edit.take() else { return };
+        let name = f.text().trim().to_owned();
+        if self.settings.account_label(&dir).unwrap_or("") == name {
+            return;
+        }
+        self.save(move |s, _| {
+            s.account_labels.retain(|(d, _)| *d != dir);
+            if !name.is_empty() {
+                s.account_labels.push((dir, name));
+            }
+        });
+    }
+
+    /// Move the account at `from` (in `account_order`) to `to`, and save the order.
+    fn move_account(&mut self, from: usize, to: usize) {
+        let mut order: Vec<PathBuf> = self.settings.accounts_in_order().into_iter().map(|(d, _)| d.clone()).collect();
+        if from >= order.len() || from == to {
+            return;
+        }
+        let d = order.remove(from);
+        order.insert(to.min(order.len()), d);
+        self.save(move |s, _| s.account_order = order);
+    }
+
     fn hex_field(&self, t: &Theme, current: u32, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.hex_focused;
         let (text, color) =
@@ -1711,7 +1870,7 @@ impl SettingsView {
                 t,
                 "The default Claude Code folder is ~/.claude. Add a config folder for each other account you want \
                  to monitor. The device follows the account whose usage increased most recently (weekly usage, on \
-                 accounts with no 5-hour limit), unless you pick one at the top of the Overview.",
+                 accounts with no 5-hour limit), unless you pick one in the menu bar's Show on device.",
             ))
             .child(caption(
                 t,
@@ -1731,41 +1890,74 @@ impl SettingsView {
             });
         let active = self.snap.as_ref().and_then(|s| s.account.clone());
         let errors: Vec<ipc::AccountError> = self.snap.as_ref().map(|s| s.errors.clone()).unwrap_or_default();
+        let usage: Vec<ipc::AccountRowSnap> = self.snap.as_ref().map(|s| s.accounts.clone()).unwrap_or_default();
         // The last Claude folder can't be removed; Codex folders always can.
         let only_one = self.settings.config_dirs.len() <= 1;
-        let mut list = div().flex().flex_col().rounded(px(R_M)).border_1().border_color(t.line);
-        let rows = self.settings.config_dirs.iter().map(|d| (d.clone(), false));
         let rows: Vec<(PathBuf, bool)> =
-            rows.chain(self.settings.codex_dirs.iter().map(|d| (d.clone(), true))).collect();
+            self.settings.accounts_in_order().into_iter().map(|(d, codex)| (d.clone(), codex)).collect();
+        let several = rows.len() > 1;
+        let mut list = div().flex().flex_col().gap(px(10.));
         for (i, (d, codex)) in rows.into_iter().enumerate() {
             let ds = d.display().to_string();
             let err = errors.iter().find(|e| e.dir == ds).cloned();
             let is_active = active.as_deref() == Some(ds.as_str());
+            let row_usage = usage.iter().find(|u| u.folder == ds).cloned();
             let (meta, chip) = match (&err, is_active) {
                 // Transient errors retry on their own; the rest need the user.
                 (Some(e), _) if e.retrying => (e.message.clone(), Some(pill(t, "Retrying", Tone::Warn))),
                 (Some(e), _) => (e.message.clone(), Some(pill(t, "Needs attention", Tone::Bad))),
-                (None, true) => (String::new(), Some(pill(t, "On device", Tone::Ok))),
-                (None, false) if self.snap.is_some() => ("Not selected for the device".to_string(), None),
+                (None, true) => (String::new(), Some(pill(t, "In use", Tone::Ok))),
+                (None, false) if self.snap.is_some() => (String::new(), None),
                 (None, false) => ("Start Clawdmeter to check usage.".to_string(), None),
             };
             let me = cx.entity().downgrade();
             let dir = d.clone();
+            let handle = div()
+                .id(SharedString::from(format!("drag-{i}")))
+                .debug_selector(move || format!("drag-{i}"))
+                .w(px(20.))
+                .flex_shrink_0()
+                .text_color(t.mute)
+                .cursor_grab()
+                .child("⋮⋮")
+                .when(several, |h| {
+                    let label = self
+                        .settings
+                        .account_label(&d)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| tilde(&ds, &self.paths.home));
+                    h.on_drag(DraggedAccount { from: i, label }, |info: &DraggedAccount, _, _, cx| {
+                        cx.new(|_| info.clone())
+                    })
+                });
+            let pct = row_usage.as_ref().and_then(|u| u.pct);
+            let accent = t.accent;
             list = list.child(
                 div()
+                    .id(SharedString::from(format!("account-{i}")))
                     .flex()
                     .items_center()
                     .gap(px(12.))
                     .px(px(14.))
                     .py(px(12.))
-                    .when(i > 0, |r| r.border_t_1().border_color(t.line))
+                    .rounded(px(R_M))
+                    .bg(t.panel)
+                    .border_t_2()
+                    .border_color(t.panel)
+                    .drag_over::<DraggedAccount>(move |s, _, _, _| s.border_color(accent))
+                    .on_drop(cx.listener(move |v, from: &DraggedAccount, _, cx| {
+                        v.move_account(from.from, i);
+                        cx.notify();
+                    }))
+                    .child(handle)
+                    .child(self.name_field(t, i, &d, cx))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(2.))
+                            .gap(px(4.))
                             .child(
                                 div()
                                     .flex()
@@ -1774,7 +1966,9 @@ impl SettingsView {
                                     .child(
                                         div()
                                             .font_family(FONT_MONO)
-                                            .text_size(px(13.))
+                                            .text_size(px(12.5))
+                                            .text_color(t.dim)
+                                            .truncate()
                                             .child(tilde(&ds, &self.paths.home)),
                                     )
                                     .when(codex, |r| {
@@ -1788,13 +1982,23 @@ impl SettingsView {
                                                 .text_color(t.mute)
                                                 .child("Codex"),
                                         )
-                                    }),
+                                    })
+                                    .when_some(chip, |r, c| r.child(c)),
                             )
+                            .child(super::overview::pace_bar(t, pct, row_usage.as_ref().and_then(|u| u.expected), 6.))
                             .when(!meta.is_empty(), |d| {
                                 d.child(div().text_size(px(12.5)).text_color(t.mute).child(meta))
                             }),
                     )
-                    .when_some(chip, |r, c| r.child(c))
+                    .child(
+                        div()
+                            .w(px(56.))
+                            .flex_shrink_0()
+                            .text_right()
+                            .text_size(px(18.))
+                            .text_color(if pct.is_some() { t.text } else { t.mute })
+                            .child(pct.map_or_else(|| "--".to_owned(), |p| format!("{p}%"))),
+                    )
                     .child(button(
                         t,
                         SharedString::from(format!("rm-{i}")),
@@ -1807,6 +2011,8 @@ impl SettingsView {
                                 v.save(|s, _| {
                                     s.config_dirs.retain(|x| *x != dir);
                                     s.codex_dirs.retain(|x| *x != dir);
+                                    s.account_order.retain(|x| *x != dir);
+                                    s.account_labels.retain(|(x, _)| *x != dir);
                                     // A removed account can't stay on the device.
                                     if s.device_account.as_ref() == Some(&dir) {
                                         s.device_account = None;
@@ -1817,6 +2023,13 @@ impl SettingsView {
                         },
                     )),
             );
+        }
+        if several {
+            pane = pane.child(caption(
+                t,
+                "Drag ⋮⋮ to reorder. The order and names are the same on the board, in the Overview and in the \
+                 menu. Changes reach the board within a second.",
+            ));
         }
         pane = pane.child(list).child(caption(
             t,
@@ -2373,6 +2586,30 @@ fn open_config(path: &std::path::Path, cx: &mut gpui::App) {
     cx.open_with_system(path);
 }
 
+/// An Accounts row being dragged by its handle: where it came from, and
+/// what the ghost under the pointer says.
+#[derive(Clone)]
+struct DraggedAccount {
+    from: usize,
+    label: String,
+}
+
+impl Render for DraggedAccount {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::for_appearance(window.appearance());
+        div()
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(R_ITEM))
+            .bg(t.panel)
+            .border_1()
+            .border_color(t.accent)
+            .text_size(px(13.))
+            .text_color(t.text)
+            .child(self.label.clone())
+    }
+}
+
 fn with_alpha(c: gpui::Rgba, a: f32) -> gpui::Hsla {
     let mut h: gpui::Hsla = c.into();
     h.a = a;
@@ -2382,6 +2619,10 @@ fn with_alpha(c: gpui::Rgba, a: f32) -> gpui::Hsla {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hex_focused = self.hex_focus.is_focused(window);
+        // A name field that lost its focus keeps what was typed.
+        if self.name_edit.is_some() && !self.name_focus.iter().any(|f| f.is_focused(window)) {
+            self.commit_name();
+        }
         self.time_focused = TimeField::ALL.into_iter().find(|f| self.time_focus[f.index()].is_focused(window));
         // The recorder stops when it loses focus (e.g. the hex field takes it).
         let record_focused = self.record_focus.is_focused(window);
