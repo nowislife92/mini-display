@@ -26,7 +26,7 @@ static void copy_label(char* dst, const char* src) {
 
 bool account_list_parse(const char* json, AccountList* out) {
     // Not named doc: the app's keys_match_firmware_parser test
-    // matches doc["…"] against the usage payload's keys only.
+    // reads the usage payload's keys from every variable named doc.
     JsonDocument parsed;
     if (!json || deserializeJson(parsed, json)) return false;
     JsonVariantConst arr = parsed["ma"];
