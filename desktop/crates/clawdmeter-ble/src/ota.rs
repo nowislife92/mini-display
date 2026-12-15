@@ -46,12 +46,20 @@ pub struct DeviceInfo {
     /// The update protocol it speaks.
     #[serde(rename = "otav", default)]
     pub ota_proto: u32,
+    /// 1 = it takes the account list (`{"ma":[…]}`); stock firmware has none.
+    #[serde(rename = "ma", default)]
+    pub multi_accounts: u32,
 }
 
 impl DeviceInfo {
     /// Parse the characteristic's JSON.
     pub fn parse(value: &[u8]) -> Option<Self> {
         serde_json::from_slice(value).ok()
+    }
+
+    /// It draws one card per account from the account list.
+    pub fn takes_account_list(&self) -> bool {
+        self.multi_accounts == 1
     }
 
     /// It takes updates over Bluetooth, in a protocol this app speaks.
@@ -253,6 +261,16 @@ mod tests {
         assert!(is_reply(&[0x84]));
         assert!(!is_reply(br#"{"ack":true}"#));
         assert!(!is_reply(&[]));
+    }
+
+    #[test]
+    fn device_info_reads_ma() {
+        let i = DeviceInfo::parse(br#"{"env":"x","ver":"v2.8.0","ota":1,"otav":1,"ma":1}"#).unwrap();
+        assert_eq!(i.multi_accounts, 1);
+        assert!(i.takes_account_list());
+        let stock = DeviceInfo::parse(br#"{"env":"x","ver":"v2.8.0","ota":1,"otav":1}"#).unwrap();
+        assert_eq!(stock.multi_accounts, 0);
+        assert!(!stock.takes_account_list());
     }
 
     #[test]

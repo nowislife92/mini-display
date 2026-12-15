@@ -798,8 +798,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         }
 
         // ---- write ----
+        // The account list goes only to a connected board whose INFO takes it.
+        engine.set_device_multi(link.is_some() && device.as_ref().is_some_and(DeviceInfo::takes_account_list));
         // Nothing else goes to the board while an update streams.
         if let Some(l) = link.as_ref().filter(|_| update.is_none()) {
+            let mut wrote = false;
             if let Some(w) = engine
                 .next_write(now, HostClock { utc_offset_secs: clawdmeter_core::platform::utc_offset_secs(), ..host })
             {
@@ -812,6 +815,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     WriteKind::NoData => "No data",
                 };
                 log::info!("{label}: {}", String::from_utf8_lossy(&bytes));
+                wrote = true;
                 match l.write(&bytes).await {
                     Ok(()) => {
                         engine.mark_written(now, &w);
@@ -825,6 +829,20 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                             device = None;
                             link_state = LinkState::Searching;
                             reconnect.retry_in(now, 2);
+                        }
+                    }
+                }
+            }
+            // The board holds one write at a time: the list waits for a tick
+            // with nothing else to send.
+            if !wrote {
+                if let Some(list) = link.as_ref().and(engine.next_list_write(now)) {
+                    let bytes = list.encode();
+                    log::info!("Accounts: {}", String::from_utf8_lossy(&bytes));
+                    if let Some(l) = link.as_ref() {
+                        match l.write(&bytes).await {
+                            Ok(()) => engine.mark_list_written(now, &list),
+                            Err(e) => log::warn!("account list write failed: {e}"),
                         }
                     }
                 }
@@ -952,6 +970,11 @@ pub fn once(paths: &Paths) -> i32 {
     if let Some(w) = engine.next_write(now, host) {
         println!("{}", String::from_utf8_lossy(&w.payload.encode(MAX_WRITE)));
     }
+    // What a board that takes the account list would also get.
+    engine.set_device_multi(true);
+    if let Some(list) = engine.next_list_write(now) {
+        println!("{}", String::from_utf8_lossy(&list.encode()));
+    }
     if ok {
         0
     } else {
@@ -970,6 +993,7 @@ mod tests {
             rev: String::new(),
             ota_slot: 1,
             ota_proto: 1,
+            multi_accounts: 0,
         }
     }
 
