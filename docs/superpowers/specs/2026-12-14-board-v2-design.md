@@ -181,7 +181,36 @@ Mockups (Mac app: `macapp.html`, `menu-normal.html`, `menu-waiting.html`, `menub
   - No ding while the night clock shows or in quiet hours.
   - A chat that leaves waiting (answered or hidden) and later waits again
     is a new notification.
-- Header clock: **Sans**, larger: Styrene 48 '8:24' with 'PM' in Styrene 24 (existing fonts).
+- **Readability (measured).**
+  - Waveshare's drawing gives a 38.99 × 38.99 mm active area (313 ppi). The
+    board sits about 75 cm from the owner.
+  - At that distance: the clock 48 is about 13′, % 44 about 12′, names 36
+    about 9.5′, and the 20 px reset line about 3.7′ (unreadable).
+  - Chosen: **B, glance only**:
+    - Soft warm grey clock (#c9c4b8), Styrene 48, with 'PM' in 24.
+    - Names in Styrene 36, % in Styrene 44, bars 14 px.
+    - **No reset / 'out in' line on the board**; it stays in the Mac app and
+      dropdown.
+    - Waiting-chat titles in Styrene 44.
+    - New fonts: Styrene 36 and 44 (ASCII) and the night clock's
+      digits-only ~132.
+- **Mac app cleanup** (mockup: `/tmp/cm-mock/mac-device-clean.html`).
+  - Remove from the Device page: Pace marker (the tick is always on), Reset
+    time, Colors (fixed design) and Display sleep (folded into the night
+    clock; quiet hours move to Sound).
+  - Clock is Auto / 12 h / 24 h (no Off). Screensaver defaults to Off. The
+    "Most recent" account menu goes from the Overview (it stays in the tray
+    as "Show on device").
+  - Device page groups:
+    - Screen: accounts on the board, clock, night clock (style, quiet
+      signals), day and night brightness.
+    - Orca & Desk Status: waiting chats, Desk Status (URL, note that it
+      tells the PM chat).
+    - Buttons: Left / PWR / Right.
+    - Clawd: silliness, face on tap, screensaver.
+    - Sound: ding, quiet hours, usage-reset ding.
+  - No "NEW" badges (owner: "remove the new stuff", read as the badges).
+- Header clock: **Sans**, larger (superseded by B above): Styrene 48 '8:24' with 'PM' in Styrene 24 (existing fonts).
 - Percentages a notch smaller: **Styrene 40** (new, full ASCII). The waiting-chat titles use the same Styrene 40 in place of the planned 36, so there is one new text font plus the night clock's digits. The waiting header uses the same small corner Clawd as the normal header.
 - Bars, board and Mac app: CodexBar style.
   - Fill #C87D62 on a dark track.
