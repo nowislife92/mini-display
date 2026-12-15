@@ -6,14 +6,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::account_list::{self, AccountList};
 use chrono::{DateTime, TimeZone, Utc};
 
 use crate::attention::{Alert, AttentionState};
 use crate::backoff::SavedBlock;
 use crate::cadence::{heartbeat_due, AccountClock, Cadence, PollReason, Scheduler};
-use crate::config::{ButtonAction, ClockMode, DisplaySleep, Palette, QuietHours, ResetTime, Settings};
+use crate::config::{ButtonAction, ClockMode, DeviceLayout, DisplaySleep, Palette, QuietHours, ResetTime, Settings};
 use crate::events::{Activity, HookEvent, Signal};
-use crate::payload::{clock_fields, quiet_countdown, Payload};
+use crate::payload::{account_name, clock_fields, quiet_countdown, Payload};
 use crate::platform::Appearance;
 use crate::probe::{self, Plan as ProbePlan, Source};
 use crate::rate::{Mood, RateTracker};
@@ -25,6 +26,10 @@ pub const ACTIVITY_MIN_INTERVAL: i64 = 5;
 /// `e`/`es` ride along for this long after the event (s), so a device that
 /// reconnects or reboots later doesn't react to an old event.
 pub const EVENT_FRESH_SECS: i64 = 60;
+
+/// An unchanged account list goes out again this often, well inside the
+/// board's five minutes (`MA_TTL_MS`) before it drops one.
+pub const LIST_RESEND_SECS: i64 = 60;
 
 /// Why a write happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +206,11 @@ pub struct Engine {
     /// ([`Engine::set_home`]).
     home: Option<PathBuf>,
     hooks_installed: bool,
+    /// The connected board takes the account list (its INFO's `ma`).
+    device_multi: bool,
+    /// The account list the board last got, and when.
+    sent_list: Option<AccountList>,
+    sent_list_at: i64,
     fresh_poll: bool,
     logged_out: bool,
     last_write: Option<i64>,
@@ -286,6 +296,9 @@ impl Engine {
             rate_account: None,
             home: None,
             hooks_installed: false,
+            device_multi: false,
+            sent_list: None,
+            sent_list_at: 0,
             fresh_poll: false,
             logged_out: false,
             last_write: None,
@@ -464,6 +477,7 @@ impl Engine {
         self.sent_th = None;
         self.sent_tf = None;
         self.sent_clock_on = None;
+        self.sent_list = None;
         // A fresh poll still waiting for its write goes out as one.
         let resend = !self.fresh_poll;
         if self.active.is_some() || self.logged_out {
@@ -894,6 +908,69 @@ impl Engine {
         self.active_state().is_some_and(|a| a.is_stale(now))
     }
 
+    /// Whether the connected board takes the account list (`ma` in its
+    /// INFO). Stock firmware doesn't: it would read the list as no data.
+    pub fn set_device_multi(&mut self, supported: bool) {
+        if supported != self.device_multi {
+            self.device_multi = supported;
+            self.sent_list = None;
+        }
+    }
+
+    /// Every account's card, in [`Settings::accounts`] order (at most
+    /// [`account_list::LIST_MAX`]).
+    fn account_list(&self, now: i64) -> AccountList {
+        let ma = self
+            .settings
+            .accounts()
+            .take(account_list::LIST_MAX)
+            .enumerate()
+            .map(|(i, (dir, codex))| {
+                let st = self.accounts.get(dir);
+                let name = match self.settings.account_labels.get(i) {
+                    Some(l) => l.clone(),
+                    None => account_name(dir, self.home.as_deref()),
+                };
+                account_list::entry(
+                    &name,
+                    st.and_then(|a| a.last.as_ref()),
+                    codex,
+                    self.active.as_ref() == Some(dir),
+                    st.is_some_and(|a| a.is_stale(now)),
+                    utc(now),
+                )
+            })
+            .collect();
+        AccountList { ma }
+    }
+
+    /// The account list, when the board should get it: it takes lists,
+    /// every account is wanted on it (`device_layout = all`) and there are
+    /// two or more; and the list changed, or the board hasn't had one on
+    /// this link, or the last went out [`LIST_RESEND_SECS`] ago (the board
+    /// drops a list after five minutes without one). Call
+    /// [`Engine::mark_list_written`] after a successful write.
+    pub fn next_list_write(&mut self, now: i64) -> Option<AccountList> {
+        if !self.device_multi
+            || self.settings.device_layout != DeviceLayout::All
+            || self.settings.accounts().nth(1).is_none()
+        {
+            return None;
+        }
+        let list = self.account_list(now);
+        let due = match &self.sent_list {
+            None => true,
+            Some(sent) => *sent != list || now - self.sent_list_at >= LIST_RESEND_SECS,
+        };
+        due.then_some(list)
+    }
+
+    /// `l` reached the board at `now`.
+    pub fn mark_list_written(&mut self, now: i64, l: &AccountList) {
+        self.sent_list = Some(l.clone());
+        self.sent_list_at = now;
+    }
+
     /// The next write, if one is due. Call [`Engine::mark_written`] after a
     /// successful write; on failure just call this again next tick.
     pub fn next_write(&mut self, now: i64, host: HostClock) -> Option<Write> {
@@ -1204,6 +1281,130 @@ mod tests {
         let w = e.next_write(now, HostClock::default())?;
         e.mark_written(now, &w);
         Some(w)
+    }
+
+    // ---- The account list (`{"ma":[…]}`) ----
+
+    const FOUR: &str =
+        "config_dirs = ~/p, ~/w, ~/d\ncodex_dirs = ~/.codex\naccount_labels = Personal, Work, Dev, Codex\n";
+
+    fn weekly(w: u32, fable: u32) -> UsageReading {
+        UsageReading {
+            week: Some(Window { pct: w, resets_at: Some(utc(T0 + 86_400)) }),
+            models: vec![("Fable".into(), Window { pct: fable, resets_at: Some(utc(T0 + 86_400)) })],
+            session_limit: crate::usage::SessionLimit::Absent,
+            ..Default::default()
+        }
+    }
+
+    /// Personal and Work read, Dev never, Codex at 0 %; the board takes lists.
+    fn four(multi: bool) -> Engine {
+        let mut e = Engine::new(settings(FOUR));
+        e.set_home(PathBuf::from("/h"));
+        e.set_device_multi(multi);
+        e.on_poll_results(
+            T0,
+            vec![(PathBuf::from("/h/p"), Ok(weekly(91, 74))), (PathBuf::from("/h/w"), Ok(weekly(89, 82)))],
+        );
+        e.on_codex_results(T0, vec![(PathBuf::from("/h/.codex"), codex_ok(0))]);
+        e
+    }
+
+    fn list(e: &mut Engine, now: i64) -> Option<crate::account_list::AccountList> {
+        let l = e.next_list_write(now)?;
+        e.mark_list_written(now, &l);
+        Some(l)
+    }
+
+    #[test]
+    fn list_needs_device_support() {
+        assert!(four(false).next_list_write(T0).is_none(), "stock firmware would read it as no data");
+        assert!(four(true).next_list_write(T0).is_some());
+    }
+
+    #[test]
+    fn list_orders_and_labels() {
+        let mut e = four(true);
+        let l = list(&mut e, T0).unwrap();
+        let names: Vec<&str> = l.ma.iter().map(|x| x.n.as_str()).collect();
+        assert_eq!(names, ["Personal", "Work", "Dev", "Codex"]);
+        assert_eq!((l.ma[0].w, l.ma[0].wf, l.ma[0].wr), (Some(91), Some(74), Some(1440)));
+        assert_eq!((l.ma[3].w, l.ma[3].cx, l.ma[3].wf), (Some(0), Some(1), None), "Codex: no Fable");
+        let active = e.status(T0).active_account.unwrap();
+        let in_use: Vec<usize> = l.ma.iter().enumerate().filter(|(_, x)| x.u == Some(1)).map(|(i, _)| i).collect();
+        let order = [PathBuf::from("/h/p"), PathBuf::from("/h/w"), PathBuf::from("/h/d"), PathBuf::from("/h/.codex")];
+        assert_eq!(in_use, vec![order.iter().position(|d| *d == active).unwrap()], "one dot, on the shown account");
+    }
+
+    #[test]
+    fn unread_account_has_no_w() {
+        let l = four(true).next_list_write(T0).unwrap();
+        assert_eq!(l.ma[2].n, "Dev");
+        assert_eq!((l.ma[2].w, l.ma[2].wr, l.ma[2].st), (None, None, None), "never 0 %");
+    }
+
+    #[test]
+    fn labels_fall_back_to_the_folder() {
+        let mut e =
+            Engine::new(settings("config_dirs = ~/p, ~/a-very-long-folder\naccount_labels = Mine\ncodex_dirs =\n"));
+        e.set_home(PathBuf::from("/h"));
+        e.set_device_multi(true);
+        let l = e.next_list_write(T0).unwrap();
+        assert_eq!(l.ma[0].n, "Mine");
+        assert_eq!(l.ma[1].n, "~/a-very-lon", "the folder's name, cut to 12");
+    }
+
+    #[test]
+    fn stale_account_marked() {
+        let mut e = four(true);
+        for i in 1..=3 {
+            e.on_poll_results(T0 + 200 * i, vec![(PathBuf::from("/h/w"), Err(UsageError::Timeout))]);
+        }
+        let l = e.next_list_write(T0 + 700).unwrap();
+        assert_eq!((l.ma[1].w, l.ma[1].st), (Some(89), Some(1)), "last numbers, marked stale");
+        assert_eq!(l.ma[0].st, None);
+    }
+
+    #[test]
+    fn list_resent_after_60s_and_on_change() {
+        let mut e = four(true);
+        assert!(list(&mut e, T0).is_some());
+        assert!(e.next_list_write(T0 + 10).is_none(), "unchanged, too soon");
+        assert!(list(&mut e, T0 + 61).is_some(), "keeps the board's 5-min list alive");
+        e.on_poll_results(T0 + 70, vec![(PathBuf::from("/h/d"), Ok(weekly(34, 12)))]);
+        let l = list(&mut e, T0 + 70).unwrap();
+        assert_eq!(l.ma[2].w, Some(34), "a change goes out at once");
+    }
+
+    #[test]
+    fn reconnect_resends_list() {
+        let mut e = four(true);
+        assert!(list(&mut e, T0).is_some());
+        e.on_connected();
+        assert!(e.next_list_write(T0 + 1).is_some());
+    }
+
+    #[test]
+    fn board_without_lists_after_reconnect_gets_none() {
+        let mut e = four(true);
+        assert!(list(&mut e, T0).is_some());
+        e.set_device_multi(false);
+        assert!(e.next_list_write(T0 + 120).is_none());
+    }
+
+    #[test]
+    fn device_layout_one_sends_no_list() {
+        let mut e = Engine::new(settings(&format!("{FOUR}device_layout = one\n")));
+        e.set_device_multi(true);
+        assert!(e.next_list_write(T0).is_none());
+    }
+
+    #[test]
+    fn single_account_sends_no_list() {
+        let mut e = Engine::new(settings("codex_dirs =\n"));
+        e.set_device_multi(true);
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(weekly(10, 1)))]);
+        assert!(e.next_list_write(T0).is_none());
     }
 
     #[test]

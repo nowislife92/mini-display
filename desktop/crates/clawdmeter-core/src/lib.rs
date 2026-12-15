@@ -24,6 +24,7 @@
 
 #![warn(missing_docs)]
 
+pub mod account_list;
 pub mod attention;
 pub mod autostart;
 pub mod backoff;
