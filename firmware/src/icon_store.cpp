@@ -69,7 +69,10 @@ uint8_t icon_slots(void) { return slot_count; }
 void icon_store_on_evict(void (*cb)(const char* key)) { evict_cb = cb; }
 
 void icon_reset(void) {
-    for (int i = 0; i < ICON_SLOTS_MAX; i++) slots[i] = {};
+    for (int i = 0; i < ICON_SLOTS_MAX; i++) {
+        if (slots[i].key[0] && evict_cb) evict_cb(slots[i].key);
+        slots[i] = {};
+    }
     asm_active = false;
     asked_count = 0;
     use_tick = 0;
@@ -104,7 +107,10 @@ bool icon_chunk(const char* json) {
     const char* key = parsed["ic"];
     const int n = parsed["n"] | -1, of = parsed["of"] | -1;
     const char* data = parsed["d"] | "";
-    if (!key[0] || strlen(key) > ICON_KEY_MAX || n < 0 || of < 1 || of > ICON_CHUNKS_MAX || n >= of) {
+    bool hex = strlen(key) == ICON_KEY_MAX;
+    for (const char* k = key; hex && *k; k++)
+        hex = (*k >= '0' && *k <= '9') || (*k >= 'a' && *k <= 'f') || (*k >= 'A' && *k <= 'F');
+    if (!hex || n < 0 || of < 1 || of > ICON_CHUNKS_MAX || n >= of) {
         asm_active = false;
         return false;
     }

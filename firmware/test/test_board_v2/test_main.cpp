@@ -83,16 +83,16 @@ static void test_chats_parse_four_and_clear(void) {
 static void test_chats_parse_truncates_and_ascii(void) {
     ChatList l = {};
     TEST_ASSERT_TRUE(chats_parse(
-        "{\"wc\":{\"r\":1,\"n\":1,\"c\":[[\"a1b2c3d4e5\",\"A_project_name_that_is_long\","
+        "{\"wc\":{\"r\":1,\"n\":1,\"c\":[[\"a1b2c3d4\",\"A_project_name_that_is_long\","
         "\"a_long_workspace\",\"A title that goes on and on past the limit\",\"3f9a1c99\","
         "\"ABC\",\"0055ff\"]]}}", &l));
     TEST_ASSERT_EQUAL_STRING("a1b2c3d4", l.c[0].id);
     TEST_ASSERT_EQUAL_STRING("A_project_name_t", l.c[0].proj);
     TEST_ASSERT_EQUAL_STRING("a_long_works", l.c[0].ws);
     TEST_ASSERT_EQUAL_STRING("A title that goes on and on ", l.c[0].title);
-    TEST_ASSERT_EQUAL_STRING("3f9a1c", l.c[0].icon);
+    TEST_ASSERT_EQUAL_STRING("", l.c[0].icon);   // 8 digits: not a key
     TEST_ASSERT_EQUAL_STRING("AB", l.c[0].badge);
-    TEST_ASSERT_TRUE(chats_parse("{\"wc\":{\"r\":1,\"n\":1,\"c\":[[\"a\",\"Caf\xc3\xa9\",\"\",\"t\",\"\",\"C\",\"\"]]}}", &l));
+    TEST_ASSERT_TRUE(chats_parse("{\"wc\":{\"r\":1,\"n\":1,\"c\":[[\"a1b2c3d4\",\"Caf\xc3\xa9\",\"\",\"t\",\"\",\"C\",\"\"]]}}", &l));
     TEST_ASSERT_EQUAL_STRING("Caf??", l.c[0].proj);
 }
 
@@ -104,6 +104,17 @@ static void test_chats_parse_rejects_others(void) {
     TEST_ASSERT_FALSE(chats_parse("{\"wc\":{\"r\":1}}", &l));   // no c
     TEST_ASSERT_FALSE(chats_parse("garbage", &l));
     TEST_ASSERT_EQUAL_UINT16(99, l.rev);
+}
+
+static void test_chats_skip_malformed_tuples(void) {
+    ChatList l = {};
+    TEST_ASSERT_TRUE(chats_parse(
+        "{\"wc\":{\"r\":2,\"n\":5,\"c\":[[],[1,2,3],[\"a\"],[\"zzzzzzzz\",\"P\"],"
+        "[\"a1b2c3d4\",\"Ok\",\"\",\"Title\",\"nothex\",\"OK\",\"0055ff\"],{\"x\":1},\"str\"]}}", &l));
+    TEST_ASSERT_EQUAL_UINT8(1, l.n);
+    TEST_ASSERT_EQUAL_STRING("a1b2c3d4", l.c[0].id);
+    TEST_ASSERT_EQUAL_STRING("", l.c[0].icon);          // not a key: initials
+    TEST_ASSERT_EQUAL_UINT8(5, l.total);
 }
 
 static const char* WORST = R"JSON({"wc":{"r":65535,"n":255,"d":1,"c":[["a1b2c3d4","Project_Alpha_01","workspace_01","\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\","3f9a1c","PA","0055ff"],["e5f6a7b8","Project_Beta__02","workspace_02","\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\","","PB","cc0000"],["c9d0e1f2","Project_Gamma_03","","Long title with \"quotes\" ok","7d2e4b","PG","ffc400"],["a3b4c5d6","Project_Delta_04","workspace_04","\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\","","PD","8a8a8a"]]}})JSON";
@@ -120,6 +131,11 @@ static void test_chats_parse_worst_case_fixture(void) {
     TEST_ASSERT_EQUAL_STRING("7d2e4b", l.c[2].icon);
     TEST_ASSERT_EQUAL_STRING("Long title with \"quotes\" ok", l.c[2].title);
     TEST_ASSERT_EQUAL_STRING("\"\\\"\\", l.c[0].title + 20);   // the escapes come through
+    const int trimmed[] = { 0, 1, 3 };
+    for (int i : trimmed) TEST_ASSERT_EQUAL_size_t(24, strlen(l.c[i].title));   // trimmed to fit
+    TEST_ASSERT_EQUAL_STRING("workspace_01", l.c[0].ws);
+    TEST_ASSERT_EQUAL_STRING("", l.c[2].ws);
+    TEST_ASSERT_EQUAL_STRING("Project_Delta_04", l.c[3].proj);
 }
 
 static void test_chats_expire_after_90s(void) {
@@ -259,6 +275,8 @@ static void test_night_manual_holds_until_transition(void) {
     TEST_ASSERT_FALSE(s.on);
 }
 
+// The rule the panel goes by (idle.cpp feeds sleep_rule_dark from display
+// sleep: the link gone, quiet hours, the idle timeout).
 static void test_night_overrides_link_sleep(void) {
     TEST_ASSERT_TRUE(night_display_awake(true, true));
     TEST_ASSERT_TRUE(night_display_awake(true, false));
@@ -362,6 +380,66 @@ static void test_icon_out_of_order_rejected(void) {
     TEST_ASSERT_EQUAL_HEX8(0x22, icon_get("3f9a1c")[100]);
 }
 
+// One raw chunk of `bytes` bytes of `fill`.
+static bool chunk(const char* key, int n, int of, size_t bytes, uint8_t fill) {
+    static uint8_t raw[300];
+    char b64[420], json[500];
+    memset(raw, fill, sizeof(raw));
+    b64_encode(raw, bytes, b64);
+    snprintf(json, sizeof(json), "{\"ic\":\"%s\",\"n\":%d,\"of\":%d,\"d\":\"%s\"}", key, n, of, b64);
+    return icon_chunk(json);
+}
+
+static void test_icon_stream_failures(void) {
+    // Another key mid-stream drops the partial icon.
+    chunk("aaaaaa", 0, 15, 270, 1);
+    chunk("bbbbbb", 1, 15, 270, 1);
+    for (int n = 2; n < 15; n++) chunk("aaaaaa", n, 15, n == 14 ? ICON_BYTES - 14 * 270 : 270, 1);
+    TEST_ASSERT_NULL(icon_get("aaaaaa"));
+    // A different total mid-stream drops it too.
+    chunk("aaaaaa", 0, 15, 270, 1);
+    TEST_ASSERT_FALSE(chunk("aaaaaa", 1, 16, 270, 1));
+    for (int n = 2; n < 15; n++) chunk("aaaaaa", n, 15, n == 14 ? ICON_BYTES - 14 * 270 : 270, 1);
+    TEST_ASSERT_NULL(icon_get("aaaaaa"));
+    // n = 0 again mid-stream starts over, and that run completes.
+    for (int n = 0; n < 5; n++) chunk("cccccc", n, 15, 270, 2);
+    bool done = false;
+    for (int n = 0; n < 15; n++) done = chunk("cccccc", n, 15, n == 14 ? ICON_BYTES - 14 * 270 : 270, 3);
+    TEST_ASSERT_TRUE(done);
+    TEST_ASSERT_EQUAL_HEX8(3, icon_get("cccccc")[0]);
+    // More bytes than an icon holds: dropped, nothing written past the end.
+    for (int n = 0; n < 14; n++) chunk("dddddd", n, 15, 270, 4);
+    TEST_ASSERT_FALSE(chunk("dddddd", 14, 15, 270, 4));   // 15 * 270 > 3888
+    TEST_ASSERT_NULL(icon_get("dddddd"));
+    // Too few bytes: completes nothing.
+    TEST_ASSERT_FALSE(chunk("eeeeee", 0, 1, 270, 5));
+    TEST_ASSERT_NULL(icon_get("eeeeee"));
+    // A key that isn't 6 hex is refused.
+    TEST_ASSERT_FALSE(chunk("zz", 0, 1, 270, 5));
+}
+
+static void test_icon_reset_tells_the_ui(void) {
+    send_icon("aaaaaa", 1);
+    send_icon("bbbbbb", 2);
+    evicted_n = 0;
+    icon_reset();
+    TEST_ASSERT_EQUAL_INT(2, evicted_n);
+}
+
+static void test_all_pinned_keeps_them(void) {
+    icon_store_init(icon_mem, ICON_STORE_BYTES(2));
+    send_icon("aaaaaa", 1);
+    send_icon("bbbbbb", 2);
+    const char* pins[] = { "aaaaaa", "bbbbbb" };
+    icon_pin(pins, 2);
+    evicted_n = 0;
+    TEST_ASSERT_FALSE(send_icon("cccccc", 3));   // nowhere to put it
+    TEST_ASSERT_EQUAL_INT(0, evicted_n);
+    TEST_ASSERT_NOT_NULL(icon_get("aaaaaa"));
+    TEST_ASSERT_NOT_NULL(icon_get("bbbbbb"));
+    icon_pin(nullptr, 0);
+}
+
 static void test_partial_icon_dropped_on_reset(void) {
     TEST_ASSERT_TRUE(send_icon("aaaaaa", 0x01));
     TEST_ASSERT_FALSE(send_icon("bbbbbb", 0x02, -1, 7));   // half sent
@@ -408,6 +486,9 @@ static void test_icon_pinned_not_evicted(void) {
     TEST_ASSERT_NOT_NULL(icon_get("000001"));
     TEST_ASSERT_NULL(icon_get("000002"));
     TEST_ASSERT_NULL(icon_get("000003"));
+    TEST_ASSERT_EQUAL_INT(2, evicted_n);
+    TEST_ASSERT_EQUAL_STRING("000002", evicted[0]);
+    TEST_ASSERT_EQUAL_STRING("000003", evicted[1]);
     icon_pin(nullptr, 0);
 }
 
@@ -447,6 +528,7 @@ int main(int, char**) {
     RUN_TEST(test_chats_parse_four_and_clear);
     RUN_TEST(test_chats_parse_truncates_and_ascii);
     RUN_TEST(test_chats_parse_rejects_others);
+    RUN_TEST(test_chats_skip_malformed_tuples);
     RUN_TEST(test_chats_parse_worst_case_fixture);
     RUN_TEST(test_chats_expire_after_90s);
     RUN_TEST(test_desk_parse_values);
@@ -462,6 +544,9 @@ int main(int, char**) {
     RUN_TEST(test_b64_roundtrip_and_bad_input);
     RUN_TEST(test_icon_assembles_15_chunks);
     RUN_TEST(test_icon_out_of_order_rejected);
+    RUN_TEST(test_icon_stream_failures);
+    RUN_TEST(test_icon_reset_tells_the_ui);
+    RUN_TEST(test_all_pinned_keeps_them);
     RUN_TEST(test_partial_icon_dropped_on_reset);
     RUN_TEST(test_icon_lru_keeps_8);
     RUN_TEST(test_icon_pinned_not_evicted);

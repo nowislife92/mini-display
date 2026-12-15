@@ -44,7 +44,9 @@ WriteKind v2_classify(const char* json);
 
 // `{"wc":{"r":7,"n":5,"d":1,"c":[[id,proj,ws,title,icon,badge,rgb],…]}}`.
 // False (and *out untouched) unless it is one. Text is cut to the field
-// sizes; anything outside printable ASCII becomes '?'.
+// sizes; anything outside printable ASCII becomes '?'. An entry without an
+// 8-hex id is skipped; an icon key that isn't 6 hex reads as none.
+// heard_ms is left 0: the caller stamps it when it keeps the list.
 bool chats_parse(const char* json, ChatList* out);
 
 // The chats still worth showing at now_ms: false once CHAT_TTL_MS has passed

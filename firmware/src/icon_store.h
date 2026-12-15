@@ -2,7 +2,8 @@
 // Project icons for the chat cards (`{"ic":key,"n":i,"of":N,"d":base64}`):
 // 36x36 RGB565A8, sent in chunks, kept by key in a few fixed slots. Pure: the
 // memory comes from the caller (PSRAM on the board, malloc in the tests), so
-// nothing here allocates. Tested natively (test_board_v2).
+// no icon buffer is allocated here (a chunk's JSON is decoded on the heap,
+// as every write is). Tested natively (test_board_v2).
 #include <stddef.h>
 #include <stdint.h>
 
@@ -43,7 +44,8 @@ void icon_pin(const char* const* keys, uint8_t n);
 // ICON_ASK_MS. Empty keys are never missing.
 bool icon_missing(const char* key, uint32_t now_ms);
 
-// Drop every icon, the partial one and the ask history (disconnect).
+// Drop every icon (telling the evict callback about each one held), the
+// partial one and the ask history (disconnect).
 void icon_reset(void);
 
 // Standard base64 into out (no line breaks; '=' padding optional). Returns

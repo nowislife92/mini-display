@@ -13,6 +13,16 @@ static void copy_ascii(char* dst, const char* src, size_t max) {
     dst[i] = '\0';
 }
 
+static int hex_digit(char c);
+
+// Exactly `len` hex digits.
+static bool is_hex(const char* s, size_t len) {
+    if (!s || strlen(s) != len) return false;
+    for (size_t i = 0; i < len; i++)
+        if (hex_digit(s[i]) < 0) return false;
+    return true;
+}
+
 static int hex_digit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -80,12 +90,14 @@ bool chats_parse(const char* json, ChatList* out) {
         if (l.n >= CHAT_MAX) break;
         if (!e.is<JsonArrayConst>()) continue;
         JsonArrayConst t = e.as<JsonArrayConst>();
+        // A card needs its episode id: hiding and the re-arm go by it.
+        if (!is_hex(str_at(t, 0), CHAT_ID_LEN)) continue;
         Chat& c = l.c[l.n++];
         copy_ascii(c.id, str_at(t, 0), CHAT_ID_LEN);
         copy_ascii(c.proj, str_at(t, 1), CHAT_PROJ_MAX);
         copy_ascii(c.ws, str_at(t, 2), CHAT_WS_MAX);
         copy_ascii(c.title, str_at(t, 3), CHAT_TITLE_MAX);
-        copy_ascii(c.icon, str_at(t, 4), ICON_KEY_LEN);
+        if (is_hex(str_at(t, 4), ICON_KEY_LEN)) copy_ascii(c.icon, str_at(t, 4), ICON_KEY_LEN);
         copy_ascii(c.badge, str_at(t, 5), 2);
         c.badge_rgb = parse_rgb(str_at(t, 6));
     }
