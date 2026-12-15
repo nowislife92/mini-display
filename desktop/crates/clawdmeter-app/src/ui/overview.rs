@@ -790,11 +790,12 @@ pub const BAR_FILL: u32 = 0xC87D62;
 pub const PACE_TICK: u32 = 0xF94B4A;
 /// Desk Status colours: fill, text.
 pub fn desk_colors(word: &str) -> (u32, u32) {
+    // The board's softer tones (ui_v2.cpp desk_rgb).
     match word {
-        "here" => (0x0055FF, 0xFFFFFF),
-        "phone" => (0xFFC400, 0x0F1115),
-        "away" => (0xCC0000, 0xFFFFFF),
-        _ => (0x555555, 0xFFFFFF),
+        "here" => (0x5B8CFF, 0x0F1115),
+        "phone" => (0xF2C14E, 0x0F1115),
+        "away" => (0xE5534B, 0x0F1115),
+        _ => (0x8A8A8A, 0x0F1115),
     }
 }
 

@@ -1,4 +1,5 @@
 #include "board_v2.h"
+#include "night.h"   // BRIGHT_LEVELS
 
 #include <ArduinoJson.h>
 #include <string.h>
@@ -150,7 +151,7 @@ bool night_parse(const char* json, NightCmd* out) {
 static int8_t level_or_absent(JsonVariantConst v) {
     if (!v.is<int>()) return -1;
     const int n = v.as<int>();
-    return (int8_t)(n >= 0 && n <= 3 ? n : -1);
+    return (int8_t)(n >= 0 && n < BRIGHT_LEVELS ? n : -1);
 }
 
 bool bright_parse(const char* json, int8_t* day, int8_t* night) {

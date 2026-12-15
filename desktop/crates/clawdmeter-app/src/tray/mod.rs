@@ -28,7 +28,9 @@ use clawdmeter_core::keep_awake::{Left, Mode as KeepAwake};
 use clawdmeter_core::{unix_now, Paths, Settings};
 #[cfg(not(target_os = "macos"))]
 use tray_icon::menu::MenuItem;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, PredefinedMenuItem, Submenu};
+#[cfg(not(target_os = "macos"))]
+use tray_icon::menu::PredefinedMenuItem;
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 #[cfg(not(target_os = "macos"))]
@@ -202,8 +204,9 @@ fn device_title(choices: &[(String, String, bool)]) -> String {
     }
 }
 
-/// The keep-awake submenu's name on every platform (`keep_awake`).
-const KEEP_AWAKE: &str = "Keep awake with the lid closed";
+/// The keep-awake submenu's name on every platform (`keep_awake`): short,
+/// so the menu stays as wide as the macOS panel.
+const KEEP_AWAKE: &str = "Keep awake";
 
 /// The id of the submenu's item for `mode`: `keep-awake-` and the config
 /// value (`keep-awake-3h`), fixed, so a click still matches after a rebuild.
@@ -222,7 +225,8 @@ fn keep_awake_pick(id: &str) -> Option<KeepAwake> {
 /// nothing holds, and what is left ("Keep awake with the lid closed: For 3
 /// hours (paused, battery at 18%, 2 h 41 min left)").
 fn keep_awake_title(mode: KeepAwake, report: &crate::keep_awake::Report) -> String {
-    let mut title = format!("{KEEP_AWAKE}: {}", mode.label());
+    // The choices' own labels keep their notes; the title stays short.
+    let mut title = format!("{KEEP_AWAKE}: {}", mode.label().trim_end_matches(" (experimental)"));
     if mode != KeepAwake::Off {
         let notes: Vec<String> =
             [report.status.note(), report.left.and_then(Left::note)].into_iter().flatten().collect();
@@ -354,17 +358,12 @@ struct Items {
 impl Items {
     fn new(device_accounts: usize) -> Self {
         let menu = Menu::new();
+        // The panel alone: "Show on device" lives in the Overview's
+        // drop-down and keep awake in the config, so neither submenu goes
+        // in the macOS menu. They're still built, so the code that keeps
+        // them current needs no special case.
         let device = device_menu(device_accounts);
         let keep_awake = keep_awake_menu();
-        let separator = PredefinedMenuItem::separator();
-        let mut list: Vec<&dyn tray_icon::menu::IsMenuItem> = vec![&separator];
-        if let Some((submenu, _)) = &device {
-            list.push(submenu);
-        }
-        list.push(&keep_awake.0);
-        if let Err(e) = menu.append_items(&list) {
-            log::warn!("tray menu: {e}");
-        }
         let header = std::cell::RefCell::new(mac_menu::MenuHeader::install(&menu));
         Items { menu, header, device, device_accounts, keep_awake }
     }
@@ -1497,7 +1496,7 @@ mod tests {
     fn the_keep_awake_title_shows_the_choice_and_what_is_left() {
         use crate::keep_awake::Report;
         use clawdmeter_core::keep_awake::{Pause, Status};
-        const NAME: &str = "Keep awake with the lid closed";
+        const NAME: &str = "Keep awake";
         let report = |status: Status, left: Option<Left>| Report::of(status, left);
         let title = |mode, status, left| keep_awake_title(mode, &report(status, left));
         assert_eq!(title(KeepAwake::Off, Status::Off, None), format!("{NAME}: Off"));

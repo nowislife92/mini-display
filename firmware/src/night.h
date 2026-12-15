@@ -37,7 +37,8 @@ void night_drift(uint32_t minute, int16_t* dx, int16_t* dy);
 void night_format(int64_t epoch_utc, int16_t utc_off_min, uint8_t fmt,
                   char hhmm[6], char ampm[3], char date[12]);
 
-// Panel brightness for a level index: day {64,128,200,255}, night
-// {3,5,9,16}. Out-of-range indexes clamp to the last level.
-#define BRIGHT_LEVELS 4
+// Panel brightness for a step: one scale for day and night, readable at its
+// dimmest, {10,16,24,36,52,72,100,140,190,255} (each mode keeps its own
+// step). Out-of-range steps clamp to the last.
+#define BRIGHT_LEVELS 10
 uint8_t bright_level(bool night, uint8_t idx);

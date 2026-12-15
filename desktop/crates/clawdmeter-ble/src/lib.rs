@@ -422,7 +422,7 @@ pub enum DeviceEvent {
     Hide(Vec<String>),
     /// Board v2, TX `{"night":1|0}`: the owner turned the night clock on or off.
     NightToggle(bool),
-    /// Board v2, TX `{"br":{"m":"d"|"n","l":0..3}}`: a brightness level changed on the board.
+    /// Board v2, TX `{"br":{"m":"d"|"n","l":0..9}}`: a brightness level changed on the board.
     Brightness {
         /// The night clock's level (else the day's).
         night: bool,
@@ -486,7 +486,7 @@ fn v2_event(value: &[u8]) -> Option<DeviceEvent> {
             "d" => false,
             _ => return None,
         };
-        let level = br.get("l").and_then(serde_json::Value::as_u64).filter(|l| *l <= 3)? as u8;
+        let level = br.get("l").and_then(serde_json::Value::as_u64).filter(|l| *l <= 9)? as u8;
         return Some(DeviceEvent::Brightness { night, level });
     }
     if let Some(k) = o.get("need").and_then(|k| k.as_str()) {
@@ -1383,7 +1383,7 @@ mod tests {
             br#"{"hide":[]}"#,
             br#"{"night":7}"#,
             br#"{"br":{"m":"x","l":1}}"#,
-            br#"{"br":{"m":"d","l":9}}"#,
+            br#"{"br":{"m":"d","l":10}}"#,
             br#"{"need":"xyz"}"#,
             br#"{"desk":"cycle""#,
         ] {

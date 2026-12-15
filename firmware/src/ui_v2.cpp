@@ -15,25 +15,26 @@
 #define V2_FILL       lv_color_hex(0xC87D62)
 #define V2_TICK       lv_color_hex(0xF94B4A)
 #define V2_NIGHT_TIME lv_color_hex(0xECECEC)
-#define V2_NIGHT_DATE lv_color_hex(0x8A8A8A)
-#define V2_NIGHT_SIG  lv_color_hex(0x6F6F6F)
+#define V2_NIGHT_DATE lv_color_hex(0xD2D2D2)
+#define V2_NIGHT_SIG  lv_color_hex(0xB4B4B4)
+#define V2_RESET      lv_color_hex(0xC4C4C4)   // a row's reset line
+#define V2_OUT        lv_color_hex(0xF2A65A)   // "Out in ..." before the reset
+#define V2_LIMIT      lv_color_hex(0xE5534B)   // "Limit reached"
 #define V2_PAD        18      // text inset inside a row or card
-#define V2_BAR_H      14      // the glance rows' bars
-#define V2_CBAR_H     10      // the compact rows' bars
+#define V2_BAR_H      12      // the glance rows' bars
 #define V2_TICK_W     3
 
 static const Layout* LP = nullptr;   // ui.cpp's layout; nullptr: no v2 here
 #define L (*LP)
 
-// ---- Rows: one per account, normal (name over the bar, % right) or compact
-// (name, bar and % on one line, under the chats).
+// ---- Rows: one per account (name and % on one line, the reset and "Out in"
+// under them, the bar last).
 struct Row {
-    lv_obj_t *panel, *name, *dot, *pct, *bar, *tick;
+    lv_obj_t *panel, *name, *dot, *pct, *bar, *tick, *reset, *out;
     int16_t bar_x, bar_y, bar_w, bar_h;   // as placed (LVGL's coords lag until a layout pass)
     int16_t name_x, name_y, name_w;
 };
 static Row rows[MA_MAX];
-static Row crow[MA_MAX];
 static lv_obj_t* rows_group = nullptr;
 static lv_obj_t* chats_group = nullptr;
 
@@ -44,7 +45,6 @@ struct Card {
     char icon_key[ICON_KEY_LEN + 1];   // the icon drawn, "" for the badge
 };
 static Card cards[CHAT_MAX];
-static lv_obj_t* more_panel = nullptr;
 static lv_obj_t* more_lbl = nullptr;
 
 // ---- Header.
@@ -68,7 +68,7 @@ static lv_obj_t* night_sig_chat = nullptr;
 static lv_obj_t* toast = nullptr;
 static lv_obj_t* toast_big = nullptr;
 static lv_obj_t* toast_small = nullptr;
-static lv_obj_t* toast_steps[4] = {};
+static lv_obj_t* toast_steps[BRIGHT_LEVELS] = {};
 static uint32_t  toast_until = 0;
 static bool      toast_on = false;
 static lv_obj_t* alert_panel = nullptr;
@@ -80,6 +80,8 @@ static lv_obj_t* picker_word = nullptr;
 static lv_obj_t* picker_track = nullptr;
 static lv_obj_t* picker_bar = nullptr;
 static bool      picker_on = false;
+static bool      flash_on = false;        // the picker's card shown briefly (a press)
+static uint32_t  flash_until = 0;
 static char      picker_state[8] = "";
 
 // ---- State.
@@ -143,7 +145,16 @@ static lv_obj_t* dot(lv_obj_t* parent, int size, lv_color_t c) {
 // ---- Rows --------------------------------------------------------------------
 
 static void build_row(Row& r, lv_obj_t* parent) {
+    // On black (an AMOLED's black is off): no card behind the row.
     r.panel = panel(parent, { 0, 0, 10, 10 });
+    lv_obj_set_style_bg_opa(r.panel, LV_OPA_TRANSP, 0);
+    // The % sits on the name's baseline; its taller line may start above the row.
+    lv_obj_add_flag(r.panel, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    r.reset = label(r.panel, L.v2_ampm_font, V2_RESET);
+    lv_obj_add_flag(r.reset, LV_OBJ_FLAG_HIDDEN);
+    r.out = label(r.panel, L.v2_ampm_font, V2_OUT);
+    lv_obj_set_style_text_align(r.out, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_add_flag(r.out, LV_OBJ_FLAG_HIDDEN);
     r.name = label(r.panel, L.v2_name_font, THEME_TEXT);
     lv_label_set_long_mode(r.name, LV_LABEL_LONG_DOT);
     r.dot = dot(r.panel, 10, THEME_ACCENT);
@@ -165,36 +176,32 @@ static void build_row(Row& r, lv_obj_t* parent) {
     r.tick = bare(r.panel);
     lv_obj_set_style_bg_color(r.tick, V2_TICK, 0);
     lv_obj_set_style_bg_opa(r.tick, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(r.tick, THEME_PANEL, 0);
+    lv_obj_set_style_border_color(r.tick, lv_color_black(), 0);
     lv_obj_set_style_border_opa(r.tick, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(r.tick, 1, 0);
     lv_obj_set_style_border_side(r.tick, (lv_border_side_t)(LV_BORDER_SIDE_LEFT | LV_BORDER_SIDE_RIGHT), 0);
     lv_obj_add_flag(r.tick, LV_OBJ_FLAG_HIDDEN);
 }
 
-// Where a row's pieces go: `compact` puts name, bar and % on one line.
-static void place_row(Row& r, const LayoutRect& rect, bool compact, const lv_font_t* nf, const lv_font_t* pf) {
+// Where a row's pieces go: one line for the name and its % (baselines
+// together), the reset and "Out in ..." under them, the bar closing the row.
+static void place_row(Row& r, const LayoutRect& rect, const lv_font_t* nf, const lv_font_t* pf) {
     lv_obj_set_pos(r.panel, rect.x, rect.y);
     lv_obj_set_size(r.panel, rect.w, rect.h);
     lv_obj_set_style_text_font(r.name, nf, 0);
     lv_obj_set_style_text_font(r.pct, pf, 0);
     const int inner = rect.w - 2 * V2_PAD;
     const int pct_w = layout_text_width(pf, "100%") + 4;
-    if (compact) {
-        const int name_w = inner / 4 + 20;
-        const int bar_x = V2_PAD + name_w + 8;
-        const int bar_w = inner - name_w - pct_w - 24;
-        r.name_x = V2_PAD; r.name_y = (int16_t)((rect.h - lh(nf)) / 2); r.name_w = (int16_t)(name_w - 16);
-        r.bar_x = (int16_t)bar_x; r.bar_y = (int16_t)((rect.h - V2_CBAR_H) / 2);
-        r.bar_w = (int16_t)bar_w; r.bar_h = V2_CBAR_H;
-        lv_obj_set_pos(r.pct, rect.w - V2_PAD - pct_w, (rect.h - lh(pf)) / 2);
-    } else {
-        const int top = 6;
-        r.name_x = V2_PAD; r.name_y = (int16_t)(top + (lh(pf) - lh(nf)) / 2); r.name_w = (int16_t)(inner - pct_w - 30);
-        r.bar_x = V2_PAD; r.bar_y = (int16_t)(rect.h - V2_PAD - V2_BAR_H + 4);
-        r.bar_w = (int16_t)inner; r.bar_h = V2_BAR_H;
-        lv_obj_set_pos(r.pct, rect.w - V2_PAD - pct_w, top);
-    }
+    const int meta_y = 46, meta_h = lh(L.v2_ampm_font);
+    r.name_x = V2_PAD; r.name_y = 0; r.name_w = (int16_t)(inner - pct_w - 30);
+    r.bar_x = V2_PAD; r.bar_y = 80;
+    r.bar_w = (int16_t)inner; r.bar_h = V2_BAR_H;
+    const int base = r.name_y + nf->line_height - nf->base_line;
+    lv_obj_set_pos(r.pct, rect.w - V2_PAD - pct_w, base - (pf->line_height - pf->base_line));
+    lv_obj_set_pos(r.reset, V2_PAD, meta_y);
+    lv_obj_set_size(r.reset, inner / 2, meta_h);
+    lv_obj_set_pos(r.out, V2_PAD + inner / 2, meta_y);
+    lv_obj_set_size(r.out, inner - inner / 2, meta_h);
     lv_obj_set_size(r.name, r.name_w, lh(nf));
     lv_obj_set_pos(r.name, r.name_x, r.name_y);
     lv_obj_set_size(r.pct, pct_w, lh(pf));
@@ -232,6 +239,28 @@ static void draw_row(Row& r, const AccountEntry& a) {
     } else {
         lv_obj_add_flag(r.tick, LV_OBJ_FLAG_HIDDEN);
     }
+    // When the week resets ("Resets 2d 11h").
+    if (a.weekly_reset_mins >= 0) {
+        const int m = a.weekly_reset_mins;
+        if (m >= 24 * 60) lv_label_set_text_fmt(r.reset, "Resets %dd %dh", m / (24 * 60), (m / 60) % 24);
+        else if (m >= 60) lv_label_set_text_fmt(r.reset, "Resets %dh %dm", m / 60, m % 60);
+        else              lv_label_set_text_fmt(r.reset, "Resets %dm", m);
+        lv_obj_clear_flag(r.reset, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(r.reset, LV_OBJ_FLAG_HIDDEN);
+    }
+    // CodexBar's "Out in": only when the week runs out before it resets.
+    if (known && a.out_mins >= 0) {
+        const int m = a.out_mins;
+        if (m == 0)            lv_label_set_text(r.out, "Limit reached");
+        else if (m >= 24 * 60) lv_label_set_text_fmt(r.out, "Out in %dd %dh", m / (24 * 60), (m / 60) % 24);
+        else if (m >= 60)      lv_label_set_text_fmt(r.out, "Out in %dh", m / 60);
+        else                   lv_label_set_text_fmt(r.out, "Out in %dm", m);
+        lv_obj_set_style_text_color(r.out, m == 0 ? V2_LIMIT : V2_OUT, 0);
+        lv_obj_clear_flag(r.out, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(r.out, LV_OBJ_FLAG_HIDDEN);
+    }
     lv_obj_set_style_opa(r.panel, a.stale ? LV_OPA_60 : LV_OPA_COVER, 0);
 }
 
@@ -246,42 +275,123 @@ static void draw_rows(Row* set, int count) {
     }
 }
 
-// ---- Chat cards --------------------------------------------------------------
+// ---- Chats ------------------------------------------------------------------
+// Waiting chats take the whole screen: one is drawn big and centred (icon,
+// who's asking, the chat's name); several are a plain list, hairlines
+// between, four rows and a "+N more" line. Names shrink to fit rather than
+// being cut.
+
+#define V2_HERO_ICON 56   // the one chat's icon, the 36 px art scaled up
+#define V2_HAIRLINE  lv_color_hex(0x2A2A2A)
 
 static void build_card(Card& c, lv_obj_t* parent) {
-    c.panel = panel(parent, { 0, 0, 10, 10 });
-    lv_obj_set_style_bg_color(c.panel, lv_color_mix(THEME_ACCENT, THEME_PANEL, 40), 0);
-    lv_obj_set_style_border_color(c.panel, THEME_ACCENT, 0);
-    lv_obj_set_style_border_width(c.panel, 2, 0);
+    c.panel = bare(parent);
+    lv_obj_set_style_border_color(c.panel, V2_HAIRLINE, 0);
+    lv_obj_set_style_border_side(c.panel, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_opa(c.panel, LV_OPA_COVER, 0);
     c.icon = lv_image_create(c.panel);
+    lv_image_set_inner_align(c.icon, LV_IMAGE_ALIGN_STRETCH);
     lv_obj_add_flag(c.icon, (lv_obj_flag_t)(LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_EVENT_BUBBLE));
     c.badge = bare(c.panel);
-    lv_obj_set_size(c.badge, ICON_SIDE, ICON_SIDE);
-    lv_obj_set_style_radius(c.badge, 8, 0);
     lv_obj_set_style_bg_opa(c.badge, LV_OPA_COVER, 0);
     c.badge_lbl = label(c.badge, L.v2_sub_font, lv_color_white());
-    lv_obj_center(c.badge_lbl);
-    c.sub = label(c.panel, L.v2_sub_font, THEME_DIM);
+    c.sub = label(c.panel, L.v2_ampm_font, THEME_DIM);
     lv_label_set_long_mode(c.sub, LV_LABEL_LONG_DOT);
     c.title = label(c.panel, L.v2_title_font, THEME_TEXT);
     lv_label_set_long_mode(c.title, LV_LABEL_LONG_DOT);
     c.icon_key[0] = '\0';
 }
 
-static void place_card(Card& c, const LayoutRect& r) {
+// The largest of L.v2_fit[from..to) (descending) that fits `text` in `w` on
+// one line; nullptr when none does.
+static const lv_font_t* fit_one_line(const char* text, int w, int from, int to = V2_FIT_FONTS) {
+    for (int i = from; i < to; i++)
+        if (layout_text_width(L.v2_fit[i], text) <= w) return L.v2_fit[i];
+    return nullptr;
+}
+
+static void icon_box(Card& c, int x, int y, int side) {
+    lv_obj_set_size(c.icon, side, side);
+    lv_obj_set_pos(c.icon, x, y);
+    lv_obj_set_size(c.badge, side, side);
+    lv_obj_set_pos(c.badge, x, y);
+    lv_obj_set_style_radius(c.badge, side / 4, 0);
+    lv_obj_set_style_text_font(c.badge_lbl, side > ICON_SIDE ? L.v2_ampm_font : L.v2_sub_font, 0);
+}
+
+static void card_text(Card& c, const Chat& ch) {
+    char sub[CHAT_PROJ_MAX + CHAT_WS_MAX + 4];
+    if (ch.ws[0]) snprintf(sub, sizeof(sub), "%s / %s", ch.proj, ch.ws);
+    else          snprintf(sub, sizeof(sub), "%s", ch.proj);
+    lv_label_set_text(c.sub, sub);
+    lv_label_set_text(c.title, ch.title[0] ? ch.title : "Waiting");
+}
+
+// One chat: the icon, who's asking and the chat's name, centred as a block
+// in the space under the header. The name takes 48 px if it fits, else 44 or
+// 36 on one line, else two lines at 44 (or 36).
+static void place_hero(Card& c, const Chat& ch, const LayoutRect& area) {
+    lv_obj_set_pos(c.panel, area.x, area.y);
+    lv_obj_set_size(c.panel, area.w, area.h);
+    lv_obj_set_style_border_width(c.panel, 0, 0);
+    card_text(c, ch);
+    const char* title = lv_label_get_text(c.title);
+    const int w = area.w - 2 * V2_PAD;
+    const lv_font_t* sf = fit_one_line(lv_label_get_text(c.sub), w, 4);
+    if (!sf) sf = L.v2_fit[V2_FIT_FONTS - 1];
+    const lv_font_t* tf = fit_one_line(title, w, 0, 3);
+    int title_h = tf ? lh(tf) : 0;
+    if (!tf) {
+        for (int i = 1; i < V2_FIT_FONTS && !tf; i++) {
+            lv_point_t sz;
+            lv_text_get_size(&sz, title, L.v2_fit[i], 0, 0, w, LV_TEXT_FLAG_NONE);
+            if (sz.y <= 2 * lh(L.v2_fit[i])) { tf = L.v2_fit[i]; title_h = sz.y; }
+        }
+        if (!tf) { tf = L.v2_fit[V2_FIT_FONTS - 1]; title_h = 2 * lh(tf); }
+    }
+    lv_obj_set_style_text_font(c.sub, sf, 0);
+    lv_obj_set_style_text_font(c.title, tf, 0);
+    lv_obj_set_style_text_align(c.sub, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_align(c.title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(c.title, LV_LABEL_LONG_WRAP);
+    const int gap = 16;
+    const int block = V2_HERO_ICON + gap + lh(sf) + 4 + title_h;
+    int y = (area.h - block) / 2 - 12;   // a touch above centre: optical
+    if (y < 0) y = 0;
+    icon_box(c, (area.w - V2_HERO_ICON) / 2, y, V2_HERO_ICON);
+    y += V2_HERO_ICON + gap;
+    lv_obj_set_size(c.sub, w, lh(sf));
+    lv_obj_set_pos(c.sub, V2_PAD, y);
+    y += lh(sf) + 4;
+    lv_obj_set_size(c.title, w, title_h);
+    lv_obj_set_pos(c.title, V2_PAD, y);
+}
+
+// One of several: the icon beside who's asking over the chat's name (36 px,
+// else 28 or 24 to fit; past that it ends in "...").
+static void place_list_row(Card& c, const Chat& ch, const LayoutRect& r, bool first) {
     lv_obj_set_pos(c.panel, r.x, r.y);
     lv_obj_set_size(c.panel, r.w, r.h);
-    const int icon_x = V2_PAD - 4, text_x = icon_x + ICON_SIDE + 14;
-    const int text_w = r.w - text_x - V2_PAD;
-    const int block = lh(L.v2_sub_font) + lh(L.v2_title_font);
-    const int top = (r.h - 4 - block) / 2;   // inside the 2 px border
-    lv_obj_set_pos(c.icon, icon_x, (r.h - 4 - ICON_SIDE) / 2);
-    lv_obj_set_pos(c.badge, icon_x, (r.h - 4 - ICON_SIDE) / 2);
-    lv_obj_set_size(c.sub, text_w, lh(L.v2_sub_font));
+    lv_obj_set_style_border_width(c.panel, first ? 0 : 1, 0);
+    card_text(c, ch);
+    const int icon_x = V2_PAD, text_x = icon_x + ICON_SIDE + 16;
+    const int w = r.w - text_x - V2_PAD;
+    const lv_font_t* sf = fit_one_line(lv_label_get_text(c.sub), w, 4);
+    if (!sf) sf = L.v2_fit[V2_FIT_FONTS - 1];
+    const lv_font_t* tf = fit_one_line(lv_label_get_text(c.title), w, 2);
+    if (!tf) tf = L.v2_fit[V2_FIT_FONTS - 1];
+    lv_obj_set_style_text_font(c.sub, sf, 0);
+    lv_obj_set_style_text_font(c.title, tf, 0);
+    lv_obj_set_style_text_align(c.sub, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_align(c.title, LV_TEXT_ALIGN_LEFT, 0);
+    lv_label_set_long_mode(c.title, LV_LABEL_LONG_DOT);
+    const int block = lh(sf) + lh(tf);
+    const int top = (r.h - block) / 2;
+    icon_box(c, icon_x, (r.h - ICON_SIDE) / 2, ICON_SIDE);
+    lv_obj_set_size(c.sub, w, lh(sf));
     lv_obj_set_pos(c.sub, text_x, top);
-    lv_obj_set_size(c.title, text_w, lh(L.v2_title_font));
-    lv_obj_set_pos(c.title, text_x, top + lh(L.v2_sub_font));
+    lv_obj_set_size(c.title, w, lh(tf));
+    lv_obj_set_pos(c.title, text_x, top + lh(sf));
 }
 
 static void init_icon_dsc(lv_image_dsc_t* dsc, const uint8_t* data) {
@@ -319,25 +429,15 @@ static void draw_card_icon(Card& c, const Chat& ch) {
     draw_card_badge(c, ch);
 }
 
-static void draw_card(Card& c, const Chat& ch) {
-    char sub[CHAT_PROJ_MAX + CHAT_WS_MAX + 4];
-    if (ch.ws[0]) snprintf(sub, sizeof(sub), "%s / %s", ch.proj, ch.ws);
-    else          snprintf(sub, sizeof(sub), "%s", ch.proj);
-    lv_label_set_text(c.sub, sub);
-    lv_label_set_text(c.title, ch.title[0] ? ch.title : "Waiting");
-    draw_card_icon(c, ch);
-}
-
 // ---- Header ------------------------------------------------------------------
 
+// Desk Status colours, soft enough to sit on black as text and outline.
 uint32_t desk_rgb(const char* state) {
-    if (!strcmp(state, "here"))  return 0x0055FF;
-    if (!strcmp(state, "phone")) return 0xFFC400;
-    if (!strcmp(state, "away"))  return 0xCC0000;
-    return 0x555555;
+    if (!strcmp(state, "here"))  return 0x5B8CFF;
+    if (!strcmp(state, "phone")) return 0xF2C14E;
+    if (!strcmp(state, "away"))  return 0xE5534B;
+    return 0x8A8A8A;
 }
-
-static uint32_t desk_ink(const char* state) { return !strcmp(state, "phone") ? 0x0F1115 : 0xFFFFFF; }
 
 static void draw_pill(void) {
     if (!pill) return;
@@ -357,8 +457,8 @@ static void draw_pill(void) {
     for (; desk.state[i] && i < sizeof(up) - 1; i++) up[i] = (char)(desk.state[i] - 32);
     up[i] = '\0';
     lv_label_set_text(pill, up);
-    lv_obj_set_style_bg_color(pill, lv_color_hex(desk_rgb(desk.state)), 0);
-    lv_obj_set_style_text_color(pill, lv_color_hex(desk_ink(desk.state)), 0);
+    lv_obj_set_style_border_color(pill, lv_color_hex(desk_rgb(desk.state)), 0);
+    lv_obj_set_style_text_color(pill, lv_color_hex(desk_rgb(desk.state)), 0);
     // Pending: dimmed until the app confirms.
     lv_obj_set_style_opa(pill, desk.pending ? LV_OPA_50 : LV_OPA_COVER, 0);
     show(pill, true);
@@ -421,14 +521,10 @@ static void pin_visible_icons(void) {
     icon_pin(keys, ui_v2_visible_icons(keys));
 }
 
-// How many cards show: four fit; five or more waiting show three and the
-// "+N more" row in the fourth place.
+// How many chats show: every entry held (up to four rows); any more waiting
+// are the "+N more" line under them.
 static int cards_shown(void) {
-    if (!chats_on) return 0;
-    const int total = chat_list.total > chat_list.n ? chat_list.total : chat_list.n;
-    // Never more cards than entries (some may have been hidden here).
-    if (total > CHAT_MAX) return chat_list.n < 3 ? chat_list.n : 3;
-    return chat_list.n;
+    return chats_on ? chat_list.n : 0;
 }
 
 static void relayout(void) {
@@ -456,45 +552,31 @@ static void relayout(void) {
     lv_obj_clear_flag(chats_group, LV_OBJ_FLAG_HIDDEN);
     const int shown = cards_shown();
     const int total = chat_list.total > chat_list.n ? chat_list.total : chat_list.n;
-    // Waiting but not drawn: a "+N more" slot right under the cards.
-    const int more = total - shown;
-    const bool grid = more > 0 || shown >= 3;
+    const int more = total - shown;   // waiting but not drawn
+    // Everything under the header is the chats'.
+    const LayoutRect& area = L.v2_chats;
     for (int i = 0; i < CHAT_MAX; i++) {
         if (i >= shown) {
             lv_obj_add_flag(cards[i].panel, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
-        LayoutRect r;
-        if (!grid && shown == 1)      r = L.v2_chat1;
-        else if (!grid && shown == 2) r = L.v2_chat2[i];
-        else {
-            const int h = shown == 3 && more == 0 ? L.v2_chat_h3 : L.v2_chat_h4;
-            r = { L.v2_row[0].x, (int16_t)(L.v2_row[0].y + i * (h + L.v2_chat_gap)), L.v2_row[0].w, (int16_t)h };
+        if (shown == 1 && more == 0) {
+            place_hero(cards[i], chat_list.c[i], area);
+        } else {
+            const LayoutRect r = { area.x, (int16_t)(area.y + i * L.v2_list_h), area.w, L.v2_list_h };
+            place_list_row(cards[i], chat_list.c[i], r, i == 0);
         }
-        place_card(cards[i], r);
-        draw_card(cards[i], chat_list.c[i]);
+        draw_card_icon(cards[i], chat_list.c[i]);
         lv_obj_clear_flag(cards[i].panel, LV_OBJ_FLAG_HIDDEN);
     }
     if (more > 0) {
-        const int h = L.v2_chat_h4;
-        lv_obj_set_pos(more_panel, L.v2_row[0].x, L.v2_row[0].y + shown * (h + L.v2_chat_gap));
-        lv_obj_set_size(more_panel, L.v2_row[0].w, h);
+        const int y = area.y + shown * L.v2_list_h;
+        lv_obj_set_pos(more_lbl, area.x, y + (area.y + area.h - y - lh(L.v2_ampm_font)) / 2);
+        lv_obj_set_width(more_lbl, area.w);
         lv_label_set_text_fmt(more_lbl, "+%d more on your Mac", more);
-        lv_obj_center(more_lbl);
-        lv_obj_clear_flag(more_panel, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(more_lbl, LV_OBJ_FLAG_HIDDEN);
     } else {
-        lv_obj_add_flag(more_panel, LV_OBJ_FLAG_HIDDEN);
-    }
-    // One or two chats (and nothing more waiting) keep the accounts, compact,
-    // under them; with a "+N more" slot the cards use the grid alone.
-    if (!grid && (shown == 1 || shown == 2)) {
-        for (int i = 0; i < MA_MAX; i++) {
-            if (shown == 1) place_row(crow[i], L.v2_compact1[i], true, L.v2_cname1_font, L.v2_cpct1_font);
-            else            place_row(crow[i], L.v2_compact2[i], true, L.v2_cname2_font, L.v2_cpct2_font);
-        }
-        draw_rows(crow, MA_MAX);
-    } else {
-        draw_rows(crow, 0);
+        lv_obj_add_flag(more_lbl, LV_OBJ_FLAG_HIDDEN);
     }
     draw_header();
 }
@@ -583,36 +665,32 @@ void ui_v2_build(lv_obj_t* scr, lv_obj_t* usage_group, const Layout& layout) {
     lv_obj_add_flag(rows_group, LV_OBJ_FLAG_HIDDEN);
     for (int i = 0; i < MA_MAX; i++) {
         build_row(rows[i], rows_group);
-        place_row(rows[i], L.v2_row[i], false, L.v2_name_font, L.v2_pct_font);
+        place_row(rows[i], L.v2_row[i], L.v2_name_font, L.v2_pct_font);
     }
 
     chats_group = bare(usage_group);
     lv_obj_set_size(chats_group, L.w, L.h);
     lv_obj_add_flag(chats_group, LV_OBJ_FLAG_HIDDEN);
     for (int i = 0; i < CHAT_MAX; i++) build_card(cards[i], chats_group);
-    for (int i = 0; i < MA_MAX; i++) build_row(crow[i], chats_group);
-    more_panel = bare(chats_group);
-    lv_obj_set_style_radius(more_panel, 10, 0);
-    lv_obj_set_style_border_color(more_panel, THEME_DIM, 0);
-    lv_obj_set_style_border_width(more_panel, 1, 0);
-    lv_obj_set_style_border_opa(more_panel, LV_OPA_60, 0);
-    more_lbl = label(more_panel, L.v2_sub_font, THEME_DIM);
-    lv_obj_set_style_text_font(more_lbl, L.v2_cname1_font, 0);
-    lv_obj_add_flag(more_panel, LV_OBJ_FLAG_HIDDEN);
+    more_lbl = label(chats_group, L.v2_ampm_font, THEME_DIM);
+    lv_obj_set_style_text_align(more_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_add_flag(more_lbl, LV_OBJ_FLAG_HIDDEN);
 
     clock_lbl = label(scr, L.v2_clock_font, V2_CLOCK);
     lv_obj_set_pos(clock_lbl, L.v2_clock_x, L.v2_clock_y);
     ampm_lbl = label(scr, L.v2_ampm_font, V2_CLOCK);
     lv_obj_set_style_opa(ampm_lbl, LV_OPA_80, 0);
     waiting_lbl = label(scr, L.v2_ampm_font, THEME_ACCENT);
-    lv_obj_set_pos(waiting_lbl, L.v2_clock_x, (L.v2_row[0].y - 8 - lh(L.v2_ampm_font)) / 2);
+    lv_obj_set_pos(waiting_lbl, L.v2_waiting_x, (L.v2_row[0].y - 8 - lh(L.v2_ampm_font)) / 2);
     pill = label(scr, L.v2_pill_font, lv_color_white());
     lv_obj_set_pos(pill, L.v2_pill_box.x, L.v2_pill_box.y);
     lv_obj_set_size(pill, L.v2_pill_box.w, L.v2_pill_box.h);
     lv_obj_set_style_text_align(pill, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_pad_top(pill, (L.v2_pill_box.h - lh(L.v2_pill_font)) / 2, 0);
-    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(pill, 6, 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(pill, 2, 0);
+    lv_obj_set_style_border_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
     lv_obj_t* const header[] = { clock_lbl, ampm_lbl, waiting_lbl, pill };
     for (lv_obj_t* o : header) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
@@ -653,7 +731,7 @@ void ui_v2_build_overlays(lv_obj_t* scr) {
     toast = bare(scr);
     lv_obj_set_pos(toast, t.x, t.y);
     lv_obj_set_size(toast, t.w, t.h);
-    lv_obj_set_style_bg_color(toast, THEME_PANEL, 0);
+    lv_obj_set_style_bg_color(toast, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(toast, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(toast, 14, 0);
     lv_obj_set_style_border_color(toast, THEME_DIM, 0);
@@ -661,9 +739,9 @@ void ui_v2_build_overlays(lv_obj_t* scr) {
     lv_obj_set_style_border_opa(toast, LV_OPA_50, 0);
     toast_big = label(toast, L.v2_title_font, THEME_TEXT);
     toast_small = label(toast, L.v2_sub_font, THEME_DIM);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < BRIGHT_LEVELS; i++) {
         toast_steps[i] = bare(toast);
-        lv_obj_set_size(toast_steps[i], 36, 10);
+        lv_obj_set_size(toast_steps[i], 24, 10);
         lv_obj_set_style_radius(toast_steps[i], 5, 0);
         lv_obj_set_style_bg_opa(toast_steps[i], LV_OPA_COVER, 0);
     }
@@ -690,11 +768,11 @@ void ui_v2_build_overlays(lv_obj_t* scr) {
     picker = bare(scr);
     lv_obj_set_pos(picker, 0, 0);
     lv_obj_set_size(picker, L.w, L.h);
+    lv_obj_set_style_bg_color(picker, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(picker, LV_OPA_COVER, 0);
-    picker_cap = label(picker, L.v2_sub_font, lv_color_white());
+    picker_cap = label(picker, L.v2_sub_font, V2_RESET);
     lv_label_set_text(picker_cap, "DESK STATUS");
     lv_obj_set_style_text_letter_space(picker_cap, 3, 0);
-    lv_obj_set_style_text_opa(picker_cap, LV_OPA_70, 0);
     picker_word = label(picker, L.v2_picker_font, lv_color_white());
     picker_track = bare(picker);
     lv_obj_set_style_bg_opa(picker_track, LV_OPA_20, 0);
@@ -758,9 +836,9 @@ void ui_v2_toast(const char* big, const char* small, uint32_t rgb, int level) {
     lv_obj_align(toast_big, LV_ALIGN_TOP_MID, 0, top);
     if (level >= 0) {
         lv_obj_add_flag(toast_small, LV_OBJ_FLAG_HIDDEN);
-        const int total = 4 * 36 + 3 * 8;
-        for (int i = 0; i < 4; i++) {
-            lv_obj_set_pos(toast_steps[i], (t.w - 2 - total) / 2 + i * 44, top + big_h + 6);
+        const int total = BRIGHT_LEVELS * 24 + (BRIGHT_LEVELS - 1) * 6;
+        for (int i = 0; i < BRIGHT_LEVELS; i++) {
+            lv_obj_set_pos(toast_steps[i], (t.w - 2 - total) / 2 + i * 30, top + big_h + 6);
             lv_obj_set_style_bg_color(toast_steps[i], i <= level ? lv_color_hex(rgb) : THEME_BAR_BG, 0);
             lv_obj_clear_flag(toast_steps[i], LV_OBJ_FLAG_HIDDEN);
         }
@@ -781,19 +859,25 @@ void ui_v2_picker(const char* state, uint32_t left_ms, uint32_t total_ms) {
     if (!state || !state[0]) {
         if (picker_on) lv_obj_add_flag(picker, LV_OBJ_FLAG_HIDDEN);
         picker_on = false;
+        flash_on = false;
         picker_state[0] = 0;
         return;
     }
+    if (flash_on && total_ms) {
+        // The picker proper takes over from a press's card.
+        flash_on = false;
+        picker_state[0] = 0;
+    }
+    if (!flash_on) lv_label_set_text(picker_cap, "DESK STATUS");
     const int bar_h = 14, inset = 28;
     if (!picker_on || strcmp(picker_state, state) != 0) {
         snprintf(picker_state, sizeof(picker_state), "%s", state);
-        const lv_color_t ink = lv_color_hex(desk_ink(state));
-        lv_obj_set_style_bg_color(picker, lv_color_hex(desk_rgb(state)), 0);
+        // On black: the word, its bar and track in the state's colour.
+        const lv_color_t ink = lv_color_hex(desk_rgb(state));
         char word[8];
         snprintf(word, sizeof(word), "%c%s", state[0] - 32, state + 1);
         lv_label_set_text(picker_word, word);
         lv_obj_set_style_text_color(picker_word, ink, 0);
-        lv_obj_set_style_text_color(picker_cap, ink, 0);
         lv_obj_align(picker_word, LV_ALIGN_CENTER, 0, 6);
         lv_obj_align_to(picker_cap, picker_word, LV_ALIGN_OUT_TOP_MID, 0, -10);
         lv_obj_set_style_bg_color(picker_track, ink, 0);
@@ -808,6 +892,14 @@ void ui_v2_picker(const char* state, uint32_t left_ms, uint32_t total_ms) {
         lv_obj_clear_flag(picker, LV_OBJ_FLAG_HIDDEN);
         picker_on = true;
     }
+    // No countdown (a press's card): no bar.
+    if (!total_ms) {
+        lv_obj_add_flag(picker_track, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(picker_bar, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_clear_flag(picker_track, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(picker_bar, LV_OBJ_FLAG_HIDDEN);
     // The bar shrinks toward the middle as the time runs out.
     const int full = L.w - 2 * inset;
     const int w = total_ms ? (int)((uint64_t)full * left_ms / total_ms) : 0;
@@ -816,7 +908,17 @@ void ui_v2_picker(const char* state, uint32_t left_ms, uint32_t total_ms) {
     lv_obj_set_style_bg_opa(picker_bar, w > 0 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
 }
 
-bool ui_v2_picker_on(void) { return picker_on; }
+bool ui_v2_picker_on(void) { return picker_on && !flash_on; }
+
+void ui_v2_desk_flash(const char* state, const char* caption) {
+    if (!LP || !picker || !state || !state[0]) return;
+    flash_on = true;
+    picker_state[0] = 0;   // redraw in this state's colours
+    ui_v2_picker(state, 0, 0);
+    lv_label_set_text(picker_cap, caption ? caption : "");
+    lv_obj_align_to(picker_cap, picker_word, LV_ALIGN_OUT_TOP_MID, 0, -10);
+    flash_until = millis() + TOAST_MS;
+}
 
 void ui_v2_alert(const char* message) {
     if (!LP || !alert_panel) return;
@@ -861,24 +963,17 @@ void ui_v2_icon_evicted(const char* key) {
 
 void ui_v2_apply_theme(void) {
     if (!LP) return;
-    Row* sets[] = { rows, crow };
-    for (Row* set : sets) {
-        for (int i = 0; i < MA_MAX; i++) {
-            Row& r = set[i];
-            lv_obj_set_style_bg_color(r.panel, THEME_PANEL, 0);
-            lv_obj_set_style_text_color(r.name, THEME_TEXT, 0);
-            lv_obj_set_style_bg_color(r.dot, THEME_ACCENT, 0);
-            lv_obj_set_style_bg_color(r.bar, THEME_BAR_BG, LV_PART_MAIN);
-            lv_obj_set_style_border_color(r.tick, THEME_PANEL, 0);
-        }
+    for (Row& r : rows) {
+        lv_obj_set_style_bg_color(r.panel, THEME_PANEL, 0);
+        lv_obj_set_style_text_color(r.name, THEME_TEXT, 0);
+        lv_obj_set_style_bg_color(r.dot, THEME_ACCENT, 0);
+        lv_obj_set_style_bg_color(r.bar, THEME_BAR_BG, LV_PART_MAIN);
+        lv_obj_set_style_border_color(r.tick, lv_color_black(), 0);
     }
     for (Card& c : cards) {
-        lv_obj_set_style_bg_color(c.panel, lv_color_mix(THEME_ACCENT, THEME_PANEL, 40), 0);
-        lv_obj_set_style_border_color(c.panel, THEME_ACCENT, 0);
         lv_obj_set_style_text_color(c.sub, THEME_DIM, 0);
         lv_obj_set_style_text_color(c.title, THEME_TEXT, 0);
     }
-    lv_obj_set_style_border_color(more_panel, THEME_DIM, 0);
     lv_obj_set_style_text_color(more_lbl, THEME_DIM, 0);
     lv_obj_set_style_text_color(waiting_lbl, THEME_ACCENT, 0);
     if (toast) {
@@ -900,6 +995,7 @@ void ui_v2_tick(void) {
     if (!LP) return;
     // A chat card now carries the question (or the clock is up): the banner goes.
     if (alert_on && (ui_v2_chats_visible() || night.on || !showing)) ui_v2_alert(nullptr);
+    if (flash_on && (int32_t)(millis() - flash_until) >= 0) ui_v2_picker(nullptr, 0, 0);
     if (picker_on) {
         // Nothing may cover the picker (Clawd's sprites, the night clock).
         lv_obj_t* scr = lv_obj_get_parent(picker);

@@ -19,6 +19,8 @@ use tokio::task::JoinHandle;
 const ORCA_EVERY: i64 = 15;
 /// No two Orca reads closer than this.
 const ORCA_MIN_GAP: i64 = 2;
+/// The account Orca launches Claude chats with is read this often.
+const ACCOUNT_EVERY: i64 = 30;
 /// Orca's repos (names, colours, icons) are read this often.
 const REPOS_EVERY: i64 = 600;
 /// Desk Status is read this often.
@@ -41,6 +43,9 @@ pub struct V2Runner {
     orca_at: i64,
     orca_nudged: bool,
     repos_job: Option<JoinHandle<Result<Vec<RepoBadge>, String>>>,
+    /// `orca account list`: the Claude account in use.
+    account_job: Option<JoinHandle<Result<Option<PathBuf>, String>>>,
+    account_at: Option<i64>,
     repos_at: Option<i64>,
     /// Desk Status requests and what's shown.
     pub desk: DeskQueue,
@@ -143,7 +148,12 @@ impl V2Runner {
         engine.orca_tick(now);
         let quiet_lock = self.locked && engine.v2().tracker.all().is_empty();
         // One Orca CLI call at a time (chats or repos).
-        if settings.orca_chats && self.orca_job.is_none() && self.repos_job.is_none() && !quiet_lock {
+        if settings.orca_chats
+            && self.orca_job.is_none()
+            && self.repos_job.is_none()
+            && self.account_job.is_none()
+            && !quiet_lock
+        {
             if let Some(cli) = self.orca_cli.clone() {
                 let due = now - self.orca_at >= ORCA_EVERY || (self.orca_nudged && now - self.orca_at >= ORCA_MIN_GAP);
                 if due {
@@ -160,9 +170,29 @@ impl V2Runner {
                 Err(_) => {}
             }
         }
+        // The account Orca uses for new Claude chats: the one in use. A read
+        // that fails keeps the last answer.
+        if let Some(job) = self.account_job.take_if(|j| j.is_finished()) {
+            match job.await {
+                Ok(Ok(home)) => engine.set_orca_active(home),
+                Ok(Err(e)) => log::debug!("orca accounts: {e}"),
+                Err(_) => {}
+            }
+        }
+        if self.account_job.is_none()
+            && self.orca_job.is_none()
+            && self.repos_job.is_none()
+            && self.account_at.is_none_or(|t| now - t >= ACCOUNT_EVERY)
+        {
+            if let Some(cli) = self.orca_cli.clone() {
+                self.account_at = Some(now);
+                self.account_job = Some(tokio::task::spawn_blocking(move || orca::poll_active_claude(&cli)));
+            }
+        }
         if settings.orca_chats
             && self.repos_job.is_none()
             && self.orca_job.is_none()
+            && self.account_job.is_none()
             && self.repos_at.is_none_or(|t| now - t >= REPOS_EVERY)
         {
             if let Some(cli) = self.orca_cli.clone() {

@@ -154,7 +154,8 @@ fn nc_sent(on: bool, c: &NightClock) -> NcSent {
 
 /// The brightness levels write.
 pub fn encode_br(day: u8, night: u8) -> Vec<u8> {
-    serde_json::to_vec(&json!({ "br": { "d": day.min(3), "n": night.min(3) } })).expect("br serializes")
+    let top = crate::config::BRIGHT_STEPS - 1;
+    serde_json::to_vec(&json!({ "br": { "d": day.min(top), "n": night.min(top) } })).expect("br serializes")
 }
 
 /// Which v2 write.
@@ -618,7 +619,7 @@ mod tests {
             (Some(0), Some(1_797_296_640)),
             "off seeds the time"
         );
-        assert_eq!(encode_br(3, 9), br#"{"br":{"d":3,"n":3}}"#);
+        assert_eq!(encode_br(3, 12), br#"{"br":{"d":3,"n":9}}"#);
     }
 
     #[test]

@@ -4,10 +4,14 @@
 #include <Preferences.h>
 #include <Arduino.h>
 
-// Four steps per mode (night.h bright_level): day {64,128,200,255}, default
-// index 2 (200, the old hard-coded level); night {3,5,9,16}, default 0.
-#define DAY_DEFAULT_IDX   2
-#define NIGHT_DEFAULT_IDX 0
+// One scale of ten steps for both modes (night.h bright_level), each mode
+// with its own step: day defaults to 190, night to 16. The steps live under
+// their own NVS keys (`brt_d10`, `brt_n10`): older scales' indexes would mean
+// other levels on this one.
+#define DAY_DEFAULT_IDX   8
+#define NIGHT_DEFAULT_IDX 1
+#define KEY_DAY   "brt_d10"
+#define KEY_NIGHT "brt_n10"
 
 static uint8_t day_idx = DAY_DEFAULT_IDX;
 static uint8_t night_idx = NIGHT_DEFAULT_IDX;
@@ -27,8 +31,8 @@ static void save(const char* key, uint8_t idx) {
 void brightness_init(void) {
     Preferences prefs;
     prefs.begin("clawdmeter", true);
-    const uint8_t d = prefs.getUChar("brt_idx", 0xFF);
-    const uint8_t n = prefs.getUChar("brt_n", 0xFF);
+    const uint8_t d = prefs.getUChar(KEY_DAY, 0xFF);
+    const uint8_t n = prefs.getUChar(KEY_NIGHT, 0xFF);
     prefs.end();
     if (d < BRIGHT_LEVELS) day_idx = d;
     if (n < BRIGHT_LEVELS) night_idx = n;
@@ -39,10 +43,10 @@ void brightness_init(void) {
 void brightness_cycle(void) {
     if (night_mode) {
         night_idx = (night_idx + 1) % BRIGHT_LEVELS;
-        save("brt_n", night_idx);
+        save(KEY_NIGHT, night_idx);
     } else {
         day_idx = (day_idx + 1) % BRIGHT_LEVELS;
-        save("brt_idx", day_idx);
+        save(KEY_DAY, day_idx);
     }
     apply();
     Serial.printf("Brightness cycled: level=%u (%s idx=%u)\n", brightness_get(),
@@ -62,11 +66,11 @@ void brightness_set_night(bool on) {
 void brightness_set_levels(int8_t day, int8_t night) {
     if (day >= 0 && day < BRIGHT_LEVELS && (uint8_t)day != day_idx) {
         day_idx = (uint8_t)day;
-        save("brt_idx", day_idx);
+        save(KEY_DAY, day_idx);
     }
     if (night >= 0 && night < BRIGHT_LEVELS && (uint8_t)night != night_idx) {
         night_idx = (uint8_t)night;
-        save("brt_n", night_idx);
+        save(KEY_NIGHT, night_idx);
     }
     apply();
 }

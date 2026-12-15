@@ -331,6 +331,8 @@ pub struct Engine {
     missing_folders: Vec<PathBuf>,
     /// A new alert should chime on this computer (`desktop_chime`).
     desktop_chime_due: bool,
+    /// The Claude account Orca launches new chats with ([`Engine::set_orca_active`]).
+    orca_active: Option<PathBuf>,
 }
 
 /// A Codex account that can't be read until its sign-in is renewed: no
@@ -359,6 +361,7 @@ impl Engine {
             codex_gone: false,
             active: None,
             auto_active: None,
+            orca_active: None,
             shown_changed: false,
             shown_auto: false,
             mode_changed: false,
@@ -454,6 +457,24 @@ impl Engine {
         if accounts_changed {
             self.auto_active = self.pick_auto();
         }
+        self.reshow();
+    }
+
+    /// The Claude account Orca launches new chats with (`orca account
+    /// list`), or `None`. With "Show on device" on automatic it's the account
+    /// in use: the one shown, and the dot on the board and in the app.
+    pub fn set_orca_active(&mut self, home: Option<PathBuf>) {
+        if home != self.orca_active {
+            if let Some(h) = &home {
+                log::info!("orca's account: {}", h.display());
+            }
+            self.orca_active = home;
+            self.reshow();
+        }
+    }
+
+    /// Put the shown account right after a change of choice.
+    fn reshow(&mut self) {
         // A new choice on the Overview or in the tray, or the shown account removed,
         // shows at once with the numbers already read for that account. They
         // go out as a replay: they aren't a new reading.
@@ -927,7 +948,13 @@ impl Engine {
     /// would put on the device: the account while it's readable, else the
     /// selector's pick ([`Engine::shown_choice`]).
     fn shows(&self, choice: Option<&PathBuf>) -> Option<PathBuf> {
-        choice.filter(|d| self.readable(d)).cloned().or_else(|| self.auto_active.clone())
+        choice.filter(|d| self.readable(d)).cloned().or_else(|| self.orca_choice()).or_else(|| self.auto_active.clone())
+    }
+
+    /// Orca's account, while it's a listed Claude folder that can be read.
+    fn orca_choice(&self) -> Option<PathBuf> {
+        let home = self.orca_active.as_ref()?;
+        self.settings.config_dirs.iter().find(|d| *d == home).filter(|d| self.readable(d)).cloned()
     }
 
     /// Whether `choice` would show the most recent account: it is that
@@ -1041,7 +1068,13 @@ impl Engine {
                     utc(now),
                 );
                 if e.w.is_some() {
-                    e.e = last.and_then(|r| r.week.as_ref()).and_then(|w| crate::runs_out::expected_pct(w, utc(now)));
+                    let week = last.and_then(|r| r.week.as_ref());
+                    e.e = week.and_then(|w| crate::runs_out::expected_pct(w, utc(now)));
+                    e.o = week.and_then(|w| crate::runs_out::runs_out(w, utc(now))).and_then(|r| match r {
+                        crate::runs_out::RunsOut::LimitReached => Some(0),
+                        crate::runs_out::RunsOut::In(secs) => Some((secs / 60).max(1)),
+                        crate::runs_out::RunsOut::OnPace => None,
+                    });
                 }
                 e
             })

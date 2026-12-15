@@ -39,7 +39,7 @@ use crate::ui::theme::Theme;
 use crate::ui::widgets::Tone;
 
 /// The panel's width; the menu grows to fit it.
-const W: f64 = 320.0;
+const W: f64 = 340.0;
 /// Left and right inset.
 const PAD: f64 = 14.0;
 /// The section headings' height, and the gap under one.

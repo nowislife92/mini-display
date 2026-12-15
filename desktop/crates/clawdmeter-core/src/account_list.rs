@@ -46,6 +46,11 @@ pub struct Entry {
     /// Where the weekly bar should be by now, % (board v2's pace tick).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub e: Option<u32>,
+    /// Board v2's "Out in": minutes until the week runs out at this rate,
+    /// when that's before its reset; 0 = the limit is reached. Absent: on
+    /// pace, or not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub o: Option<i64>,
 }
 
 /// The write itself.
@@ -81,6 +86,7 @@ pub fn entry(
         u: in_use.then_some(1),
         st: None,
         e: None,
+        o: None,
     };
     let Some(r) = r else { return e };
     let p = Payload::from_reading(r, now);
@@ -132,6 +138,7 @@ mod tests {
             u: Some(1),
             st: Some(1),
             e: Some(100),
+            o: Some(10_079),
         };
         let l = AccountList { ma: vec![e; LIST_MAX] };
         assert!(l.encode().len() <= 500, "{} bytes", l.encode().len());

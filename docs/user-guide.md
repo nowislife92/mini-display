@@ -464,10 +464,15 @@ screen.
 - **Account rows**: up to four, in the order set on the Accounts page (drag
   a row by its handle, or Alt+Up/Down; click a name to rename it). Each row
   is the weekly % with a red tick where even use would be by now; the
-  account the board follows has a dot. An account not read yet shows `--`,
-  never 0 %.
-- **Waiting chats**: Orca chats waiting on you replace the rows, newest
-  last, with the project's icon, the workspace and the chat's title. A new
+  account the board follows has a dot (the account Orca launches Claude
+  with, when Orca is running). Under the name: when the week resets, and
+  "Out in ..." in orange when the pace runs out first ("Limit reached" in
+  red). An account not read yet shows `--`, never 0 %.
+- **Waiting chats**: Orca chats waiting on you take the whole screen until
+  they're answered or hidden: one chat big in the middle (its icon, who's
+  asking, the chat's name), several as a list of up to four with "+N more"
+  under them. Who's asking is the project and worktree (a folder context's
+  own name). Names shrink to fit rather than being cut. A new
   one dings once (chats starting within 5 seconds of each other, or of a
   Claude Code alert, share the ding). Nothing dings in the quiet hours or
   while the night clock shows. **Hide** on the Overview, the menu bar or the

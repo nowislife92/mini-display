@@ -789,8 +789,9 @@ pub struct Settings {
     pub desk_url: String,
     /// Waiting Orca chats on the board (`orca_chats`).
     pub orca_chats: bool,
-    /// The board's brightness level per mode (`brightness_day`, 0–3, and
-    /// `brightness_night`, 0–3; board v2).
+    /// The board's brightness step per mode, one scale of
+    /// [`BRIGHT_STEPS`] for both (`board_brightness_day`, default 8, and
+    /// `board_brightness_night`, default 1; board v2).
     pub brightness_day: u8,
     /// See `brightness_day`.
     pub brightness_night: u8,
@@ -843,8 +844,12 @@ impl NightStyle {
     }
 }
 
+/// The board's brightness steps, dimmest to brightest, the same for day and
+/// night (firmware `BRIGHT_LEVELS`).
+pub const BRIGHT_STEPS: u8 = 10;
+
 fn level(v: Option<&str>, default: u8) -> u8 {
-    v.and_then(|s| s.trim().parse::<u8>().ok()).filter(|n| *n <= 3).unwrap_or(default)
+    v.and_then(|s| s.trim().parse::<u8>().ok()).filter(|n| *n < BRIGHT_STEPS).unwrap_or(default)
 }
 
 /// `device_layout`: every account on the device at once, or one at a time.
@@ -1129,8 +1134,8 @@ impl Settings {
                 .map(|s| s.trim_end_matches('/').to_owned())
                 .unwrap_or_else(|| DEFAULT_DESK_URL.to_owned()),
             orca_chats: on_off(cfg.get("orca_chats"), true),
-            brightness_day: level(cfg.get("brightness_day"), 2),
-            brightness_night: level(cfg.get("brightness_night"), 0),
+            brightness_day: level(cfg.get("board_brightness_day"), 8),
+            brightness_night: level(cfg.get("board_brightness_night"), 1),
             quiet_sound: on_off(
                 cfg.get("quiet_sound"),
                 cfg.get("display_sleep").map(DisplaySleep::parse).unwrap_or_default() == DisplaySleep::QuietHours,
@@ -1310,13 +1315,13 @@ impl Settings {
             cfg.set("orca_chats", oo(self.orca_chats));
         }
         if current.brightness_day != self.brightness_day {
-            cfg.set("brightness_day", &self.brightness_day.min(3).to_string());
+            cfg.set("board_brightness_day", &self.brightness_day.min(BRIGHT_STEPS - 1).to_string());
         }
         if current.quiet_sound != self.quiet_sound {
             cfg.set("quiet_sound", oo(self.quiet_sound));
         }
         if current.brightness_night != self.brightness_night {
-            cfg.set("brightness_night", &self.brightness_night.min(3).to_string());
+            cfg.set("board_brightness_night", &self.brightness_night.min(BRIGHT_STEPS - 1).to_string());
         }
         if current.skipped_update != self.skipped_update {
             match &self.skipped_update {
@@ -1512,7 +1517,7 @@ mod tests {
         assert!(s.night_clock && s.night_signals && s.desk_status && s.orca_chats);
         assert_eq!(s.night_style, NightStyle::Sans);
         assert_eq!(s.desk_url, DEFAULT_DESK_URL);
-        assert_eq!((s.brightness_day, s.brightness_night), (2, 0));
+        assert_eq!((s.brightness_day, s.brightness_night), (8, 1));
         let mut cfg = ConfigFile::parse("");
         let paths = paths();
         s.apply_to(&mut cfg, &paths);
@@ -1524,8 +1529,8 @@ mod tests {
             "desk_status",
             "desk_url",
             "orca_chats",
-            "brightness_day",
-            "brightness_night",
+            "board_brightness_day",
+            "board_brightness_night",
         ] {
             assert!(cfg.get(k).is_none(), "{k}: defaults stay out of the file");
         }
@@ -1537,7 +1542,7 @@ mod tests {
         s.desk_status = false;
         s.desk_url = "http://127.0.0.1:9000".into();
         s.orca_chats = false;
-        s.brightness_day = 3;
+        s.brightness_day = 7;
         s.brightness_night = 1;
         s.apply_to(&mut cfg, &paths);
         assert_eq!(cfg.get("account_order"), Some("~/w, ~/p"));
@@ -1547,10 +1552,11 @@ mod tests {
         assert!(!back.night_clock && !back.night_signals && !back.desk_status && !back.orca_chats);
         assert_eq!(back.night_style, NightStyle::Warm);
         assert_eq!(back.desk_url, "http://127.0.0.1:9000");
-        assert_eq!((back.brightness_day, back.brightness_night), (3, 1));
-        // Out of range or not a URL: the default.
-        let odd = settings("brightness_day = 7\nbrightness_night = -1\ndesk_url = localhost:4777\n");
-        assert_eq!((odd.brightness_day, odd.brightness_night), (2, 0));
+        assert_eq!((back.brightness_day, back.brightness_night), (7, 1));
+        // Out of range or not a URL: the default; the old 0-3 keys are not read.
+        let odd = settings("board_brightness_day = 10\nboard_brightness_night = -1\ndesk_url = localhost:4777\n");
+        assert_eq!((odd.brightness_day, odd.brightness_night), (8, 1));
+        assert_eq!(settings("brightness_day = 1\n").brightness_day, 8, "the old four-step key");
         assert_eq!(odd.desk_url, DEFAULT_DESK_URL);
         assert_eq!(settings("desk_url = http://h:1/\n").desk_url, "http://h:1");
     }

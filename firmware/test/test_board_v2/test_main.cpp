@@ -237,19 +237,20 @@ static void test_bright_parse_partial(void) {
     TEST_ASSERT_TRUE(bright_parse("{\"br\":{\"n\":3}}", &d, &n));
     TEST_ASSERT_EQUAL_INT8(-1, d);
     TEST_ASSERT_EQUAL_INT8(3, n);
-    TEST_ASSERT_TRUE(bright_parse("{\"br\":{\"d\":4,\"n\":-2}}", &d, &n));
+    TEST_ASSERT_TRUE(bright_parse("{\"br\":{\"d\":10,\"n\":-2}}", &d, &n));
     TEST_ASSERT_EQUAL_INT8(-1, d);
     TEST_ASSERT_EQUAL_INT8(-1, n);
     TEST_ASSERT_FALSE(bright_parse("{\"br\":2}", &d, &n));
 }
 
 static void test_bright_levels(void) {
-    TEST_ASSERT_EQUAL_UINT8(64, bright_level(false, 0));
-    TEST_ASSERT_EQUAL_UINT8(255, bright_level(false, 3));
-    TEST_ASSERT_EQUAL_UINT8(255, bright_level(false, 9));
-    TEST_ASSERT_EQUAL_UINT8(3, bright_level(true, 0));
-    TEST_ASSERT_EQUAL_UINT8(16, bright_level(true, 3));
-    TEST_ASSERT_LESS_THAN_UINT8(bright_level(false, 0), bright_level(true, 3));   // night is dimmer than any day level
+    // One scale of ten for day and night, readable at its dimmest.
+    TEST_ASSERT_EQUAL(10, BRIGHT_LEVELS);
+    TEST_ASSERT_EQUAL_UINT8(10, bright_level(false, 0));
+    TEST_ASSERT_EQUAL_UINT8(10, bright_level(true, 0));
+    TEST_ASSERT_EQUAL_UINT8(255, bright_level(true, 9));
+    TEST_ASSERT_EQUAL_UINT8(255, bright_level(false, 9));   // clamped
+    for (uint8_t i = 1; i < BRIGHT_LEVELS; i++) TEST_ASSERT_TRUE(bright_level(false, i) > bright_level(false, i - 1));
 }
 
 static void test_night_manual_holds_until_transition(void) {

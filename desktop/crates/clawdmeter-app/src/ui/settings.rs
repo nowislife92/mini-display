@@ -785,9 +785,9 @@ impl SettingsView {
                         .child(stepped_slider(
                             t,
                             "brightness-day",
-                            4,
+                            clawdmeter_core::config::BRIGHT_STEPS,
                             self.settings.brightness_day + 1,
-                            &[(1, "Dim"), (4, "Bright")],
+                            &[(1, "Dimmest"), (10, "Brightest")],
                             true,
                             move |l, _, cx| {
                                 let _ = me1.update(cx, |v, cx| {
@@ -806,9 +806,9 @@ impl SettingsView {
                         .child(stepped_slider(
                             t,
                             "brightness-night",
-                            4,
+                            clawdmeter_core::config::BRIGHT_STEPS,
                             self.settings.brightness_night + 1,
-                            &[(1, "Dimmest"), (4, "Dim")],
+                            &[(1, "Dimmest"), (10, "Brightest")],
                             true,
                             move |l, _, cx| {
                                 let _ = me2.update(cx, |v, cx| {

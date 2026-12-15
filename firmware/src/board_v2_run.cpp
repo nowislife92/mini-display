@@ -109,13 +109,6 @@ static DeskWord confirmed_desk(void) {
     return desk_word_parse(desk.state);
 }
 
-static void desk_toast_word(DeskWord w, const char* small) {
-    const char* name = desk_word_name(w);
-    char word[8];
-    snprintf(word, sizeof(word), "%c%s", name[0] - 32, name + 1);
-    ui_v2_toast(word, small, desk_rgb(name));
-}
-
 // Ask the app for `w`, once: the explicit state, never a cycle.
 static void desk_ask(DeskWord w) {
     char json[32];
@@ -126,7 +119,7 @@ static void desk_ask(DeskWord w) {
     }
     desk_asked = true;
     desk_asked_ms = millis();
-    desk_toast_word(w, "Switching...");
+    ui_v2_desk_flash(desk_word_name(w), "SWITCHING TO");
 }
 
 static void picker_close(const char* why) {
@@ -198,12 +191,8 @@ bool v2_on_write(WriteKind kind, const char* json) {
         ui_v2_desk(&desk);
         if (answer) {
             desk_asked = false;
+            // Done: the pill shows it. Only a failure says so.
             if (d.failed) ui_v2_toast("Unavailable", "Desk Status", 0x8A8A8A);
-            else if (d.state[0]) {
-                char word[8];
-                snprintf(word, sizeof(word), "%c%s", d.state[0] - 32, d.state + 1);
-                ui_v2_toast(word, "Status updated", desk_rgb(d.state));
-            }
         }
         return true;
     }
@@ -364,7 +353,7 @@ void v2_hide_or_night(void) {
     night_state = night_toggle(night_state);
     apply_night();
     ble_send_json(night_state.on ? "{\"night\":1}" : "{\"night\":0}");
-    if (!night_state.on) ui_v2_toast("Day", "Night clock off", 0xC9C4B8);
+    if (!night_state.on) ui_v2_toast("Night clock", "Off", 0xC9C4B8);
 }
 
 void v2_brightness(void) {

@@ -682,34 +682,29 @@ static void fit_v2(Layout& L, bool round) {
     static const char* const pill_words[] = { "HERE", "PHONE", "AWAY" };
     const int16_t pill_w = (int16_t)(widest(pillf, pill_words, 3) + 28);
     const int16_t pill_h = (int16_t)(line_h(pillf) + 8);
-    const LayoutRect pill = { (int16_t)(L.w - 16 - pill_w), (int16_t)((HEADER - pill_h) / 2), pill_w, pill_h };
+    // Clear of the panel's rounded corner.
+    const LayoutRect pill = { (int16_t)(L.w - 30 - pill_w), (int16_t)((HEADER - pill_h) / 2 + 4), pill_w, pill_h };
     if (line_h(clock) > HEADER || pill_h > HEADER || clock_end > pill.x - 8) return;
 
-    // Chat card text: the project line over the title, beside the 36 px icon.
+    // Waiting chats: everything under the header. Four list rows (who's
+    // asking over the chat's name at 36 px) leave a line for "+N more".
     const int16_t card_text = (int16_t)(line_h(title) + line_h(sub));
-    if (card_text > 92 || card_text + 8 > 95) return;
+    const lv_font_t* fit[V2_FIT_FONTS] = { &font_styrene_48, &font_styrene_44, &font_styrene_36,
+                                           &font_styrene_28, &font_styrene_24 };
+    const LayoutRect chats = { X, TOP, W, (int16_t)(BOTTOM - TOP) };
+    const int16_t list_h = 88;
+    if (line_h(fit[4]) + line_h(fit[2]) > list_h || 4 * list_h + line_h(fit[4]) + 8 > chats.h) return;
+    // "5 CHATS WAITING" starts past his widest seated act (pointing, 28 cells).
+    const int16_t waiting_x = (int16_t)(clawd.x + 28 * 2 + 18);
+    if (waiting_x + layout_text_width(ampm, "44 CHATS WAITING") > pill.x - 8) return;
 
     // Account rows: 94 px, 8 px gaps; the percentage keeps 200 px for a name.
     const lv_font_t *name = &font_styrene_36, *pct = &font_styrene_44;
     if (line_h(name) > 94 || line_h(pct) > 94 || layout_text_width(pct, "100%") + 200 > W) return;
-
-    const int16_t GAP = 8, G2 = 4;
-    LayoutRect rows[4], chat1, comp1[4], chat2[2], comp2[4];
+    const int16_t GAP = 8;
+    LayoutRect rows[4];
     for (int i = 0; i < 4; i++) rows[i] = { X, (int16_t)(TOP + i * (94 + GAP)), W, 94 };
-    chat1 = { X, TOP, W, 104 };
-    for (int i = 0; i < 4; i++) comp1[i] = { X, (int16_t)(TOP + 104 + GAP + i * (64 + GAP)), W, 64 };
-    for (int i = 0; i < 2; i++) chat2[i] = { X, (int16_t)(TOP + i * (92 + G2)), W, 92 };
-    for (int i = 0; i < 4; i++) comp2[i] = { X, (int16_t)(TOP + 2 * (92 + G2) + i * (48 + G2)), W, 48 };
-    const int16_t h4 = (int16_t)((BOTTOM - TOP - 3 * GAP) / 4);
-    const int16_t h3 = (int16_t)((BOTTOM - TOP - 2 * GAP) / 3);
-    if (rows[3].y + 94 > BOTTOM || comp1[3].y + 64 > BOTTOM || comp2[3].y + 48 > BOTTOM) return;
-    if (card_text > h4) return;
-
-    // Compact rows: name and percentage on one line, 140 / 120 px for names.
-    const lv_font_t *cn1 = &font_styrene_24, *cp1 = &font_styrene_32;
-    const lv_font_t *cn2 = &font_styrene_20, *cp2 = &font_styrene_28;
-    if (line_h(cn1) > 64 || line_h(cp1) > 64 || layout_text_width(cp1, "100%") + 140 > W) return;
-    if (line_h(cn2) > 48 || line_h(cp2) > 48 || layout_text_width(cp2, "100%") + 120 > W) return;
+    if (rows[3].y + 94 > BOTTOM) return;
 
     // Toast: a centred box for a big word over a line.
     const int16_t toast_w = 360, toast_h = (int16_t)(card_text + 40);
@@ -724,17 +719,17 @@ static void fit_v2(Layout& L, bool round) {
     L.v2_clawd = clawd;
     L.v2_clock_x = clock_x;
     L.v2_clock_y = (int16_t)((HEADER - line_h(clock)) / 2);
+    L.v2_waiting_x = waiting_x;
     L.v2_pill_box = pill;
-    for (int i = 0; i < 4; i++) { L.v2_row[i] = rows[i]; L.v2_compact1[i] = comp1[i]; L.v2_compact2[i] = comp2[i]; }
-    L.v2_chat1 = chat1;
-    L.v2_chat2[0] = chat2[0]; L.v2_chat2[1] = chat2[1];
-    L.v2_chat_h3 = h3; L.v2_chat_h4 = h4; L.v2_chat_gap = GAP;
+    for (int i = 0; i < 4; i++) L.v2_row[i] = rows[i];
+    L.v2_chats = chats;
+    L.v2_list_h = list_h;
     L.v2_toast = toast;
     L.v2_night_y = night_y;
     L.v2_clock_font = clock; L.v2_ampm_font = ampm; L.v2_name_font = name; L.v2_pct_font = pct;
     L.v2_title_font = title; L.v2_sub_font = sub; L.v2_pill_font = pillf; L.v2_night_font = night;
     L.v2_picker_font = &font_styrene_96;
-    L.v2_cname1_font = cn1; L.v2_cpct1_font = cp1; L.v2_cname2_font = cn2; L.v2_cpct2_font = cp2;
+    for (int i = 0; i < V2_FIT_FONTS; i++) L.v2_fit[i] = fit[i];
     L.v2 = true;
 }
 

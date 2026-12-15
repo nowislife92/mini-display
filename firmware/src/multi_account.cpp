@@ -44,6 +44,7 @@ bool account_list_parse(const char* json, AccountList* out) {
         a.session_pct        = num(e, "s");
         a.session_reset_mins = num(e, "sr");
         a.expected_pct       = num(e, "e");
+        a.out_mins           = num(e, "o");
         a.codex  = (e["cx"] | 0) == 1;
         a.in_use = (e["u"] | 0) == 1;
         a.stale  = (e["st"] | 0) == 1;

@@ -218,44 +218,23 @@ static void check_v2() {
     if (L.v2_row[1].y - (L.v2_row[0].y + 94) != 8) fail("v2 row gap", rows[1]);
     if (text_w(L.v2_pct_font, "100%") + 200 > L.v2_row[0].w) fail("v2 row: no room for a name", rows[0]);
 
-    // Chat cards: title + project line stacked, with the 36 px icon to the left.
-    const int card_text = line_h(L.v2_title_font) + line_h(L.v2_sub_font);
-
-    // 1 chat.
-    Box s1[5];
-    s1[0] = vbox(L.v2_chat1);
-    for (int i = 0; i < 4; i++) s1[1 + i] = vbox(L.v2_compact1[i]);
-    check_state("v2 1 chat", s1, 5);
-    if (L.v2_chat1.h != 104 || L.v2_chat1.y != 72) fail("v2 chat1", s1[0]);
-    if (card_text > L.v2_chat1.h) fail("v2 chat1 text", s1[0]);
-    for (int i = 0; i < 4; i++) {
-        if (L.v2_compact1[i].h != 64) fail("v2 compact1 h", s1[1 + i]);
-        if (line_h(L.v2_cname1_font) > 64 || line_h(L.v2_cpct1_font) > 64) fail("v2 compact1 text", s1[1 + i]);
-    }
-    if (text_w(L.v2_cpct1_font, "100%") + 140 > L.v2_compact1[0].w) fail("v2 compact1 room", s1[1]);
-
-    // 2 chats.
-    Box s2[6];
-    for (int i = 0; i < 2; i++) { s2[i] = vbox(L.v2_chat2[i]); if (L.v2_chat2[i].h != 92) fail("v2 chat2 h", s2[i]); }
-    for (int i = 0; i < 4; i++) {
-        s2[2 + i] = vbox(L.v2_compact2[i]);
-        if (L.v2_compact2[i].h != 48) fail("v2 compact2 h", s2[2 + i]);
-        if (line_h(L.v2_cname2_font) > 48 || line_h(L.v2_cpct2_font) > 48) fail("v2 compact2 text", s2[2 + i]);
-    }
-    check_state("v2 2 chats", s2, 6);
-    if (card_text > 92) fail("v2 chat2 text", s2[0]);
-    if (text_w(L.v2_cpct2_font, "100%") + 120 > L.v2_compact2[0].w) fail("v2 compact2 room", s2[2]);
-
-    // 3 and 4 (5+ uses 4) chats: equal cards filling 72..476.
-    for (int n : { 3, 4 }) {
-        const int h = n == 3 ? L.v2_chat_h3 : L.v2_chat_h4;
-        Box s[4];
-        for (int i = 0; i < n; i++) s[i] = { L.v2_row[0].x, 72 + i * (h + L.v2_chat_gap), L.v2_row[0].w, h };
-        check_state("v2 many chats", s, n);
-        if (card_text > h) fail("v2 chat text", s[0]);
-        if (476 - (s[n - 1].y + h) > n)  fail("v2 chats leave a gap at the bottom", s[n - 1]);
-    }
-    if (L.v2_chat_h3 <= L.v2_chat_h4) fail("v2 chat h3 vs h4", s2[0]);
+    // Waiting chats: all of v2_chats. Four list rows and a "+N more" line.
+    const Box chats = vbox(L.v2_chats);
+    check_on_glass("v2 chats", chats);
+    if (L.v2_chats.y != 72 || L.v2_chats.y + L.v2_chats.h != 476) fail("v2 chats area", chats);
+    Box list[4];
+    for (int i = 0; i < 4; i++) list[i] = { L.v2_chats.x, L.v2_chats.y + i * L.v2_list_h, L.v2_chats.w, L.v2_list_h };
+    check_state("v2 chat list", list, 4);
+    if (line_h(L.v2_fit[4]) + line_h(L.v2_fit[2]) > L.v2_list_h) fail("v2 chat row text", list[0]);
+    const Box more = { L.v2_chats.x, list[3].y + L.v2_list_h, L.v2_chats.w, line_h(L.v2_ampm_font) };
+    check_on_glass("v2 more line", more, 8);
+    if (more.y + more.h > 476) fail("v2 more line", more);
+    for (int i = 1; i < V2_FIT_FONTS; i++)
+        if (line_h(L.v2_fit[i]) >= line_h(L.v2_fit[i - 1])) fail("v2 fit fonts descend", chats);
+    // "N CHATS WAITING" clear of Clawd's widest seated act and the pill.
+    const Box waiting = { L.v2_waiting_x, 20, text_w(L.v2_ampm_font, "44 CHATS WAITING"), line_h(L.v2_ampm_font) };
+    if (waiting.x < clawd.x + 56 + 8) fail("v2 waiting vs Clawd", waiting);
+    if (waiting.x + waiting.w > pill.x - 8) fail("v2 waiting vs pill", waiting);
 
     // Toast and night clock.
     const Box toast = vbox(L.v2_toast);
@@ -444,10 +423,11 @@ static void test_v2_480x480(void) {
     const int end = L.v2_clock_x + v2_widest_hm(L.v2_clock_font) + 8 + (am > pm ? am : pm);
     TEST_ASSERT_LESS_OR_EQUAL_INT(L.v2_pill_box.x - 8, end);
     TEST_ASSERT_GREATER_OR_EQUAL_INT(layout_text_width(L.v2_pill_font, "PHONE") + 28, L.v2_pill_box.w);
-    // The mockup's 14 px sides and the pill 16 px from the right edge.
+    // The mockup's 14 px sides; the pill 30 px from the right edge, clear
+    // of the panel's rounded corner.
     TEST_ASSERT_EQUAL_INT16(14, L.v2_row[0].x);
     TEST_ASSERT_EQUAL_INT16(452, L.v2_row[0].w);
-    TEST_ASSERT_EQUAL_INT16(480 - 16, L.v2_pill_box.x + L.v2_pill_box.w);
+    TEST_ASSERT_EQUAL_INT16(480 - 30, L.v2_pill_box.x + L.v2_pill_box.w);
 }
 
 static void test_v2_not_on_round_or_row(void) {

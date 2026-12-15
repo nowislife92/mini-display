@@ -57,7 +57,8 @@ pins and hardware gotchas, which loads when you work in that folder.
   (parsers, chats with their 90 s TTL), `icon_store.cpp` (36×36 RGB565A8,
   LRU with pins, caller-supplied PSRAM) and `night.cpp` (the clock's drift
   and brightness levels); native `test_board_v2`. `ui_v2.cpp` draws the rows,
-  chat cards, header pill, toasts and the night clock on a layer over the
+  waiting chats (one big, or a list over the whole screen), header pill,
+  toasts and the night clock on a layer over the
   stock screen, only while `ui_v2_capable()` (layout `fit_v2`) and a live
   `ma` list of 2+ accounts is held; INFO says `"v2":1` only then. Buttons
   presets 8 (Desk Status) and 9 (hide chats / night clock). Clawd sits in

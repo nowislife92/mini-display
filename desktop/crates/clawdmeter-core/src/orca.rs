@@ -69,11 +69,21 @@ pub fn parse_agents(json: &str) -> Result<Vec<OrcaChat>, String> {
             let (repo_id, path) = worktree.split_once("::").unwrap_or(("", worktree.as_str()));
             let folder = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let repo = s(a, "repo");
+            let workspace = s(a, "workspace");
+            // A folder context (`folder:<uuid>`, no repo) is known by its
+            // workspace's name, never the id.
+            let project = if !repo.is_empty() {
+                repo
+            } else if worktree.starts_with("folder:") && !workspace.is_empty() {
+                workspace.clone()
+            } else {
+                folder
+            };
             Some(OrcaChat {
                 session,
                 title: s(a, "title"),
-                project: if repo.is_empty() { folder } else { repo },
-                workspace: s(a, "workspace"),
+                project,
+                workspace,
                 agent: s(a, "agent"),
                 repo_id: repo_id.to_owned(),
             })
@@ -174,6 +184,33 @@ pub fn poll_repos(orca: &Path) -> Result<Vec<RepoBadge>, String> {
     let out = run_cli(orca_command(orca, &["repo", "list", "--json"]), ORCA_TIMEOUT)
         .map_err(|e: UsageError| e.to_string())?;
     parse_repos(&out)
+}
+
+/// The home folder of the Claude account Orca launches new chats with, from
+/// `orca account list --json` (`claude.activeAccountId` among
+/// `claude.accounts`). `Ok(None)`: Orca names none.
+pub fn parse_active_claude(json: &str) -> Result<Option<PathBuf>, String> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let claude = &v["result"]["claude"];
+    if claude.is_null() {
+        return Err("no claude accounts in the answer".into());
+    }
+    let Some(active) = claude["activeAccountId"].as_str() else { return Ok(None) };
+    let home = claude["accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["id"].as_str() == Some(active))
+        .and_then(|a| a["home"].as_str())
+        .map(PathBuf::from);
+    Ok(home)
+}
+
+/// One `orca account list --json` (blocking, at most [`ORCA_TIMEOUT`]).
+pub fn poll_active_claude(orca: &Path) -> Result<Option<PathBuf>, String> {
+    let out = run_cli(orca_command(orca, &["account", "list", "--json"]), ORCA_TIMEOUT)
+        .map_err(|e: UsageError| e.to_string())?;
+    parse_active_claude(&out)
 }
 
 /// One poll's result: what Orca listed (possibly nothing), or no answer.
@@ -375,12 +412,13 @@ mod tests {
     fn parses_waiting_and_blocked_only() {
         let chats = parse_agents(AGENTS).unwrap();
         let titles: Vec<&str> = chats.iter().map(|c| c.title.as_str()).collect();
-        assert_eq!(titles, ["Bugs & Testing", "Display", ""]);
+        assert_eq!(titles, ["Bugs & Testing", "Display", "", "Onboarding copy"]);
         assert_eq!(chats[0].project, "Project_A");
         assert_eq!(chats[0].workspace, "dev");
         assert_eq!(chats[0].repo_id, "repo-a");
         assert_eq!(chats[1].agent, "codex");
         assert_eq!(chats[2].project, "Notes", "no repo: the folder's name");
+        assert_eq!(chats[3].project, "Product Manager", "a folder context: its workspace's name, not folder:<uuid>");
     }
 
     #[test]
@@ -493,6 +531,18 @@ mod tests {
         assert!(!t.take_ding(103, false), "within 5 s of the last: shares it");
         t.update(Snapshot::Ok(vec![chat("a", "A"), chat("b", "B"), chat("c", "C")]), 120);
         assert!(t.take_ding(120, false));
+    }
+
+    #[test]
+    fn the_active_claude_account_is_its_home() {
+        let json = r#"{"ok":true,"result":{"claude":{"accounts":[
+            {"id":"a1","email":"x","home":"/h/profiles/a1/home"},
+            {"id":"b2","email":"y","home":"/h/profiles/b2/home"}],
+            "activeAccountId":"b2"},"codex":{"accounts":[]}}}"#;
+        assert_eq!(parse_active_claude(json).unwrap(), Some(PathBuf::from("/h/profiles/b2/home")));
+        let none = json.replace(r#""activeAccountId":"b2""#, r#""activeAccountId":null"#);
+        assert_eq!(parse_active_claude(&none).unwrap(), None);
+        assert!(parse_active_claude(r#"{"ok":false}"#).is_err());
     }
 
     #[test]

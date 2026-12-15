@@ -41,6 +41,9 @@ void ui_v2_toast(const char* big, const char* small, uint32_t rgb, int level = -
 // time left (left_ms of total_ms). state NULL hides it.
 void ui_v2_picker(const char* state, uint32_t left_ms, uint32_t total_ms);
 bool ui_v2_picker_on(void);
+// The picker's card in `state`'s colours for TOAST_MS, with `caption` over
+// the word and no countdown: what a Desk Status button press shows.
+void ui_v2_desk_flash(const char* state, const char* caption);
 
 // A Claude Code question with no chat card for it: a banner over the header
 // until it's cleared or tapped (NULL hides it). It goes when chat cards or
