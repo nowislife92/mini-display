@@ -10,6 +10,7 @@
 #![warn(missing_docs)]
 
 pub mod art;
+pub mod board_icon;
 pub mod boards;
 pub mod chime;
 pub mod daemon;
