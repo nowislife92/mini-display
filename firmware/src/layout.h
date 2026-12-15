@@ -84,6 +84,36 @@ struct Layout {
     const lv_font_t* multi_pct_font;
     const lv_font_t* multi_reset_font;
 
+    // Board v2 (480x480 only; ui_v2). v2 says only that this panel can draw
+    // it; whether it shows is decided at runtime by live data. Header 64 px:
+    // corner Clawd (cell 2), clock + AM/PM, Desk pill. Below, from y = 72:
+    // normal (4 account rows), 1 chat (card + 4 compact), 2 chats (2 cards +
+    // 4 compact), 3 / 4 chats (equal cards, v2_chat_gap apart; 5+ uses the
+    // 4-card geometry, the 4th slot holding "+N more"), a toast box and the
+    // night clock (digits' top at v2_night_y, the date under it).
+    bool    v2;
+    LayoutRect v2_clawd;
+    int16_t v2_clock_x, v2_clock_y;
+    LayoutRect v2_pill_box;
+    LayoutRect v2_row[4];
+    LayoutRect v2_chat1, v2_compact1[4];
+    LayoutRect v2_chat2[2], v2_compact2[4];
+    int16_t v2_chat_h3, v2_chat_h4, v2_chat_gap;
+    LayoutRect v2_toast;
+    int16_t v2_night_y;
+    const lv_font_t* v2_clock_font;
+    const lv_font_t* v2_ampm_font;
+    const lv_font_t* v2_name_font;
+    const lv_font_t* v2_pct_font;
+    const lv_font_t* v2_title_font;
+    const lv_font_t* v2_sub_font;
+    const lv_font_t* v2_pill_font;
+    const lv_font_t* v2_night_font;
+    const lv_font_t* v2_cname1_font;   // compact rows under 1 chat
+    const lv_font_t* v2_cpct1_font;
+    const lv_font_t* v2_cname2_font;   // compact rows under 2 chats
+    const lv_font_t* v2_cpct2_font;
+
     // Status line, centred at the bottom.
     const lv_font_t* status_font;
     int16_t status_y;                // bottom edge offset from the panel's bottom (<= 0)

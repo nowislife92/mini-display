@@ -153,6 +153,127 @@ static void check_multi() {
         if (text_w(L.multi_reset_font, s) > inner_w) fail(s, multi(0));
 }
 
+
+// ─── Board v2 (480x480 only) ─────────────────────────────────────────────────
+
+static Box vbox(LayoutRect r) { return { r.x, r.y, r.w, r.h }; }
+
+// Widest "h:mm" the header clock can draw in either format (digits only).
+static int v2_widest_hm(const lv_font_t* f) {
+    char buf[8];
+    int hw = 0, mw = 0;
+    for (int h = 0; h < 24; h++) {
+        snprintf(buf, sizeof(buf), "%d:", h);          // 12-hour: 1..12 unpadded
+        if (h >= 1 && h <= 12) hw = text_w(f, buf) > hw ? text_w(f, buf) : hw;
+        snprintf(buf, sizeof(buf), "%02d:", h);        // 24-hour
+        hw = text_w(f, buf) > hw ? text_w(f, buf) : hw;
+    }
+    for (int m = 0; m < 60; m++) {
+        snprintf(buf, sizeof(buf), "%02d", m);
+        mw = text_w(f, buf) > mw ? text_w(f, buf) : mw;
+    }
+    return hw + mw;
+}
+
+// One v2 screen state: its rects, checked on the glass, apart, in 72..476.
+static void check_state(const char* what, const Box* b, int n) {
+    for (int i = 0; i < n; i++) {
+        check_on_glass(what, b[i], 8);
+        if (b[i].y < 72 || b[i].y + b[i].h > 476) fail(what, b[i]);
+        if (b[i].x < 0 || b[i].x + b[i].w > P->w) fail(what, b[i]);
+        for (int j = 0; j < i; j++) check_apart(what, b[j], b[i]);
+    }
+}
+
+static void check_v2() {
+    if (!L.v2) return;
+    // Header: corner Clawd, clock, pill apart and inside 70 px.
+    const Box clawd = vbox(L.v2_clawd), pill = vbox(L.v2_pill_box);
+    check_on_glass("v2 corner Clawd", clawd);
+    check_on_glass("v2 pill", pill, 8);
+    if (clawd.y + 30 * 2 > 70) fail("v2 jump headroom", clawd);
+    if (pill.y < 0 || pill.y + pill.h > 70) fail("v2 pill vs header", pill);
+    const int clock_h = line_h(L.v2_clock_font);
+    const int hm = v2_widest_hm(L.v2_clock_font);
+    const int ampm = text_w(L.v2_ampm_font, "AM") > text_w(L.v2_ampm_font, "PM")
+                   ? text_w(L.v2_ampm_font, "AM") : text_w(L.v2_ampm_font, "PM");
+    const Box clock = { L.v2_clock_x, L.v2_clock_y, hm + 8 + ampm, clock_h };
+    check_on_glass("v2 clock", clock);
+    check_apart("v2 clock vs corner Clawd", clock, clawd);
+    if (clock.y < 0 || clock.y + clock.h > 70) fail("v2 clock vs header", clock);
+    if (clock.x < clawd.x + clawd.w) fail("v2 clock left of Clawd", clock);
+    if (clock.x + clock.w > pill.x - 8) fail("v2 clock vs pill", clock);
+    for (const char* s : { "DESK", "PHONE" })
+        if (text_w(L.v2_pill_font, s) > pill.w) fail(s, pill);
+
+    // Normal: four account rows.
+    Box rows[4];
+    for (int i = 0; i < 4; i++) rows[i] = vbox(L.v2_row[i]);
+    check_state("v2 rows", rows, 4);
+    for (int i = 0; i < 4; i++) {
+        if (L.v2_row[i].h != 94) fail("v2 row height", rows[i]);
+        if (line_h(L.v2_name_font) > L.v2_row[i].h || line_h(L.v2_pct_font) > L.v2_row[i].h) fail("v2 row text", rows[i]);
+    }
+    if (L.v2_row[0].y != 72) fail("v2 row start", rows[0]);
+    if (L.v2_row[1].y - (L.v2_row[0].y + 94) != 8) fail("v2 row gap", rows[1]);
+    if (text_w(L.v2_pct_font, "100%") + 200 > L.v2_row[0].w) fail("v2 row: no room for a name", rows[0]);
+
+    // Chat cards: title + project line stacked, with the 36 px icon to the left.
+    const int card_text = line_h(L.v2_title_font) + line_h(L.v2_sub_font);
+
+    // 1 chat.
+    Box s1[5];
+    s1[0] = vbox(L.v2_chat1);
+    for (int i = 0; i < 4; i++) s1[1 + i] = vbox(L.v2_compact1[i]);
+    check_state("v2 1 chat", s1, 5);
+    if (L.v2_chat1.h != 104 || L.v2_chat1.y != 72) fail("v2 chat1", s1[0]);
+    if (card_text > L.v2_chat1.h) fail("v2 chat1 text", s1[0]);
+    for (int i = 0; i < 4; i++) {
+        if (L.v2_compact1[i].h != 64) fail("v2 compact1 h", s1[1 + i]);
+        if (line_h(L.v2_cname1_font) > 64 || line_h(L.v2_cpct1_font) > 64) fail("v2 compact1 text", s1[1 + i]);
+    }
+    if (text_w(L.v2_cpct1_font, "100%") + 140 > L.v2_compact1[0].w) fail("v2 compact1 room", s1[1]);
+
+    // 2 chats.
+    Box s2[6];
+    for (int i = 0; i < 2; i++) { s2[i] = vbox(L.v2_chat2[i]); if (L.v2_chat2[i].h != 92) fail("v2 chat2 h", s2[i]); }
+    for (int i = 0; i < 4; i++) {
+        s2[2 + i] = vbox(L.v2_compact2[i]);
+        if (L.v2_compact2[i].h != 48) fail("v2 compact2 h", s2[2 + i]);
+        if (line_h(L.v2_cname2_font) > 48 || line_h(L.v2_cpct2_font) > 48) fail("v2 compact2 text", s2[2 + i]);
+    }
+    check_state("v2 2 chats", s2, 6);
+    if (card_text > 92) fail("v2 chat2 text", s2[0]);
+    if (text_w(L.v2_cpct2_font, "100%") + 120 > L.v2_compact2[0].w) fail("v2 compact2 room", s2[2]);
+
+    // 3 and 4 (5+ uses 4) chats: equal cards filling 72..476.
+    for (int n : { 3, 4 }) {
+        const int h = n == 3 ? L.v2_chat_h3 : L.v2_chat_h4;
+        Box s[4];
+        for (int i = 0; i < n; i++) s[i] = { L.v2_row[0].x, 72 + i * (h + L.v2_chat_gap), L.v2_row[0].w, h };
+        check_state("v2 many chats", s, n);
+        if (card_text > h) fail("v2 chat text", s[0]);
+        if (476 - (s[n - 1].y + h) > n)  fail("v2 chats leave a gap at the bottom", s[n - 1]);
+    }
+    if (L.v2_chat_h3 <= L.v2_chat_h4) fail("v2 chat h3 vs h4", s2[0]);
+
+    // Toast and night clock.
+    const Box toast = vbox(L.v2_toast);
+    check_on_glass("v2 toast", toast, 8);
+    if (line_h(L.v2_title_font) + line_h(L.v2_sub_font) > toast.h) fail("v2 toast text", toast);
+    if (toast.x + toast.w / 2 != P->w / 2 || toast.y + toast.h / 2 < P->h / 2 - 2 || toast.y + toast.h / 2 > P->h / 2 + 2)
+        fail("v2 toast centred", toast);
+    for (const char* s : { "Allow?", "Done", "Needs you" })
+        if (text_w(L.v2_title_font, s) > toast.w - 32) fail(s, toast);
+    const int night_w = v2_widest_hm(L.v2_night_font);
+    const Box night = { (P->w - night_w) / 2, L.v2_night_y, night_w, line_h(L.v2_night_font) };
+    check_on_glass("v2 night clock", night);
+    const int pair_h = line_h(L.v2_night_font) + line_h(L.v2_ampm_font);
+    const int top = L.v2_night_y, bottom = top + pair_h;
+    if (abs(top - (P->h - bottom)) > 40) fail("v2 night pair centred", night);
+    if (text_w(L.v2_ampm_font, "Wednesday, September 30") > P->w - 16) fail("v2 night date", night);
+}
+
 static void check_panel(const Panel& p) {
     P = &p;
     L = layout_compute({ p.w, p.h, p.round });
@@ -216,6 +337,7 @@ static void check_panel(const Panel& p) {
     if (L.reset_y + ink_h(L.reset_font) > inner_h) fail("reset line vs card bottom", card(0));
 
     check_multi();
+    check_v2();
 
     // Status line: every state word fits, under the cards, on the glass.
     if (L.status_w > p.w) fail("status line wider than the panel", { 0, 0, L.status_w, 0 });
@@ -297,6 +419,51 @@ static void test_large_480x480(void) {
     TEST_ASSERT_EQUAL(RESET_TIME_BOTH, reset_shown(RESET_TIME_BOTH, 12, false));
     TEST_ASSERT_EQUAL(RESET_TIME_TIME, reset_shown(RESET_TIME_BOTH, 12, true));
     TEST_ASSERT_EQUAL(RESET_TIME_BOTH, reset_shown(RESET_TIME_BOTH, 24, true));
+}
+
+
+static void test_v2_480x480(void) {
+    L = layout_compute({ 480, 480, false });
+    TEST_ASSERT_TRUE(L.v2);
+    TEST_ASSERT_TRUE(L.multi_ok);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_48, L.v2_clock_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_24, L.v2_ampm_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_36, L.v2_name_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_44, L.v2_pct_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_44, L.v2_title_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_20, L.v2_sub_font);
+    TEST_ASSERT_EQUAL_PTR(&font_mono_24, L.v2_pill_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_132, L.v2_night_font);
+    TEST_ASSERT_EQUAL_INT16(72, L.v2_row[0].y);
+    TEST_ASSERT_EQUAL_INT16(94, L.v2_row[3].h);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(476, L.v2_row[3].y + L.v2_row[3].h);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(70, L.v2_clawd.y + 30 * 2);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(70, L.v2_pill_box.y + L.v2_pill_box.h);
+    // The widest clock, a gap and the wider of AM/PM end left of the pill.
+    const int am = layout_text_width(L.v2_ampm_font, "AM"), pm = layout_text_width(L.v2_ampm_font, "PM");
+    const int end = L.v2_clock_x + v2_widest_hm(L.v2_clock_font) + 8 + (am > pm ? am : pm);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(L.v2_pill_box.x - 8, end);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(layout_text_width(L.v2_pill_font, "PHONE"), L.v2_pill_box.w);
+}
+
+static void test_v2_not_on_round_or_row(void) {
+    for (const Panel& p : PANELS) {
+        const Layout l = layout_compute({ p.w, p.h, p.round });
+        const bool want = p.w == 480 && p.h == 480 && !p.round;
+        if (l.v2 != want) { snprintf(where, sizeof(where), "%s v2=%d", p.name, l.v2); TEST_FAIL_MESSAGE(where); }
+    }
+    TEST_ASSERT_FALSE(layout_compute({ 320, 172, false }).v2);   // side by side
+    TEST_ASSERT_FALSE(layout_compute({ 466, 466, true }).v2);
+}
+
+// v2 only adds fields: the v1 cards and account rows are as they were.
+static void test_v1_multi_unchanged(void) {
+    L = layout_compute({ 480, 480, false });
+    P = &PANELS[0];
+    check_multi();
+    TEST_ASSERT_EQUAL_INT16(100, L.multi[0].y);  TEST_ASSERT_EQUAL_INT16(70, L.multi[0].h);
+    TEST_ASSERT_EQUAL_INT16(416, L.multi[3].y + L.multi[3].h);
+    TEST_ASSERT_EQUAL_INT16(100, L.card[0].y);   TEST_ASSERT_EQUAL_INT16(150, L.card[0].h);
 }
 
 static void test_compact_368x448(void) {
@@ -447,6 +614,9 @@ int main(int, char**) {
     RUN_TEST(test_every_panel_fits);
     RUN_TEST(test_large_480x480);
     RUN_TEST(test_multi_not_on_round);
+    RUN_TEST(test_v2_480x480);
+    RUN_TEST(test_v2_not_on_round_or_row);
+    RUN_TEST(test_v1_multi_unchanged);
     RUN_TEST(test_compact_368x448);
     RUN_TEST(test_medium_320x480);
     RUN_TEST(test_large_410x502);

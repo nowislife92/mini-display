@@ -645,6 +645,97 @@ static void fit_multi(Layout& L, bool round) {
     }
 }
 
+// Widest "h:mm" in either clock format, digits only (the v2 header and night
+// clock draw AM/PM separately, in a smaller font).
+static int16_t widest_hm(const lv_font_t* f) {
+    char buf[8];
+    int32_t hw = 0, mw = 0;
+    for (int h = 0; h < 24; h++) {
+        snprintf(buf, sizeof(buf), "%d:", h ? (h > 12 ? h - 12 : h) : 12);
+        if (layout_text_width(f, buf) > hw) hw = layout_text_width(f, buf);
+        snprintf(buf, sizeof(buf), "%02d:", h);
+        if (layout_text_width(f, buf) > hw) hw = layout_text_width(f, buf);
+    }
+    for (int m = 0; m < 60; m++) {
+        snprintf(buf, sizeof(buf), "%02d", m);
+        if (layout_text_width(f, buf) > mw) mw = layout_text_width(f, buf);
+    }
+    return (int16_t)(hw + mw);
+}
+
+// Board v2: fixed 480x480 geometry (the owner's sizes), accepted only when
+// every rect and string measures out on the glass; else v2 stays false.
+static void fit_v2(Layout& L, bool round) {
+    L.v2 = false;
+    if (round || L.w != 480 || L.h != 480 || L.card[1].y == L.card[0].y) return;
+    const int16_t X = 8, W = 464, TOP = 72, BOTTOM = 476, HEADER = 64;
+    const lv_font_t *clock = &font_styrene_48, *ampm = &font_styrene_24, *pillf = &font_mono_24;
+    const lv_font_t *title = &font_styrene_44, *sub = &font_styrene_20, *night = &font_styrene_132;
+
+    // Header: corner Clawd at cell 2 (48 x 60 with its jump), clock, pill.
+    const LayoutRect clawd = { 12, 4, 48, 60 };
+    const int32_t hm = widest_hm(clock);
+    const int32_t am = layout_text_width(ampm, "AM"), pm = layout_text_width(ampm, "PM");
+    const int16_t clock_x = (int16_t)(clawd.x + clawd.w + 14);
+    const int32_t clock_end = clock_x + hm + 8 + (am > pm ? am : pm);
+    static const char* const pill_words[] = { "DESK", "PHONE" };
+    const int16_t pill_w = (int16_t)(widest(pillf, pill_words, 2) + 28);
+    const int16_t pill_h = (int16_t)(line_h(pillf) + 8);
+    const LayoutRect pill = { (int16_t)(L.w - 12 - pill_w), (int16_t)((HEADER - pill_h) / 2), pill_w, pill_h };
+    if (line_h(clock) > HEADER || pill_h > HEADER || clock_end > pill.x - 8) return;
+
+    // Chat card text: title over the project line, beside the 36 px icon.
+    const int16_t card_text = (int16_t)(line_h(title) + line_h(sub));
+    if (card_text > 92 || card_text + 8 > 95) return;
+
+    // Account rows: 94 px, 8 px gaps; the percentage keeps 200 px for a name.
+    const lv_font_t *name = &font_styrene_36, *pct = &font_styrene_44;
+    if (line_h(name) > 94 || line_h(pct) > 94 || layout_text_width(pct, "100%") + 200 > W) return;
+
+    const int16_t GAP = 8, G2 = 4;
+    LayoutRect rows[4], chat1, comp1[4], chat2[2], comp2[4];
+    for (int i = 0; i < 4; i++) rows[i] = { X, (int16_t)(TOP + i * (94 + GAP)), W, 94 };
+    chat1 = { X, TOP, W, 104 };
+    for (int i = 0; i < 4; i++) comp1[i] = { X, (int16_t)(TOP + 104 + GAP + i * (64 + GAP)), W, 64 };
+    for (int i = 0; i < 2; i++) chat2[i] = { X, (int16_t)(TOP + i * (92 + G2)), W, 92 };
+    for (int i = 0; i < 4; i++) comp2[i] = { X, (int16_t)(TOP + 2 * (92 + G2) + i * (48 + G2)), W, 48 };
+    const int16_t h4 = (int16_t)((BOTTOM - TOP - 3 * GAP) / 4);
+    const int16_t h3 = (int16_t)((BOTTOM - TOP - 2 * GAP) / 3);
+    if (rows[3].y + 94 > BOTTOM || comp1[3].y + 64 > BOTTOM || comp2[3].y + 48 > BOTTOM) return;
+    if (card_text > h4) return;
+
+    // Compact rows: name and percentage on one line, 140 / 120 px for names.
+    const lv_font_t *cn1 = &font_styrene_24, *cp1 = &font_styrene_32;
+    const lv_font_t *cn2 = &font_styrene_20, *cp2 = &font_styrene_28;
+    if (line_h(cn1) > 64 || line_h(cp1) > 64 || layout_text_width(cp1, "100%") + 140 > W) return;
+    if (line_h(cn2) > 48 || line_h(cp2) > 48 || layout_text_width(cp2, "100%") + 120 > W) return;
+
+    // Toast: a centred box for a big word over a line.
+    const int16_t toast_w = 360, toast_h = (int16_t)(card_text + 40);
+    if (layout_text_width(title, "Needs you") > toast_w - 32) return;
+    const LayoutRect toast = { (int16_t)((L.w - toast_w) / 2), (int16_t)((L.h - toast_h) / 2), toast_w, toast_h };
+
+    // Night clock: digits and the date under them, centred as a pair.
+    if (widest_hm(night) > L.w - 16 || layout_text_width(ampm, "Wednesday, September 30") > L.w - 16) return;
+    const int16_t night_y = (int16_t)((L.h - (line_h(night) + line_h(ampm))) / 2);
+    if (night_y < 0) return;
+
+    L.v2_clawd = clawd;
+    L.v2_clock_x = clock_x;
+    L.v2_clock_y = (int16_t)((HEADER - line_h(clock)) / 2);
+    L.v2_pill_box = pill;
+    for (int i = 0; i < 4; i++) { L.v2_row[i] = rows[i]; L.v2_compact1[i] = comp1[i]; L.v2_compact2[i] = comp2[i]; }
+    L.v2_chat1 = chat1;
+    L.v2_chat2[0] = chat2[0]; L.v2_chat2[1] = chat2[1];
+    L.v2_chat_h3 = h3; L.v2_chat_h4 = h4; L.v2_chat_gap = GAP;
+    L.v2_toast = toast;
+    L.v2_night_y = night_y;
+    L.v2_clock_font = clock; L.v2_ampm_font = ampm; L.v2_name_font = name; L.v2_pct_font = pct;
+    L.v2_title_font = title; L.v2_sub_font = sub; L.v2_pill_font = pillf; L.v2_night_font = night;
+    L.v2_cname1_font = cn1; L.v2_cpct1_font = cp1; L.v2_cname2_font = cn2; L.v2_cpct2_font = cp2;
+    L.v2 = true;
+}
+
 Layout layout_compute(const LayoutShape& shape) {
     Layout L = {};
     L.w = shape.w;
@@ -675,6 +766,7 @@ Layout layout_compute(const LayoutShape& shape) {
     fit_period(L);
     fit_resets(L);
     fit_multi(L, shape.round);
+    fit_v2(L, shape.round);
     return L;
 }
 
