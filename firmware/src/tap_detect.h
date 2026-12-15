@@ -8,10 +8,12 @@
 //   - it must stand out: past `peak_g` and `bg_ratio` times the background
 //     (a slow average of the high-passed size), and the background itself
 //     must be under `bg_max_g` (a speaker playing under the board keeps it
-//     up, so nothing counts as a tap then);
+//     up, so nothing counts as a tap then). The background learns from
+//     quiet samples only, so a run of taps never raises it;
 //   - it must be short (`max_width_ms` above half the threshold: lifting or
 //     moving the board is longer) and followed by `quiet_tail_ms` of quiet
-//     (a bass note rings on; a tap's ring-down is gone);
+//     (the casing ringing back up is the same knock, and counts in its
+//     length);
 //   - it must be sharp: after its first sample, its biggest change from
 //     one sample to the next is at least `min_sharp` of its peak (a knock on
 //     the casing rings at a few hundred hertz; a bass note is smooth);
@@ -49,7 +51,7 @@ struct TapJolt {
     float    bg_g;      // the background when it began
     uint16_t width_ms;
     float    sharp;     // biggest sample-to-sample change over the peak
-    const char* why;    // "tap", "noisy", "after noise", "long", "ringing", "dull", "moved"
+    const char* why;    // "tap", "noisy", "after noise", "long", "dull", "moved"
 };
 
 struct TapDetector {
@@ -57,6 +59,8 @@ struct TapDetector {
     float    fs;            // samples per second
     float    base[3];
     float    bg;
+    float    m;             // the last sample's jolt size, g (tuning)
+    float    jerk_now;      // the last sample-to-sample change, g (tuning)
     bool     primed;
     uint8_t  state;         // 0 idle, 1 in a jolt, 2 waiting out its tail
     uint32_t n;             // samples seen

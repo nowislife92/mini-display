@@ -32,6 +32,10 @@ static bool          tap_log   = false;
 static uint32_t      last_fifo_ms = 0;
 static AccelerometerData fifo_buf[FIFO_MAX];
 static float         last_fifo[3] = {0, 0, 0};   // the newest FIFO sample, g (serial `imu`)
+// `taps on`: the biggest jolt and change each quarter second, for tuning.
+static float         meter_m = 0, meter_jerk = 0;
+static uint32_t      meter_at = 0;
+static uint16_t      meter_n = 0;
 
 static uint8_t accel_to_rotation(float ax, float ay) {
     float abs_ax = fabsf(ax);
@@ -94,8 +98,17 @@ static bool drain_fifo(float* ax, float* ay) {
         TapJolt ev;
         ev.why = nullptr;
         if (tap_feed(&taps, x, y, z, &ev) && tap_count < 255) tap_count++;
+        if (taps.m > meter_m) meter_m = taps.m;
+        if (taps.jerk_now > meter_jerk) meter_jerk = taps.jerk_now;
+        meter_n++;
         if (tap_log && ev.why)
             Serial.printf("[tap] %s peak %.2fg bg %.3fg width %ums sharp %.2f\n", ev.why, ev.peak_g, ev.bg_g, ev.width_ms, ev.sharp);
+    }
+    if (tap_log && millis() - meter_at >= 250) {
+        meter_at = millis();
+        Serial.printf("[tap] level max %.3fg jerk %.3fg bg %.4fg (%u samples)\n", meter_m, meter_jerk, taps.bg, meter_n);
+        meter_m = meter_jerk = 0;
+        meter_n = 0;
     }
     if (!n) return false;
     last_fifo[0] = fifo_buf[n - 1].raw.x * accel_scale;

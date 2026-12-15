@@ -30,15 +30,16 @@ static int count_taps(Extra extra, int samples, float gx = 0, float gy = 0, floa
 
 static int ms(float t) { return (int)(t * FS / 1000.0f); }
 
-// A finger tap: a short decaying knock (a 150 Hz ring over ~25 ms) on x.
+// A finger tap as the 2.16 measured it: a knock ringing at ~150 Hz and
+// dying away over ~35 ms (the casing rings for a while).
 static float knock(int n, int at, float g) {
     const int k = n - at;
-    if (k < 0 || k > ms(30)) return 0;
+    if (k < 0 || k > ms(80)) return 0;
     const float t = k / FS;
-    return g * expf(-t / 0.006f) * cosf(2 * PI_F * 150.0f * t);
+    return g * expf(-t / 0.012f) * cosf(2 * PI_F * 150.0f * t);
 }
 
-static float one_tap(int n, int axis) { return axis == 0 ? knock(n, ms(500), 1.0f) : 0; }
+static float one_tap(int n, int axis) { return axis == 0 ? knock(n, ms(500), 3.0f) : 0; }
 
 static void test_one_tap_counts_once(void) {
     TEST_ASSERT_EQUAL(1, count_taps(one_tap, ms(1500)));
@@ -49,7 +50,7 @@ static void test_still_board_never_taps(void) {
 }
 
 static float two_apart(int n, int axis) {
-    return axis == 0 ? knock(n, ms(500), 1.0f) + knock(n, ms(1000), 0.8f) : 0;
+    return axis == 0 ? knock(n, ms(500), 3.0f) + knock(n, ms(1000), 2.0f) : 0;
 }
 
 static void test_two_taps_half_a_second_apart(void) {
@@ -57,14 +58,14 @@ static void test_two_taps_half_a_second_apart(void) {
 }
 
 static float two_close(int n, int axis) {
-    return axis == 1 ? knock(n, ms(500), 1.0f) + knock(n, ms(600), 1.0f) : 0;
+    return axis == 1 ? knock(n, ms(500), 3.0f) + knock(n, ms(600), 3.0f) : 0;
 }
 
 static void test_a_bounce_within_the_dead_time_is_one(void) {
     TEST_ASSERT_LESS_OR_EQUAL(1, count_taps(two_close, ms(2000)));
 }
 
-static float soft(int n, int axis) { return axis == 2 ? knock(n, ms(500), 0.12f) : 0; }
+static float soft(int n, int axis) { return axis == 2 ? knock(n, ms(500), 0.5f) : 0; }
 
 static void test_a_brush_too_light_is_nothing(void) {
     TEST_ASSERT_EQUAL(0, count_taps(soft, ms(1500)));
@@ -80,7 +81,7 @@ static void test_a_playing_speaker_is_not_tapping(void) {
 }
 
 static float speaker_and_tap(int n, int axis) {
-    return speaker(n, axis) + (axis == 0 ? knock(n, ms(2000), 1.0f) : 0);
+    return speaker(n, axis) + (axis == 0 ? knock(n, ms(2000), 3.0f) : 0);
 }
 
 static void test_no_taps_while_the_speaker_is_loud(void) {
@@ -102,7 +103,7 @@ static void test_kick_drums_are_not_taps(void) {
 
 // A faint hum (0.02 g) doesn't hide a real tap.
 static float hum_and_tap(int n, int axis) {
-    return (axis == 2 ? 0.02f * sinf(2 * PI_F * 60.0f * n / FS) : 0) + (axis == 0 ? knock(n, ms(1500), 1.0f) : 0);
+    return (axis == 2 ? 0.02f * sinf(2 * PI_F * 60.0f * n / FS) : 0) + (axis == 0 ? knock(n, ms(1500), 3.0f) : 0);
 }
 
 static void test_a_tap_over_a_faint_hum(void) {
@@ -142,7 +143,7 @@ static void test_the_event_says_why(void) {
     TEST_ASSERT_TRUE(saw);
     TEST_ASSERT_TRUE(ev.tap);
     TEST_ASSERT_EQUAL_STRING("tap", ev.why);
-    TEST_ASSERT_TRUE(ev.peak_g > 0.5f);
+    TEST_ASSERT_TRUE(ev.peak_g > 2.0f);
     TEST_ASSERT_TRUE(ev.width_ms <= tap_tuning_default().max_width_ms);
 }
 
@@ -157,7 +158,7 @@ static DeskWord three_taps(int gap_ms) {
     const int first = ms(500);
     for (int n = 0; n < ms(6000); n++) {
         float x = 0;
-        for (int k = 0; k < 3; k++) x += knock(n, first + k * ms((float)gap_ms), 1.0f);
+        for (int k = 0; k < 3; k++) x += knock(n, first + k * ms((float)gap_ms), 2.5f);
         const uint32_t now = (uint32_t)(n * 1000.0f / FS);
         if (tap_feed(&d, x, 0, 1.0f, nullptr)) desk_pick_tap(&p, DESK_HERE, now);
         const DeskWord w = desk_pick_tick(&p, DESK_HERE, now);
@@ -195,7 +196,7 @@ static void test_short_bass_notes_are_not_taps(void) {
 }
 
 // A tap with the board on its side (gravity on x).
-static float side_tap(int n, int axis) { return axis == 1 ? knock(n, ms(500), 0.8f) : 0; }
+static float side_tap(int n, int axis) { return axis == 1 ? knock(n, ms(500), 2.0f) : 0; }
 
 static void test_a_tap_on_its_side(void) {
     TEST_ASSERT_EQUAL(1, count_taps(side_tap, ms(1500), 1.0f, 0, 0));
@@ -210,6 +211,19 @@ static void test_the_sample_counter_wraps(void) {
     for (int n = 0; n < ms(2000); n++)
         if (tap_feed(&d, two_apart(n, 0), 0, 1.0f, nullptr)) taps++;
     TEST_ASSERT_EQUAL(2, taps);
+}
+
+// A run of strong, quick knocks (4 g, a quarter second apart): every one
+// counts, none raises the background.
+static float knocks(int n, int axis) {
+    if (axis != 0) return 0;
+    float x = 0;
+    for (int k = 0; k < 6; k++) x += knock(n, ms(500) + k * ms(250), 4.0f);
+    return x;
+}
+
+static void test_a_run_of_strong_knocks_all_count(void) {
+    TEST_ASSERT_EQUAL(6, count_taps(knocks, ms(3000)));
 }
 
 int main(int, char**) {
@@ -230,5 +244,6 @@ int main(int, char**) {
     RUN_TEST(test_short_bass_notes_are_not_taps);
     RUN_TEST(test_a_tap_on_its_side);
     RUN_TEST(test_the_sample_counter_wraps);
+    RUN_TEST(test_a_run_of_strong_knocks_all_count);
     return UNITY_END();
 }

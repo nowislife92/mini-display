@@ -12,16 +12,18 @@
 #define SETTLE_SAMPLES 3
 
 TapTuning tap_tuning_default(void) {
+    // Tuned on the 2.16 on a desk: a finger tap on the casing peaks at 2-4 g
+    // and rings for 20-35 ms; the board at rest sits under 0.03 g.
     TapTuning t;
-    t.peak_g = 0.30f;
+    t.peak_g = 0.80f;
     t.bg_ratio = 6.0f;
-    t.bg_max_g = 0.03f;
-    t.max_width_ms = 25;
-    t.quiet_tail_ms = 60;
+    t.bg_max_g = 0.10f;
+    t.max_width_ms = 60;
+    t.quiet_tail_ms = 50;
     t.repeat_ms = 180;
-    t.refractory_ms = 260;
-    t.reject_hold_ms = 1500;
-    t.moved_g = 0.12f;
+    t.refractory_ms = 200;
+    t.reject_hold_ms = 400;
+    t.moved_g = 0.15f;
     t.min_sharp = 0.9f;
     return t;
 }
@@ -67,6 +69,9 @@ static void decide(TapDetector* d, bool tap, const char* why, TapJolt* ev) {
 }
 
 static void track_background(TapDetector* d, float m) {
+    // The noise floor learns from quiet samples only: a tap (or a run of
+    // them) never raises it; a speaker's steady hum under the threshold does.
+    if (m > d->t.peak_g * 0.5f) return;
     const float tc = m > d->bg ? BG_RISE_TC_MS : BG_FALL_TC_MS;
     d->bg += (m - d->bg) * (1.0f - expf(-1000.0f / (tc * d->fs)));
 }
@@ -93,6 +98,8 @@ bool tap_feed(TapDetector* d, float ax, float ay, float az, TapJolt* ev) {
         m2 += hp * hp;
     }
     const float m = sqrtf(m2);
+    d->m = m;
+    d->jerk_now = jerk;
     d->n++;
     // Countdowns, not sample numbers, so nothing breaks when `n` wraps.
     const bool dead = d->dead_left > 0;
@@ -159,8 +166,12 @@ bool tap_feed(TapDetector* d, float ax, float ay, float az, TapJolt* ev) {
         }
         return false;
     case 2:
-        if (m > d->thr * 0.6f) {
-            decide(d, false, "ringing", ev);
+        // The casing rings back up: still the same knock.
+        if (m > d->thr * 0.5f) {
+            d->state = 1;
+            d->below = 0;
+            if (m > d->peak) d->peak = m;
+            if (jerk > d->jerk) d->jerk = jerk;
             return false;
         }
         if (d->n - d->settled >= samples(d, d->t.quiet_tail_ms)) {
