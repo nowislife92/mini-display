@@ -173,6 +173,11 @@ Mockups (Mac app: `macapp.html`, `menu-normal.html`, `menu-waiting.html`, `menub
 
 ## Decided with the owner
 
+- Night clock: **Sans** style (Styrene digits, short date in capitals), **quiet signals on**.
+- Desk Status switching from the app: **same as the page**, PM-chat message included, with a note in the app.
+- Build: **all at once**; flash and install once at the end.
+- Final mockups: `/tmp/cm-mock/everything.html` (board `final-board.html`, night `night.html` n2 + n4, Mac `mac-*.html`, menu `menu-*.html`).
+
 - Layout A1 with the status pill. The chat name and project take priority
   over usage. Show every waiting chat. A card clears on tap or when the chat
   no longer waits.
