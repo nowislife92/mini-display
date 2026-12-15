@@ -42,275 +42,60 @@ fn main() {
         assert!(item(6).view().is_some(), "the footer is the last item");
         println!("menu: body, {} items, footer", ns.numberOfItems() - 2);
     }
-    let home = std::path::Path::new("/Users/you");
+    use clawdmeter_app::ipc::{AccountRowSnap, ChatSnap};
     let now = clawdmeter_core::unix_now();
+    let account = |label: &str, pct, expected, in_use| AccountRowSnap {
+        folder: format!("/Users/you/.{}", label.to_lowercase()),
+        label: label.into(),
+        pct,
+        expected,
+        in_use,
+        ..Default::default()
+    };
+    let chat = |ep: &str, project: &str, workspace: &str, title: &str, ago: i64| ChatSnap {
+        episode: ep.into(),
+        project: project.into(),
+        workspace: workspace.into(),
+        title: title.into(),
+        since: now - ago,
+        hidden: false,
+    };
     let base = StatusSnapshot {
         link: "connected".into(),
         tray: "Connected".into(),
+        device_env: Some("waveshare_amoled_216".into()),
         account: Some("/Users/you/.claude".into()),
-        read_at: Some(now - 360),
+        read_at: Some(now - 60),
+        desk: Some("phone".into()),
+        accounts: vec![
+            account("Personal", Some(91), Some(80), false),
+            account("Work", Some(89), Some(38), false),
+            account("Dev", Some(100), Some(52), true),
+            account("Codex", Some(0), Some(30), false),
+        ],
         ..Default::default()
     };
+    let three = vec![
+        chat("a1b2c3d4", "Nowislife_Fitness_App", "dev", "Bugs & Testing", 120),
+        chat("b2c3d4e5", "Mini Display", "", "Display", 10),
+        chat("c3d4e5f6", "Website", "main", "Copy review", 30),
+    ];
     let states = [
+        ("normal", base.clone()),
+        ("waiting", StatusSnapshot { chats: three.clone(), ..base.clone() }),
         (
-            "weekly-only",
-            false,
+            "disconnected",
             StatusSnapshot {
-                no_session_limit: true,
-                week_pct: Some(57),
-                week_resets_at: Some(now + (3 * 24 + 4) * 3600 + 60),
+                link: "searching".into(),
+                tray: "Searching".into(),
+                chats: three[..1].to_vec(),
                 ..base.clone()
             },
         ),
-        (
-            "session-weekly-pace",
-            true,
-            StatusSnapshot {
-                session_pct: Some(34),
-                window_started: true,
-                session_resets_at: Some(now + 9000),
-                week_pct: Some(62),
-                week_resets_at: Some(now + (5 * 24 + 11) * 3600),
-                ..base.clone()
-            },
-        ),
-        (
-            // Fable at 40 % of its own limit: a fifth of the bar, short of
-            // the weekly fill, with a straight right end.
-            "fable",
-            false,
-            StatusSnapshot {
-                session_pct: Some(34),
-                window_started: true,
-                session_resets_at: Some(now + 9000),
-                week_pct: Some(62),
-                week_resets_at: Some(now + (5 * 24 + 11) * 3600),
-                fable_pct: Some(40),
-                ..base.clone()
-            },
-        ),
-        (
-            // A week spent only on Fable (31 % and 61 %, rounded apart): the
-            // strip is the whole fill.
-            "fable-whole-week",
-            false,
-            StatusSnapshot {
-                no_session_limit: true,
-                week_pct: Some(31),
-                week_resets_at: Some(now + (3 * 24 + 4) * 3600),
-                fable_pct: Some(61),
-                ..base.clone()
-            },
-        ),
-        (
-            "near-limit",
-            false,
-            StatusSnapshot {
-                session_pct: Some(92),
-                window_started: true,
-                session_resets_at: Some(now + 40 * 60),
-                week_pct: Some(81),
-                week_resets_at: Some(now + 26 * 3600),
-                ..base.clone()
-            },
-        ),
-        (
-            "not-started",
-            false,
-            StatusSnapshot {
-                session_pct: Some(0),
-                week_pct: Some(12),
-                week_resets_at: Some(now + 6 * 86400),
-                ..base.clone()
-            },
-        ),
-        (
-            "codex-weekly-pace",
-            true,
-            StatusSnapshot {
-                codex: true,
-                account: Some("/Users/you/.codex".into()),
-                no_session_limit: true,
-                week_pct: Some(34),
-                week_resets_at: Some(now + (4 * 24 + 21) * 3600),
-                ..base.clone()
-            },
-        ),
-        (
-            "codex-resets",
-            true,
-            StatusSnapshot {
-                codex: true,
-                account: Some("/Users/you/.codex".into()),
-                no_session_limit: true,
-                week_pct: Some(20),
-                week_resets_at: Some(now + (4 * 24 + 1) * 3600),
-                resets_held: Some(3),
-                resets_expiries: [14, 15, 26].map(|d| now + d * 86400).to_vec(),
-                ..base.clone()
-            },
-        ),
-        (
-            "codex-resets-many",
-            false,
-            StatusSnapshot {
-                codex: true,
-                account: Some("/Users/you/.codex".into()),
-                no_session_limit: true,
-                week_pct: Some(20),
-                week_resets_at: Some(now + (4 * 24 + 1) * 3600),
-                // More than the ten dated ones: "+10 more" in the last chip.
-                resets_held: Some(13),
-                resets_expiries: (1..=10).map(|d| now + d * 3 * 86400).collect(),
-                ..base.clone()
-            },
-        ),
-        (
-            "codex-resets-none",
-            false,
-            StatusSnapshot {
-                codex: true,
-                account: Some("/Users/you/.codex".into()),
-                no_session_limit: true,
-                week_pct: Some(20),
-                week_resets_at: Some(now + (4 * 24 + 1) * 3600),
-                resets_held: Some(0),
-                ..base.clone()
-            },
-        ),
-        (
-            "codex-resets-undated",
-            false,
-            StatusSnapshot {
-                codex: true,
-                account: Some("/Users/you/.codex".into()),
-                no_session_limit: true,
-                week_pct: Some(20),
-                week_resets_at: Some(now + (4 * 24 + 1) * 3600),
-                resets_held: Some(2),
-                ..base.clone()
-            },
-        ),
-        (
-            "codex-5h",
-            false,
-            StatusSnapshot {
-                codex: true,
-                account: Some("/Users/you/.codex".into()),
-                session_pct: Some(21),
-                window_started: true,
-                session_resets_at: Some(now + 133 * 60),
-                week_pct: Some(34),
-                week_resets_at: Some(now + (4 * 24 + 21) * 3600),
-                ..base.clone()
-            },
-        ),
-        (
-            "long-folder",
-            false,
-            StatusSnapshot {
-                account: Some("/Volumes/Work/claude-config/team-accounts/personal".into()),
-                read_at: Some(now - 720),
-                no_session_limit: true,
-                week_pct: Some(57),
-                week_resets_at: Some(now + (3 * 24 + 4) * 3600),
-                ..base.clone()
-            },
-        ),
-        (
-            "signed-out",
-            false,
-            StatusSnapshot {
-                tray: "AuthError".into(),
-                logged_out: true,
-                session_pct: Some(34),
-                window_started: true,
-                session_resets_at: Some(now + 9000),
-                week_pct: Some(62),
-                week_resets_at: Some(now + (5 * 24 + 11) * 3600),
-                ..base.clone()
-            },
-        ),
-        (
-            "checking",
-            false,
-            StatusSnapshot {
-                polling: true,
-                no_session_limit: true,
-                week_pct: Some(57),
-                week_resets_at: Some(now + (3 * 24 + 4) * 3600),
-                ..base.clone()
-            },
-        ),
-        (
-            "wait",
-            false,
-            StatusSnapshot {
-                refresh_at: Some(now + 100),
-                no_session_limit: true,
-                week_pct: Some(57),
-                week_resets_at: Some(now + (3 * 24 + 4) * 3600),
-                ..base.clone()
-            },
-        ),
-        (
-            "paused",
-            false,
-            StatusSnapshot {
-                paused_until: Some(now + 1800),
-                no_session_limit: true,
-                week_pct: Some(57),
-                week_resets_at: Some(now + (3 * 24 + 4) * 3600),
-                read_at: Some(now - 2400),
-                ..base.clone()
-            },
-        ),
-        (
-            "update-available",
-            false,
-            StatusSnapshot {
-                account: Some("/Users/you/.claude-personal".into()),
-                read_at: Some(now - 120),
-                no_session_limit: true,
-                week_pct: Some(61),
-                week_resets_at: Some(now + (5 * 24 + 2) * 3600),
-                latest_firmware: Some("1.9.0".into()),
-                device_firmware: Some("1.8.2".into()),
-                ..base.clone()
-            },
-        ),
-        (
-            "chime-off",
-            false,
-            StatusSnapshot {
-                account: Some("/Users/you/.claude-personal".into()),
-                read_at: Some(now - 120),
-                no_session_limit: true,
-                week_pct: Some(61),
-                week_resets_at: Some(now + (5 * 24 + 2) * 3600),
-                ..base.clone()
-            },
-        ),
-        (
-            // The sample the debug switches show on every OS
-            // (CLAWDMETER_DEMO_USAGE=1, CLAWDMETER_DEMO_FIRMWARE_UPDATE,
-            // pace marker on), for side-by-side screenshots.
-            "compare",
-            true,
-            StatusSnapshot {
-                session_pct: Some(34),
-                window_started: true,
-                session_resets_at: Some(now + 2 * 3600 + 30 * 60),
-                week_pct: Some(62),
-                week_resets_at: Some(now + (5 * 24 + 11) * 3600),
-                fable_pct: Some(40),
-                read_at: Some(now - 120),
-                ..base.clone()
-            },
-        ),
+        ("desk-pending", StatusSnapshot { desk: Some("away".into()), desk_pending: true, ..base.clone() }),
+        ("desk-down", StatusSnapshot { desk: None, ..base.clone() }),
         (
             "no-data",
-            false,
             StatusSnapshot {
                 link: "searching".into(),
                 tray: "Searching".into(),
@@ -320,26 +105,41 @@ fn main() {
             },
         ),
     ];
-    for (name, pace, snap) in states {
+    for (name, snap) in states {
         for dark in [false, true] {
             let menu = tray_icon::menu::Menu::new();
             let header = MenuHeader::install(&menu);
             let refresh = clawdmeter_app::ui::overview::refresh_state(&snap, false, now);
-            // The chime on this computer: on, except in the "chime-off" state.
-            let chime = name != "chime-off" && name != "compare";
-            let mut h = Header::new(&snap, home, pace, chime, refresh, now);
-            // The tray works out the offer (app first); here it's made up.
-            if name == "update-available" {
+            let mut h = Header::new(&snap, true, refresh, now);
+            if name == "waiting" {
                 h.update = Some(clawdmeter_app::tray::Update::App("v1.9.0".into()));
-            }
-            if name == "compare" {
-                h.update = Some(clawdmeter_app::tray::Update::Firmware("v1.9.0".into()));
             }
             let png = header.preview_png(&h, dark).expect("render");
             let path = out.join(format!("{name}-{}.png", if dark { "dark" } else { "light" }));
             std::fs::write(&path, png).expect("write");
             println!("{}", path.display());
         }
+    }
+    // The menu bar glyph's four faces, as raw template alpha on white.
+    for (connected, waiting) in [(true, false), (true, true), (false, false), (false, true)] {
+        let px = clawdmeter_app::tray::mac_menu::GLYPH_PX;
+        let rgba = clawdmeter_app::tray::mac_menu::glyph_rgba(connected, waiting);
+        let mut on_white = Vec::with_capacity(rgba.len());
+        for p in rgba.chunks(4) {
+            let v = 255 - p[3];
+            on_white.extend_from_slice(&[v, v, v, 255]);
+        }
+        let path = out.join(format!(
+            "glyph-{}-{}.png",
+            if connected { "on" } else { "off" },
+            if waiting { "dot" } else { "plain" }
+        ));
+        let file = std::fs::File::create(&path).expect("glyph file");
+        let mut enc = png::Encoder::new(file, px, px);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().and_then(|mut w| w.write_image_data(&on_white)).expect("glyph png");
+        println!("{}", path.display());
     }
 }
 

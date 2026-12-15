@@ -1,78 +1,81 @@
-//! What the top of the macOS tray menu shows: the device's home screen in
-//! words and numbers (the link, the account, a meter per usage window). Pure,
-//! so it's tested on every OS; `mac_menu` draws it.
+//! What the macOS tray panel shows: the link and the chats waiting, the
+//! Desk Status switcher, the waiting chats, and a compact row per account
+//! (the board's rows). Pure, so it's tested on every OS; `mac_menu` draws it.
 
-use super::pace::{self, Level, SESSION_WINDOW_SECS, WEEK_WINDOW_SECS};
+use crate::ago;
 use crate::ipc::StatusSnapshot;
-use crate::ui::overview::{fable_extent, reset_chips, reset_text, state_title, wait_text, RefreshState, ResetChips};
-use crate::ui::widgets::{usage_tone, Tone};
-use crate::{ago, tilde};
+use crate::ui::overview::{state_title, wait_text, RefreshState};
 use clawdmeter_core::usage::Provider;
 
-/// One usage window, laid out like a device panel.
+/// The most chat rows the panel lists; "View all N in Clawdmeter" follows
+/// when more are waiting.
+pub const CHAT_ROWS: usize = 2;
+/// The most account rows (the board's four).
+pub const ACCOUNT_ROWS: usize = 4;
+
+/// One waiting chat.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Meter {
-    /// "Session", "Weekly" or "Spend"; a Codex account's main meter is
-    /// "Codex" (`tray::meter_labels`).
-    pub label: &'static str,
-    /// "57%", or "--%" with no reading (no data is never a zero).
+pub struct Chat {
+    /// What Hide sends.
+    pub episode: String,
+    /// The project's initials, in the badge.
+    pub initials: String,
+    /// "Project / workspace / 2 min".
+    pub meta: String,
+    /// The chat's title ("Waiting" when it has none).
+    pub title: String,
+}
+
+/// One account's compact row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// Its name.
+    pub label: String,
+    /// "91%", or "--%" unread (no data is never a zero).
     pub value: String,
-    /// The bar's fill, 0..=1.
+    /// The fill, 0..=1.
     pub frac: f64,
-    /// The fill's colour, as the device picks it (`bar_color` in
-    /// firmware/src/ui.cpp): `Ok` green, `Accent` amber, `Bad` red, by the
-    /// Overview's thresholds (`usage_tone`) or, with the pace marker on, by
-    /// pace (at or behind it, ahead of it, at the limit). `None`: a Codex
-    /// account's neutral bar, the Overview's `codex_meter` colour (the
-    /// device draws Codex bars white, pace or not).
-    pub fill: Option<Tone>,
-    /// "Resets in 3d 4h", "Not started", "---".
-    pub reset: String,
-    /// Where the pace marker sits, 0..=1, when it's on and the reset time
-    /// is known.
-    pub pace: Option<f64>,
-    /// The Fable overlay on a Claude account's Weekly meter, as the Overview
-    /// and the device draw it (`overview::fable_extent`): its width, 0..=1
-    /// of the bar, and whether it runs to the fill's end (then it's the
-    /// fill's own shape). `None`: nothing to draw (no Fable window, Fable at
-    /// 0 %, no weekly reading, or any other meter).
-    pub fable: Option<(f64, bool)>,
+    /// The pace tick, 0..=1, with a reading.
+    pub tick: Option<f64>,
+    /// The account the board shows (a dot after the name).
+    pub in_use: bool,
+    /// Old numbers: drawn dim.
+    pub stale: bool,
 }
 
-/// A weekly-only Codex plan's reset credits, in the second meter's place as
-/// on the device and the Overview: "Resets expire", the count beside a
-/// ticket, and a chip per held credit's expiry date in one row.
+/// The Desk Status switcher.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Resets {
-    /// Credits held (the ticket's count; dim at 0).
-    pub held: u32,
-    /// The row: up to [`RESET_CHIPS`] cells, soonest first, the last one
-    /// "+N more" when they don't all fit; or the line in their place.
-    pub chips: ResetChips,
+pub struct DeskRow {
+    /// `here`, `phone`, `away`, or "" (none set); `None`: the Desk Status
+    /// server doesn't answer, so the buttons are off.
+    pub current: Option<String>,
+    /// A press not yet confirmed: the lit button is faded.
+    pub pending: bool,
+    /// The note under the buttons.
+    pub note: &'static str,
 }
 
-/// The panel's chips: one row of four across it ("+10 more" fits a chip;
-/// a wider "+N more" shortens to "+N", as on the device).
-pub const RESET_CHIPS: usize = 4;
-
-/// The header's content.
+/// The panel's content.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Header {
-    /// The link and data state, as the Overview words it ("Connected").
+    /// "Connected", "Board disconnected", "Bluetooth unavailable", …
     pub title: &'static str,
-    /// The account's folder, or what to do about missing data.
+    /// The board is linked (the dot before the title is green).
+    pub connected: bool,
+    /// Chats waiting (not hidden): " · N chats waiting" after the title.
+    pub waiting: usize,
+    /// The board's name, or what to do about missing data.
     pub detail: String,
-    /// "updated 6 min ago", beside the account (it keeps its room when a long
-    /// folder is cut short).
+    /// "updated 6 min ago", after the detail.
     pub age: Option<String>,
-    /// Session and Weekly; Weekly alone on an account with no 5-hour limit;
-    /// Spend alone on a spend-capped account.
-    pub meters: Vec<Meter>,
-    /// A weekly-only Codex plan's reset credits, under its one meter, while
-    /// their count is known (the Linux/Windows menu's `tray::resets_row`).
-    pub resets: Option<Resets>,
     /// What the reload button in the corner can do.
     pub refresh: RefreshState,
+    /// The Desk Status switcher.
+    pub desk: DeskRow,
+    /// Every chat waiting, oldest first; the panel lists [`CHAT_ROWS`].
+    pub chats: Vec<Chat>,
+    /// Up to [`ACCOUNT_ROWS`], in the owner's order.
+    pub rows: Vec<Row>,
     /// The footer's speaker: the chime on this computer is on
     /// (`desktop_chime`, the Overview's switch).
     pub chime: bool,
@@ -83,98 +86,63 @@ pub struct Header {
     pub provider: Provider,
 }
 
-impl Meter {
-    /// The Fable strip's width on a bar `bar_w` wide whose fill is drawn
-    /// `fill_w` wide (wider than the fraction where a sliver is widened to
-    /// show): the whole fill where the strip reaches its end, else its own
-    /// width, never past the fill as drawn. `None`: no strip, or no fill to
-    /// put it on.
-    pub fn fable_width(&self, bar_w: f64, fill_w: f64) -> Option<f64> {
-        if fill_w <= 0.0 {
-            return None;
-        }
-        let (f, end) = self.fable?;
-        // `f` is already inside the fill's fraction (`fable_extent`); the
-        // clamp holds the strip to the width the caller drew, however it
-        // widens or rounds the fill.
-        Some(if end { fill_w } else { (bar_w * f).min(fill_w) })
-    }
-}
-
 impl Header {
-    /// Build from the tray's snapshot. `pace_marker` mirrors the device
-    /// setting of that name; `desktop_chime` is the chime on this computer
-    /// (the footer's speaker); `refresh` is the reload button's state
-    /// (`overview::refresh_state`, a press included).
-    pub fn new(
-        s: &StatusSnapshot,
-        home: &std::path::Path,
-        pace_marker: bool,
-        desktop_chime: bool,
-        refresh: RefreshState,
-        now: i64,
-    ) -> Self {
-        let (detail, age) = match &s.account {
-            _ if s.logged_out => ("Open Claude Code to sign in".into(), None),
-            // A pause outlasts any check, so it takes the age's place: it says
-            // why the numbers are old and until when.
-            Some(a) => (
-                tilde(a, home),
-                match refresh {
-                    RefreshState::Paused(until) => Some(format!("paused until {}", clock(until))),
-                    _ => s.age(now).map(|age| format!("updated {}", ago(age))),
-                },
-            ),
-            None => ("No usage data yet".into(), None),
+    /// Build from the tray's snapshot. `desktop_chime` is the chime on this
+    /// computer (the footer's speaker); `refresh` is the reload button's
+    /// state (`overview::refresh_state`, a press included).
+    pub fn new(s: &StatusSnapshot, desktop_chime: bool, refresh: RefreshState, now: i64) -> Self {
+        let connected = s.link == "connected";
+        let title = match s.link.as_str() {
+            "connected" | "no_adapter" => state_title(s),
+            _ => "Board disconnected",
         };
-        let mut meters = Vec::with_capacity(2);
-        if s.spend {
-            // A spend-capped account: one meter, its period's reset, and no
-            // pace marker (the device's Period bar already is one).
-            let reset = reset_text(s.spend_resets_at, now, "---");
-            meters.push(meter("Spend", s.session_pct, reset, None, now));
+        let board = s
+            .device_env
+            .as_deref()
+            .and_then(crate::boards::board)
+            .map_or_else(|| "Clawdmeter".to_owned(), |b| b.name.to_owned());
+        let (detail, age) = if s.logged_out {
+            ("Open Claude Code to sign in".into(), None)
+        } else if s.account.is_none() {
+            (board, Some("no usage data yet".to_owned()))
         } else {
-            // No 5-hour limit (verified Ultra): the week is the only meter.
-            let (session, weekly) = super::meter_labels(s);
-            if !s.no_session_limit {
-                meters.push(meter(
-                    session,
-                    s.session_pct,
-                    reset_text(s.session_resets_at, now, "Not started"),
-                    pace_marker.then_some((s.session_resets_at, SESSION_WINDOW_SECS)),
-                    now,
-                ));
-            }
-            let mut week = meter(
-                weekly,
-                s.week_pct,
-                reset_text(s.week_resets_at, now, "---"),
-                pace_marker.then_some((s.week_resets_at, WEEK_WINDOW_SECS)),
-                now,
-            );
-            // Fable's share of the week, inside the weekly bar under the
-            // Overview's rule (`StatusSnapshot::shown_fable`).
-            week.fable = fable_extent(s.shown_fable(), s.week_pct.unwrap_or(0)).map(|(f, end)| (f64::from(f), end));
-            meters.push(week);
-            // A Codex account's bars are neutral, as on the device; the pace
-            // marker still shows where the window's time is.
-            if s.codex {
-                for m in &mut meters {
-                    m.fill = None;
-                }
-            }
-        }
+            // A pause outlasts any check, so it takes the age's place: it
+            // says why the numbers are old and until when.
+            let age = match refresh {
+                RefreshState::Paused(until) => Some(format!("paused until {}", clock(until))),
+                _ => s.age(now).map(|age| format!("updated {}", ago(age))),
+            };
+            (board, age)
+        };
+        let chats: Vec<Chat> = s.chats.iter().filter(|c| !c.hidden).map(|c| chat(c, now)).collect();
         Header {
-            title: state_title(s),
+            title,
+            connected,
+            waiting: chats.len(),
             detail,
             age,
-            meters,
-            resets: resets(s, &chrono::Local),
             refresh,
+            desk: desk(s),
+            chats,
+            rows: s.accounts.iter().take(ACCOUNT_ROWS).map(row).collect(),
             chime: desktop_chime,
             update: None,
             provider: super::provider(s),
         }
+    }
+
+    /// " · 3 chats waiting", or nothing.
+    pub fn waiting_text(&self) -> Option<String> {
+        match self.waiting {
+            0 => None,
+            1 => Some(" · 1 chat waiting".into()),
+            n => Some(format!(" · {n} chats waiting")),
+        }
+    }
+
+    /// "View all 3 in Clawdmeter", when more are waiting than listed.
+    pub fn view_all(&self) -> Option<String> {
+        (self.chats.len() > CHAT_ROWS).then(|| format!("View all {} in Clawdmeter ›", self.chats.len()))
     }
 
     /// The reload button's tooltip.
@@ -194,14 +162,57 @@ impl Header {
     }
 }
 
-/// The reset credits the panel shows (`StatusSnapshot::shown_resets`, the
-/// rule every surface uses), dated in `tz`.
-fn resets<Tz: chrono::TimeZone>(s: &StatusSnapshot, tz: &Tz) -> Option<Resets>
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let held = s.shown_resets()?;
-    Some(Resets { held, chips: reset_chips(held, &s.resets_expiries, RESET_CHIPS, tz) })
+/// The menu bar glyph's state: the outline fades while the board is away,
+/// and the dot shows while a chat waits (or a hook alert is up).
+pub fn glyph_state(s: &StatusSnapshot) -> (bool, bool) {
+    let waiting = s.chats.iter().any(|c| !c.hidden) || s.tray_state() == crate::art::TrayState::Attention;
+    (s.link == "connected", waiting)
+}
+
+fn desk(s: &StatusSnapshot) -> DeskRow {
+    let note = if s.desk.is_none() {
+        "Desk Status isn't answering."
+    } else if s.desk_failed {
+        "That didn't go through. Try again."
+    } else {
+        "Also tells your PM chat, like your Desk Status page."
+    };
+    DeskRow { current: s.desk.clone(), pending: s.desk_pending, note }
+}
+
+fn chat(c: &crate::ipc::ChatSnap, now: i64) -> Chat {
+    let mut meta = c.project.clone();
+    if !c.workspace.is_empty() && c.workspace != c.project {
+        meta.push_str(&format!(" / {}", c.workspace));
+    }
+    meta.push_str(&format!(" / {}", waited(now - c.since)));
+    Chat {
+        episode: c.episode.clone(),
+        initials: clawdmeter_core::orca::initials(&c.project),
+        meta,
+        title: if c.title.is_empty() { "Waiting".into() } else { c.title.clone() },
+    }
+}
+
+fn row(a: &crate::ipc::AccountRowSnap) -> Row {
+    Row {
+        label: a.label.clone(),
+        value: a.pct.map_or_else(|| "--%".to_owned(), |p| format!("{p}%")),
+        frac: f64::from(a.pct.unwrap_or(0).min(100)) / 100.0,
+        tick: a.expected.filter(|_| a.pct.is_some()).map(|e| f64::from(e.min(100)) / 100.0),
+        in_use: a.in_use,
+        stale: a.stale,
+    }
+}
+
+/// "just now", "12 min", "2 h 5 min".
+fn waited(secs: i64) -> String {
+    let m = secs.max(0) / 60;
+    match m {
+        0 => "just now".into(),
+        1..=59 => format!("{m} min"),
+        _ => format!("{} h {} min", m / 60, m % 60),
+    }
 }
 
 /// "14:20", local time: when a pause ends (`usage::paused_clock`).
@@ -209,162 +220,152 @@ fn clock(at: i64) -> String {
     clawdmeter_core::usage::paused_clock(at, clawdmeter_core::platform::utc_offset_secs())
 }
 
-/// `pace`: the window's reset time and length, with the marker on.
-fn meter(label: &'static str, pct: Option<u32>, reset: String, pace: Option<(Option<i64>, i64)>, now: i64) -> Meter {
-    let used = pct.unwrap_or(0);
-    // No reading, no marker: there's nothing to compare it with.
-    let pace = pace.filter(|_| pct.is_some()).and_then(|(resets_at, window)| pace::pace(used, resets_at, window, now));
-    let fill = match pace {
-        Some((_, Level::Limit)) => Tone::Bad,
-        Some((_, Level::Ahead)) => Tone::Accent,
-        Some((_, Level::On)) => Tone::Ok,
-        None => usage_tone(used),
-    };
-    let used = f64::from(used);
-    Meter {
-        label,
-        value: pct.map_or_else(|| "--%".to_owned(), |p| format!("{p}%")),
-        frac: used.min(100.0) / 100.0,
-        fill: Some(fill),
-        // With no reading there's no window to describe either.
-        reset: if pct.is_some() { reset } else { "---".into() },
-        pace: pace.map(|(at, _)| at),
-        fable: None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use crate::ipc::{AccountRowSnap, ChatSnap};
 
     const NOW: i64 = 1_000_000;
 
-    fn snap() -> StatusSnapshot {
-        StatusSnapshot {
-            account: Some("/home/u/.claude".into()),
-            read_at: Some(NOW - 360),
-            session_pct: Some(34),
-            week_pct: Some(62),
-            window_started: true,
-            session_resets_at: Some(NOW + 2 * 3600 + 56 * 60),
-            week_resets_at: Some(NOW + (5 * 24 + 11) * 3600),
+    fn account(label: &str, pct: Option<u32>, expected: Option<u32>, in_use: bool) -> AccountRowSnap {
+        AccountRowSnap {
+            folder: format!("/h/{label}"),
+            label: label.into(),
+            pct,
+            expected,
+            in_use,
             ..Default::default()
         }
     }
 
-    #[test]
-    fn session_and_weekly_like_the_device() {
-        let h = Header::new(&snap(), Path::new("/home/u"), false, false, RefreshState::Ready, NOW);
-        assert_eq!((h.detail.as_str(), h.age.as_deref()), ("~/.claude", Some("updated 6 min ago")));
-        let [s, w] = h.meters.as_slice() else { panic!("two meters") };
-        assert_eq!((s.label, s.value.as_str(), s.reset.as_str()), ("Session", "34%", "Resets in 2h 56m"));
-        assert_eq!((w.label, w.value.as_str(), w.reset.as_str()), ("Weekly", "62%", "Resets in 5d 11h"));
-        assert_eq!((s.fill, w.fill), (Some(Tone::Ok), Some(Tone::Accent)), "50 and 80 are the device's thresholds");
-        assert_eq!((s.pace, w.pace), (None, None), "no marker unless it's on");
-    }
-
-    #[test]
-    fn weekly_alone_with_no_session_limit() {
-        let s = StatusSnapshot { session_pct: None, no_session_limit: true, week_pct: Some(57), ..snap() };
-        let h = Header::new(&s, Path::new("/home/u"), false, false, RefreshState::Ready, NOW);
-        assert_eq!(h.meters.len(), 1);
-        assert_eq!(h.meters[0].label, "Weekly");
-    }
-
-    #[test]
-    fn no_reading_is_never_a_zero() {
-        let s = StatusSnapshot { session_pct: None, week_pct: None, account: None, read_at: None, ..snap() };
-        let h = Header::new(&s, Path::new("/home/u"), true, false, RefreshState::Ready, NOW);
-        assert_eq!((h.detail.as_str(), h.age.as_deref()), ("No usage data yet", None));
-        assert!(h.meters.iter().all(|m| m.value == "--%" && m.frac == 0.0 && m.pace.is_none() && m.reset == "---"));
-    }
-
-    #[test]
-    fn fable_rides_in_the_weekly_bar_as_on_the_overview() {
-        let h = |s: &StatusSnapshot, pace| Header::new(s, Path::new("/home/u"), pace, false, RefreshState::Ready, NOW);
-        // Week 62 %, Fable 40 % of its own limit: a fifth of the bar, short
-        // of the fill's end.
-        let s = StatusSnapshot { fable_pct: Some(40), ..snap() };
-        let [session, week] = h(&s, false).meters.try_into().expect("two meters");
-        assert_eq!(session.fable, None, "only the weekly bar");
-        let (f, end) = week.fable.expect("a strip");
-        assert!((f - 0.2).abs() < 1e-6 && !end, "{f} {end}");
-        // With the pace marker on, both show.
-        let week = h(&s, true).meters[1].clone();
-        assert!(week.fable.is_some() && week.pace.is_some());
-        // A week spent only on Fable (31 % and 61 %, rounded apart): the
-        // strip is the whole fill.
-        let all = StatusSnapshot { week_pct: Some(31), fable_pct: Some(61), ..snap() };
-        assert_eq!(h(&all, false).meters[1].fable.map(|(_, end)| end), Some(true));
-        // No 5-hour limit: the week alone, with its strip.
-        let ultra = StatusSnapshot { session_pct: None, no_session_limit: true, fable_pct: Some(40), ..snap() };
-        assert!(h(&ultra, false).meters[0].fable.is_some());
-        // On the panel's bar (272 pt): its own width short of the fill, the
-        // whole fill where it reaches the end, including the 6 pt sliver a
-        // 1 % week is widened to (Fable at 2 % is a 2.7 pt strip on its own).
-        let width = |s: &StatusSnapshot, fill_w| h(s, false).meters[1].fable_width(272.0, fill_w);
-        assert!(width(&s, 272.0 * 0.62).is_some_and(|w| (w - 54.4).abs() < 1e-3));
-        assert_eq!(width(&all, 272.0 * 0.31), Some(272.0 * 0.31));
-        let sliver = StatusSnapshot { week_pct: Some(1), fable_pct: Some(2), ..snap() };
-        assert_eq!(width(&sliver, 6.0), Some(6.0), "the sliver's own shape, not a straight end beside it");
-        assert_eq!(width(&s, 0.0), None, "no fill, no strip");
-        assert_eq!(h(&s, false).meters[0].fable_width(272.0, 100.0), None, "not on the Session bar");
-        // Nothing to draw, as on the Overview.
-        for (why, s) in [
-            ("no Fable window", StatusSnapshot { fable_pct: None, ..snap() }),
-            ("Fable at 0 %", StatusSnapshot { fable_pct: Some(0), ..snap() }),
-            ("no weekly reading", StatusSnapshot { week_pct: None, fable_pct: Some(40), ..snap() }),
-            ("a Codex account", StatusSnapshot { codex: true, fable_pct: Some(40), ..snap() }),
-            ("a spend-capped account", StatusSnapshot { spend: true, fable_pct: Some(40), ..snap() }),
-        ] {
-            assert!(h(&s, false).meters.iter().all(|m| m.fable.is_none()), "{why}");
+    fn chat(ep: &str, title: &str, hidden: bool) -> ChatSnap {
+        ChatSnap {
+            episode: ep.into(),
+            project: "Mini Display".into(),
+            workspace: "dev".into(),
+            title: title.into(),
+            since: NOW - 120,
+            hidden,
         }
     }
 
+    fn snap() -> StatusSnapshot {
+        StatusSnapshot {
+            link: "connected".into(),
+            tray: "Connected".into(),
+            device_env: Some("waveshare_amoled_216".into()),
+            account: Some("/home/u/.claude".into()),
+            read_at: Some(NOW - 60),
+            desk: Some("phone".into()),
+            accounts: vec![
+                account("Personal", Some(91), Some(80), false),
+                account("Work", Some(89), Some(40), false),
+                account("Dev", Some(100), Some(52), true),
+                account("Codex", Some(0), Some(30), false),
+                account("Fifth", Some(5), None, false),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn h(s: &StatusSnapshot) -> Header {
+        Header::new(s, false, RefreshState::Ready, NOW)
+    }
+
     #[test]
-    fn a_session_not_started() {
-        let s = StatusSnapshot { session_pct: Some(0), window_started: false, session_resets_at: None, ..snap() };
-        let h = Header::new(&s, Path::new("/home/u"), true, false, RefreshState::Ready, NOW);
-        assert_eq!((h.meters[0].value.as_str(), h.meters[0].reset.as_str()), ("0%", "Not started"));
-        assert_eq!(h.meters[0].pace, None, "no reset time, no marker");
+    fn the_status_line_names_the_board_and_its_age() {
+        let h = h(&snap());
+        assert_eq!((h.title, h.connected), ("Connected", true));
+        assert_eq!((h.detail.as_str(), h.age.as_deref()), ("AMOLED 2.16", Some("updated 1 min ago")));
+        assert_eq!(h.waiting_text(), None);
+    }
+
+    #[test]
+    fn a_board_away_says_disconnected() {
+        let s = StatusSnapshot { link: "searching".into(), tray: "Searching".into(), ..snap() };
+        assert_eq!((h(&s).title, h(&s).connected), ("Board disconnected", false));
+        let off = StatusSnapshot { link: "no_adapter".into(), ..s };
+        assert_eq!(h(&off).title, "Bluetooth unavailable");
     }
 
     #[test]
     fn signed_out_says_what_to_do() {
         let s = StatusSnapshot { logged_out: true, ..snap() };
-        let h = Header::new(&s, Path::new("/home/u"), false, false, RefreshState::Ready, NOW);
-        assert_eq!((h.detail.as_str(), h.age.as_deref()), ("Open Claude Code to sign in", None));
+        assert_eq!((h(&s).detail.as_str(), h(&s).age), ("Open Claude Code to sign in", None));
     }
 
     #[test]
-    fn the_pace_marker_colours_by_pace() {
-        // 2 h 30 m into the 5-hour window: the marker is at half.
-        let half = StatusSnapshot { session_resets_at: Some(NOW + 9000), ..snap() };
-        let at = |pct| {
-            let s = StatusSnapshot { session_pct: Some(pct), ..half.clone() };
-            Header::new(&s, Path::new("/home/u"), true, false, RefreshState::Ready, NOW).meters[0].clone()
+    fn four_rows_in_order_with_the_tick() {
+        let rows = h(&snap()).rows;
+        assert_eq!(rows.len(), ACCOUNT_ROWS, "the board's four");
+        let names: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(names, ["Personal", "Work", "Dev", "Codex"]);
+        assert_eq!((rows[0].value.as_str(), rows[0].frac, rows[0].tick), ("91%", 0.91, Some(0.8)));
+        assert!(rows[2].in_use && !rows[0].in_use);
+        assert_eq!((rows[3].value.as_str(), rows[3].frac), ("0%", 0.0), "a real zero");
+    }
+
+    #[test]
+    fn no_reading_is_never_a_zero() {
+        let s = StatusSnapshot { accounts: vec![account("Personal", None, Some(50), false)], ..snap() };
+        let r = &h(&s).rows[0];
+        assert_eq!((r.value.as_str(), r.tick), ("--%", None), "no reading, no tick");
+    }
+
+    #[test]
+    fn hidden_chats_drop_out_and_the_count_follows() {
+        let s = StatusSnapshot {
+            chats: vec![chat("a1", "Bugs & Testing", false), chat("b2", "", false), chat("c3", "x", true)],
+            ..snap()
         };
-        assert_eq!(at(40).pace, Some(0.5));
-        assert_eq!(at(40).fill, Some(Tone::Ok), "behind the marker");
-        assert_eq!(at(51).fill, Some(Tone::Ok), "within a point of it");
-        assert_eq!(at(52).fill, Some(Tone::Accent), "ahead of it");
-        assert_eq!(at(100).fill, Some(Tone::Bad), "at the limit");
-        // A countdown longer than the window is a window just begun.
-        let skew = StatusSnapshot { session_resets_at: Some(NOW + 6 * 3600), ..snap() };
+        let h = h(&s);
+        assert_eq!(h.waiting, 2);
+        assert_eq!(h.waiting_text().as_deref(), Some(" · 2 chats waiting"));
+        assert_eq!(h.chats[0].meta, "Mini Display / dev / 2 min");
+        assert_eq!((h.chats[0].initials.as_str(), h.chats[1].title.as_str()), ("MD", "Waiting"));
+        assert_eq!(h.view_all(), None, "both listed");
+        let three = StatusSnapshot {
+            chats: vec![chat("a", "1", false), chat("b", "2", false), chat("c", "3", false)],
+            ..snap()
+        };
         assert_eq!(
-            Header::new(&skew, Path::new("/home/u"), true, false, RefreshState::Ready, NOW).meters[0].pace,
-            Some(0.0)
+            super::Header::new(&three, false, RefreshState::Ready, NOW).view_all().as_deref(),
+            Some("View all 3 in Clawdmeter ›")
+        );
+        let one = StatusSnapshot { chats: vec![chat("a", "1", false)], ..snap() };
+        assert_eq!(
+            super::Header::new(&one, false, RefreshState::Ready, NOW).waiting_text().as_deref(),
+            Some(" · 1 chat waiting")
         );
     }
 
     #[test]
+    fn the_desk_note_says_what_happened() {
+        assert_eq!(h(&snap()).desk.current.as_deref(), Some("phone"));
+        assert!(h(&snap()).desk.note.starts_with("Also tells"));
+        let failed = StatusSnapshot { desk_failed: true, ..snap() };
+        assert!(h(&failed).desk.note.starts_with("That didn't"));
+        let down = StatusSnapshot { desk: None, ..snap() };
+        assert_eq!((h(&down).desk.current, h(&down).desk.note), (None, "Desk Status isn't answering."));
+    }
+
+    #[test]
+    fn the_glyph_dot_follows_chats_and_alerts() {
+        assert_eq!(glyph_state(&snap()), (true, false));
+        let waiting = StatusSnapshot { chats: vec![chat("a", "t", false)], link: "searching".into(), ..snap() };
+        assert_eq!(glyph_state(&waiting), (false, true), "the dot stays while the board is away");
+        let hidden = StatusSnapshot { chats: vec![chat("a", "t", true)], ..snap() };
+        assert_eq!(glyph_state(&hidden), (true, false));
+        let alert = StatusSnapshot { tray: "Attention".into(), ..snap() };
+        assert_eq!(glyph_state(&alert), (true, true));
+    }
+
+    #[test]
     fn the_reload_button_says_what_it_can_do() {
-        let h = |r| Header::new(&snap(), Path::new("/home/u"), false, false, r, NOW);
+        let h = |r| Header::new(&snap(), false, r, NOW);
         assert_eq!(h(RefreshState::Ready).refresh_tip(), "Refresh usage");
         assert_eq!(h(RefreshState::Checking).refresh_tip(), "Checking usage…");
         assert_eq!(h(RefreshState::Wait(100)).refresh_tip(), "Can check again in 1 min 40 s");
-        assert_eq!(h(RefreshState::Ready).age.as_deref(), Some("updated 6 min ago"));
         let paused = h(RefreshState::Paused(NOW + 600));
         assert!(paused.refresh_tip().starts_with("Usage paused by Anthropic until "));
         assert!(paused.age.as_deref().is_some_and(|a| a.starts_with("paused until ")), "{:?}", paused.age);
@@ -372,94 +373,7 @@ mod tests {
 
     #[test]
     fn the_footer_shows_the_chime() {
-        assert!(!Header::new(&snap(), Path::new("/home/u"), false, false, RefreshState::Ready, NOW).chime);
-        assert!(Header::new(&snap(), Path::new("/home/u"), false, true, RefreshState::Ready, NOW).chime);
-    }
-
-    #[test]
-    fn a_spend_capped_account_has_one_spend_meter() {
-        let s = StatusSnapshot {
-            spend: true,
-            session_pct: Some(104),
-            window_started: false,
-            session_resets_at: None,
-            week_pct: None,
-            week_resets_at: None,
-            spend_resets_at: Some(NOW + 16 * 86400),
-            ..snap()
-        };
-        let h = Header::new(&s, Path::new("/home/u"), true, false, RefreshState::Ready, NOW);
-        let [m] = h.meters.as_slice() else { panic!("one meter, not a Weekly placeholder") };
-        assert_eq!((m.label, m.value.as_str(), m.reset.as_str()), ("Spend", "104%", "Resets in 16d 0h"));
-        assert_eq!((m.frac, m.fill, m.pace), (1.0, Some(Tone::Bad), None), "full, red, no pace marker");
-    }
-
-    #[test]
-    fn a_codex_account_is_labelled_codex_with_neutral_bars() {
-        // Weekly-only (the $100 Pro plan): one meter, "Codex".
-        let week = StatusSnapshot {
-            codex: true,
-            account: Some("/home/u/.codex".into()),
-            session_pct: None,
-            no_session_limit: true,
-            week_pct: Some(90),
-            week_resets_at: Some(NOW + 3 * 86400),
-            ..snap()
-        };
-        let h = Header::new(&week, Path::new("/home/u"), true, false, RefreshState::Ready, NOW);
-        let [m] = h.meters.as_slice() else { panic!("one meter") };
-        assert_eq!((m.label, m.value.as_str(), m.fill), ("Codex", "90%", None), "neutral, never the tone colours");
-        assert!(m.pace.is_some(), "the device draws the pace marker on Codex bars too");
-        // With a 5-hour window: "Codex" and "Weekly", both neutral.
-        let five = StatusSnapshot { codex: true, account: Some("/home/u/.codex".into()), ..snap() };
-        let h = Header::new(&five, Path::new("/home/u"), false, false, RefreshState::Ready, NOW);
-        let labels: Vec<_> = h.meters.iter().map(|m| (m.label, m.fill)).collect();
-        assert_eq!(labels, [("Codex", None), ("Weekly", None)]);
-        // A pause names OpenAI.
-        let paused = Header::new(&five, Path::new("/home/u"), false, false, RefreshState::Paused(NOW + 600), NOW);
-        assert!(paused.refresh_tip().starts_with("Usage paused by OpenAI until "));
-    }
-
-    #[test]
-    fn a_weekly_only_codex_plan_lists_its_resets() {
-        let utc = chrono::Utc;
-        let day = |m: u32, d: u32| {
-            chrono::NaiveDate::from_ymd_opt(2026, m, d).unwrap().and_hms_opt(12, 0, 0).unwrap().and_utc().timestamp()
-        };
-        let week = StatusSnapshot {
-            codex: true,
-            account: Some("/home/u/.codex".into()),
-            no_session_limit: true,
-            week_pct: Some(20),
-            resets_held: Some(3),
-            resets_expiries: vec![day(11, 30), day(12, 1), day(12, 12)],
-            ..snap()
-        };
-        // Three held: a chip each, soonest first as sent.
-        let r = resets(&week, &utc).expect("a weekly-only Codex plan with a count");
-        assert_eq!((r.held, r.chips.dates.len(), r.chips.more, r.chips.note), (3, 3, 0, None));
-        assert_eq!(r.chips.dates[0], "Nov 30");
-        // Ten held: one row of RESET_CHIPS cells, the last "+7 more".
-        let ten = StatusSnapshot {
-            resets_held: Some(10),
-            resets_expiries: (17..27).map(|d| day(11, d)).collect(),
-            ..week.clone()
-        };
-        let r = resets(&ten, &utc).unwrap();
-        assert_eq!((r.chips.dates.len(), r.chips.more), (RESET_CHIPS - 1, 7));
-        // None held, and a count with no dates: the line in the chips' place.
-        let none = StatusSnapshot { resets_held: Some(0), resets_expiries: vec![], ..week.clone() };
-        assert_eq!(resets(&none, &utc).unwrap().chips.note, Some("No resets available"));
-        let undated = StatusSnapshot { resets_expiries: vec![], ..week.clone() };
-        assert_eq!(resets(&undated, &utc).unwrap().chips.note, Some("Expiry dates unknown"));
-        // Only where the device and the Linux/Windows menu show them: an
-        // unknown count, a 5-hour plan (the week takes that place) or a
-        // Claude account has none.
-        assert_eq!(resets(&StatusSnapshot { resets_held: None, ..week.clone() }, &utc), None);
-        assert_eq!(resets(&StatusSnapshot { no_session_limit: false, ..week.clone() }, &utc), None);
-        assert_eq!(resets(&StatusSnapshot { codex: false, ..week.clone() }, &utc), None);
-        // Header::new carries them beside the one Codex meter.
-        let h = Header::new(&week, Path::new("/home/u"), true, false, RefreshState::Ready, NOW);
-        assert_eq!((h.meters.len(), h.resets.map(|r| r.held)), (1, Some(3)));
+        assert!(!Header::new(&snap(), false, RefreshState::Ready, NOW).chime);
+        assert!(Header::new(&snap(), true, RefreshState::Ready, NOW).chime);
     }
 }

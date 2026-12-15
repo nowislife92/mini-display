@@ -31,6 +31,7 @@ use tray_icon::menu::MenuItem;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+#[cfg(not(target_os = "macos"))]
 use crate::art::{tray_icon_rgba, TrayState};
 use crate::daemon::{self, Command, DaemonHandle};
 use crate::ipc::{self, AppCommand, StatusSnapshot};
@@ -380,7 +381,7 @@ impl Items {
         now: i64,
     ) {
         let refresh = refresh_state(snap, pressed, now);
-        let mut h = header::Header::new(snap, &paths.home, settings.pace_marker, settings.desktop_chime, refresh, now);
+        let mut h = header::Header::new(snap, settings.desktop_chime, refresh, now);
         h.update = offer.cloned();
         self.header.borrow_mut().update(&h);
         if let Some((submenu, items)) = &self.device {
@@ -409,6 +410,8 @@ struct Items {
     update: MenuItem,
     /// "Show on device", with two or more accounts ([`device_menu`]).
     device: Option<(Submenu, Vec<CheckMenuItem>)>,
+    /// Desk Status: Here, Phone, Away ([`desk_menu`]).
+    desk: (Submenu, Vec<CheckMenuItem>),
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -430,6 +433,7 @@ impl Items {
             keep_awake: keep_awake_menu(),
             update: MenuItem::with_id("update", "Update firmware…", true, None),
             device: device_menu(shape.device_accounts),
+            desk: desk_menu(),
         };
         let open = MenuItem::with_id("open", "Open Clawdmeter", true, None);
         let settings = MenuItem::with_id("settings", "Settings…", true, None);
@@ -452,6 +456,7 @@ impl Items {
         }
         list.extend([
             &sep2 as &dyn tray_icon::menu::IsMenuItem,
+            &it.desk.0,
             &it.refresh,
             &it.chime,
             &it.keep_awake.0,
@@ -524,6 +529,7 @@ impl Items {
         if let Some((submenu, items)) = &self.device {
             set_device_items(submenu, items, settings, &paths.home);
         }
+        set_desk_items(&self.desk.0, &self.desk.1, snap);
     }
 
     /// What a click on item `id` asks for.
@@ -541,9 +547,62 @@ impl Items {
                 return keep_awake_pick(other)
                     .map(Click::KeepAwake)
                     .or_else(|| device_pick(other).map(Click::DeviceAccount))
+                    .or_else(|| desk_pick(other).map(|w| Click::App(AppCommand::SetDesk(w.into()))))
             }
         })
     }
+}
+
+/// The Desk Status words and their items' labels.
+#[cfg(any(not(target_os = "macos"), test))]
+const DESKS: [(&str, &str); 3] = [("here", "Here"), ("phone", "Phone"), ("away", "Away")];
+
+/// The Linux/Windows "Desk Status" submenu: a check item per state, ids
+/// `desk-<word>` (the macOS panel has its own buttons).
+#[cfg(not(target_os = "macos"))]
+fn desk_menu() -> (Submenu, Vec<CheckMenuItem>) {
+    let submenu = Submenu::with_id("desk", "Desk Status", true);
+    let items: Vec<CheckMenuItem> = DESKS
+        .iter()
+        .map(|(word, label)| CheckMenuItem::with_id(format!("desk-{word}"), *label, true, false, None))
+        .collect();
+    for item in &items {
+        if let Err(e) = submenu.append(item) {
+            log::warn!("desk menu: {e}");
+        }
+    }
+    (submenu, items)
+}
+
+/// Check the state the Desk Status server reports; with no answer, say so
+/// and turn the items off.
+#[cfg(not(target_os = "macos"))]
+fn set_desk_items(submenu: &Submenu, items: &[CheckMenuItem], snap: &StatusSnapshot) {
+    submenu.set_text(desk_title(snap));
+    for ((word, _), item) in DESKS.iter().zip(items) {
+        item.set_checked(snap.desk.as_deref() == Some(*word));
+        item.set_enabled(snap.desk.is_some() && !snap.desk_pending);
+    }
+}
+
+/// "Desk Status: Phone", "Desk Status: unavailable".
+#[cfg(any(not(target_os = "macos"), test))]
+fn desk_title(snap: &StatusSnapshot) -> String {
+    match snap.desk.as_deref() {
+        None => "Desk Status: unavailable".into(),
+        Some(word) => match DESKS.iter().find(|(w, _)| *w == word) {
+            Some((_, label)) if snap.desk_pending => format!("Desk Status: {label} (sending)"),
+            Some((_, label)) => format!("Desk Status: {label}"),
+            None => "Desk Status".into(),
+        },
+    }
+}
+
+/// The state a Desk Status item's id names.
+#[cfg(any(not(target_os = "macos"), test))]
+fn desk_pick(id: &str) -> Option<&'static str> {
+    let word = id.strip_prefix("desk-")?;
+    DESKS.iter().find(|(w, _)| *w == word).map(|(w, _)| *w)
 }
 
 /// One usage row, with the device's reset countdown and, with the pace
@@ -640,8 +699,46 @@ fn display_version(v: &str) -> String {
     }
 }
 
-fn icon_for(state: TrayState) -> Option<Icon> {
+/// What the tray icon shows: on macOS the plain-screen template glyph
+/// (`header::glyph_state`: the board linked, a chat waiting); elsewhere
+/// Clawd with a state dot.
+#[cfg(target_os = "macos")]
+type IconKey = (bool, bool);
+#[cfg(not(target_os = "macos"))]
+type IconKey = TrayState;
+
+/// The icon state for `snap`.
+fn icon_key(snap: &StatusSnapshot) -> IconKey {
+    #[cfg(target_os = "macos")]
+    return header::glyph_state(snap);
+    #[cfg(not(target_os = "macos"))]
+    return snap.tray_state();
+}
+
+/// The icon before any status: the board not found yet.
+#[cfg(target_os = "macos")]
+const FIRST_ICON: IconKey = (false, false);
+#[cfg(not(target_os = "macos"))]
+const FIRST_ICON: IconKey = TrayState::Searching;
+
+#[cfg(target_os = "macos")]
+fn icon_for(key: IconKey) -> Option<Icon> {
+    let px = mac_menu::GLYPH_PX;
+    Icon::from_rgba(mac_menu::glyph_rgba(key.0, key.1), px, px).ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn icon_for(state: IconKey) -> Option<Icon> {
     Icon::from_rgba(tray_icon_rgba(state, 32), 32, 32).ok()
+}
+
+/// Show `key` on the tray (a template image on macOS, so it follows the
+/// menu bar's appearance).
+fn set_icon(t: &TrayIcon, key: IconKey) {
+    #[cfg(target_os = "macos")]
+    let _ = t.set_icon_templated(icon_for(key));
+    #[cfg(not(target_os = "macos"))]
+    let _ = t.set_icon(icon_for(key));
 }
 
 /// The session and weekly meters' names. A Codex account's main meter (its
@@ -673,7 +770,7 @@ struct TrayApp {
     items: Option<Items>,
     tray: Option<TrayIcon>,
     use_tray: bool,
-    shown_state: Option<TrayState>,
+    shown_icon: Option<IconKey>,
     /// The text beside the menu bar icon now (macOS).
     shown_title: Option<String>,
     /// The update the menu offers now ([`update_offer`]).
@@ -952,6 +1049,8 @@ impl TrayApp {
                     continue;
                 }
                 Action::Quit => AppCommand::Quit,
+                Action::Desk(word) => AppCommand::SetDesk(word.into()),
+                Action::HideChat(episode) => AppCommand::HideChat(episode),
             };
             if !self.handle(cmd) {
                 return false;
@@ -983,12 +1082,12 @@ impl TrayApp {
 
         // Status out: tray + file.
         let snap = self.snapshot(now);
-        let state = snap.tray_state();
-        if self.shown_state != Some(state) {
+        let key = icon_key(&snap);
+        if self.shown_icon != Some(key) {
             if let Some(t) = &self.tray {
-                let _ = t.set_icon(icon_for(state));
+                set_icon(t, key);
             }
-            self.shown_state = Some(state);
+            self.shown_icon = Some(key);
         }
         // Only macOS draws a title beside the icon: Windows has none, and a
         // StatusNotifierItem's title is the app's name in KDE's tray settings.
@@ -1080,17 +1179,18 @@ impl TrayApp {
         let items = Items::new(MenuShape::default());
         #[cfg(target_os = "macos")]
         let items = Items::new(device_accounts(&self.settings));
-        let built = TrayIconBuilder::new()
-            .with_id("clawdmeter")
-            .with_menu(Box::new(items.menu.clone()))
-            .with_tooltip("Clawdmeter")
-            .with_icon(icon_for(TrayState::Searching).expect("icon"))
-            .build();
+        let first = icon_for(FIRST_ICON).expect("icon");
+        #[cfg(target_os = "macos")]
+        let builder = TrayIconBuilder::new().with_icon_templated(first);
+        #[cfg(not(target_os = "macos"))]
+        let builder = TrayIconBuilder::new().with_icon(first);
+        let built =
+            builder.with_id("clawdmeter").with_menu(Box::new(items.menu.clone())).with_tooltip("Clawdmeter").build();
         match built {
             Ok(t) => {
                 self.tray = Some(t);
                 self.items = Some(items);
-                self.shown_state = Some(TrayState::Searching);
+                self.shown_icon = Some(FIRST_ICON);
             }
             Err(e) => {
                 log::error!("tray icon unavailable ({e}); showing the window instead");
@@ -1251,7 +1351,7 @@ fn run_locked(paths: Paths, _lock: Option<std::fs::File>) -> i32 {
         items: None,
         tray: None,
         use_tray,
-        shown_state: None,
+        shown_icon: None,
         shown_title: None,
         offer: None,
         last_written: None,
@@ -1450,6 +1550,18 @@ mod tests {
         // A hand edit wins.
         assert_eq!(keep_awake_after_reload(claude, off, timed), claude);
         assert_eq!(keep_awake_after_reload(off, claude, claude), off);
+    }
+
+    #[test]
+    fn desk_items_name_their_state() {
+        assert_eq!(desk_pick("desk-phone"), Some("phone"));
+        assert_eq!(desk_pick("desk-"), None);
+        assert_eq!(desk_pick("device-0"), None);
+        let s = StatusSnapshot { desk: Some("away".into()), ..Default::default() };
+        assert_eq!(desk_title(&s), "Desk Status: Away");
+        assert_eq!(desk_title(&StatusSnapshot { desk_pending: true, ..s }), "Desk Status: Away (sending)");
+        assert_eq!(desk_title(&StatusSnapshot::default()), "Desk Status: unavailable");
+        assert_eq!(desk_title(&StatusSnapshot { desk: Some(String::new()), ..Default::default() }), "Desk Status");
     }
 
     #[test]

@@ -1,28 +1,26 @@
-//! The macOS tray menu's panel: the device's home screen drawn in AppKit
-//! (Clawd, the link, a meter per usage window with the Overview's Fable strip
-//! in the weekly bar, the reset countdowns, and a
-//! weekly-only Codex plan's reset credits as the device's Resets card), with
-//! the Overview's reload button in its corner (the menu stays open while it
-//! checks, so the new numbers come in where you're looking) and a footer:
-//! Open Clawdmeter on the left; on the right, an update icon (while the app
-//! or the board is behind the latest release, `tray::update_offer`), the chime on this computer (the Overview's switch),
-//! Settings, and Quit as icons, Quit at the far end and red only under the
-//! pointer. The panel is the macOS menu, bar the native items muda put in
-//! (a "Show on device" submenu with two or more accounts, and the "Keep
-//! awake with the lid closed" submenu), which sit between its body and its
-//! footer; Linux and Windows keep the native list.
+//! The macOS tray menu's panel, drawn in AppKit: the link and the chats
+//! waiting (with the Overview's reload button in its corner), the Desk
+//! Status switcher, up to two waiting chats with Hide, and a compact row per
+//! account as the board draws them; then a footer: Open Clawdmeter on the
+//! left; on the right, an update icon (while the app or the board is behind
+//! the latest release, `tray::update_offer`), the chime on this computer
+//! (the Overview's switch), Settings, and Quit as icons, Quit at the far end
+//! and red only under the pointer. The panel is the macOS menu, bar the
+//! native items muda put in (a "Show on device" submenu with two or more
+//! accounts, and the "Keep awake with the lid closed" submenu), which sit
+//! between its body and its footer; Linux and Windows keep the native list.
 //!
 //! muda has no API for an item with a view, so the panel goes into muda's
 //! NSMenu (`ContextMenu::ns_menu`) directly as two items: the body at index
-//! 0 and the footer at the end, the native items between them. Clicks set
-//! flags the tray's tick takes ([`take_actions`]).
+//! 0 and the footer at the end, the native items between them. Clicks queue
+//! [`Action`]s the tray's tick takes ([`take_actions`]).
 //!
 //! Text uses the system label colours, so it follows light and dark mode and
-//! the menu's vibrancy by itself; the bar fills are the Overview's (the
-//! device's) colours, picked by the view's appearance on each update.
+//! the menu's vibrancy by itself; the bars and the Desk Status buttons are
+//! the Overview's colours.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Mutex;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -30,49 +28,47 @@ use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMark
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBox, NSBoxType,
     NSButton, NSCellImagePosition, NSColor, NSControlSize, NSEvent, NSFont, NSFontWeightMedium, NSFontWeightRegular,
-    NSFontWeightSemibold, NSImage, NSImageView, NSLineBreakMode, NSMenu, NSMenuItem, NSProgressIndicator,
-    NSProgressIndicatorStyle, NSTextAlignment, NSTextField, NSTitlePosition, NSTrackingArea, NSTrackingAreaOptions,
-    NSView,
+    NSFontWeightSemibold, NSImage, NSLineBreakMode, NSMenu, NSMenuItem, NSProgressIndicator, NSProgressIndicatorStyle,
+    NSTextAlignment, NSTextField, NSTitlePosition, NSTrackingArea, NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSSize, NSString};
 
-use super::header::{Header, Resets, RESET_CHIPS};
-use crate::art::{cell_rgb, idle_cell, IDLE_H, IDLE_W};
-use crate::ui::overview::RefreshState;
+use super::header::{Header, ACCOUNT_ROWS, CHAT_ROWS};
+use crate::ui::overview::{desk_colors, RefreshState, BAR_FILL, PACE_TICK};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::Tone;
 
-/// The header's width; the menu grows to fit it.
-const W: f64 = 300.0;
+/// The panel's width; the menu grows to fit it.
+const W: f64 = 320.0;
 /// Left and right inset.
 const PAD: f64 = 14.0;
-/// Clawd's size in points per sprite cell (drawn from 2x pixels).
-const CELL: f64 = 2.0;
-const CLAWD_W: f64 = IDLE_W as f64 * CELL;
-const CLAWD_H: f64 = IDLE_H as f64 * CELL;
-/// Where the text beside Clawd starts.
-const TEXT_X: f64 = PAD + CLAWD_W + 10.0;
-/// Where the first meter starts, and one meter's height and gap.
-const METERS_Y: f64 = 10.0 + CLAWD_H + 14.0;
-const METER_H: f64 = 55.0;
-const METER_GAP: f64 = 12.0;
-/// The Resets block, in a meter's place: its header row's height, the
-/// ticket's size, and the chips' height and gap.
-const RESETS_HEAD_H: f64 = 20.0;
-const TICKET: f64 = 12.0;
-const CHIP_H: f64 = 22.0;
-const CHIP_GAP: f64 = 6.0;
-/// The least chip left at each end of a chip's text, so it stays clear of
-/// the rounded ends: "+10 more" (about 52 pt) fits a chip, "+100 more"
-/// (about 59 pt) shortens to "+100".
-const CHIP_TEXT_INSET: f64 = 5.0;
+/// The section headings' height, and the gap under one.
+const HEAD_H: f64 = 13.0;
+const HEAD_GAP: f64 = 5.0;
+/// A Desk Status button's size, and the track's inset around the three.
+const SEG_W: f64 = 58.0;
+const SEG_H: f64 = 22.0;
+const SEG_INSET: f64 = 2.0;
+/// A chat card's height and the gap between two.
+const CARD_H: f64 = 44.0;
+const CARD_GAP: f64 = 6.0;
+/// The chat badge's square.
+const BADGE: f64 = 22.0;
+/// An account row's height, its name column, its bar's height and the
+/// value column on the right.
+const ROW_H: f64 = 22.0;
+const NAME_W: f64 = 84.0;
+const BAR_H: f64 = 5.0;
+const VALUE_W: f64 = 42.0;
+/// The board's orange, for the chats waiting and the cards' edges.
+const WAITING: u32 = 0xD97757;
 
 /// What a click in the panel asks the tray to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// The reload button: check usage now.
     Refresh,
-    /// Open Clawdmeter: the window on the Overview.
+    /// Open Clawdmeter (or "View all N"): the window on the Overview.
     Open,
     /// The gear: the window on the Settings page.
     Settings,
@@ -84,24 +80,28 @@ pub enum Action {
     Chime,
     /// The power icon: quit.
     Quit,
+    /// A Desk Status button: `here`, `phone` or `away`.
+    Desk(&'static str),
+    /// A chat's Hide: its episode.
+    HideChat(String),
 }
 
-impl Action {
-    const ALL: [Action; 6] =
-        [Action::Refresh, Action::Open, Action::Settings, Action::Update, Action::Chime, Action::Quit];
+/// Clicks not yet taken by the tray.
+static ACTIONS: Mutex<Vec<Action>> = Mutex::new(Vec::new());
+/// The episodes of the chat rows shown, by row (what a Hide's tag names).
+static SHOWN_CHATS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-    fn bit(self) -> u8 {
-        1 << self as u8
-    }
-}
-
-/// Clicks not yet taken by the tray, one bit per [`Action`].
-static ACTIONS: AtomicU8 = AtomicU8::new(0);
-
-/// The panel's clicks since the last call, in [`Action::ALL`] order.
+/// The panel's clicks since the last call, oldest first; a click repeated
+/// within one tick counts once (two on the speaker would cancel out).
 pub fn take_actions() -> Vec<Action> {
-    let bits = ACTIONS.swap(0, Ordering::SeqCst);
-    Action::ALL.into_iter().filter(|a| bits & a.bit() != 0).collect()
+    let taken = std::mem::take(&mut *ACTIONS.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut out: Vec<Action> = Vec::with_capacity(taken.len());
+    for a in taken {
+        if !out.contains(&a) {
+            out.push(a);
+        }
+    }
+    out
 }
 
 /// The reload glyph's size, points.
@@ -116,17 +116,18 @@ const GLYPH: NSRect = NSRect::new(NSPoint::new(W - ICON_INSET - ICON, 10.5), NSS
 /// The speaker's tooltips: what a click does, in the Overview switch's words.
 const CHIME_OFF_TIP: &str = "Stop the chime on this computer";
 const CHIME_ON_TIP: &str = "Play a chime on this computer when Claude needs you";
-/// The footer: the gap above its line, and its row's height and padding.
-const FOOT_GAP: f64 = 10.0;
+/// The footer: its row's height and padding.
 const FOOT_ROW: f64 = 26.0;
 const FOOT_PAD: f64 = 7.0;
+/// The gap under the body's last row.
+const BODY_END: f64 = 10.0;
 
 define_class!(
     /// A flipped view (y grows down, like the layout below), and its buttons'
     /// target. A click on the panel itself does nothing (nothing on it
     /// highlights like an item, so nothing should act like one). Buttons that
-    /// open the window or quit close the menu first; reload and the speaker
-    /// keep it open, to show what changed.
+    /// open the window or quit close the menu first; the rest keep it open,
+    /// to show what changed.
     #[unsafe(super(NSView))]
     #[name = "ClawdmeterMenuHeader"]
     struct HeaderView;
@@ -165,6 +166,32 @@ define_class!(
         #[unsafe(method(quit:))]
         fn quit(&self, _sender: Option<&AnyObject>) {
             self.ask(Action::Quit, true);
+        }
+
+        #[unsafe(method(deskHere:))]
+        fn desk_here(&self, _sender: Option<&AnyObject>) {
+            self.ask(Action::Desk("here"), false);
+        }
+
+        #[unsafe(method(deskPhone:))]
+        fn desk_phone(&self, _sender: Option<&AnyObject>) {
+            self.ask(Action::Desk("phone"), false);
+        }
+
+        #[unsafe(method(deskAway:))]
+        fn desk_away(&self, _sender: Option<&AnyObject>) {
+            self.ask(Action::Desk("away"), false);
+        }
+
+        #[unsafe(method(hide:))]
+        fn hide(&self, sender: Option<&AnyObject>) {
+            let Some(sender) = sender else { return };
+            // SAFETY: only the panel's Hide buttons (NSControls) send `hide:`.
+            let tag: isize = unsafe { msg_send![sender, tag] };
+            let episode = SHOWN_CHATS.lock().unwrap_or_else(|e| e.into_inner()).get(tag as usize).cloned();
+            if let Some(episode) = episode {
+                self.ask(Action::HideChat(episode), false);
+            }
         }
     }
 );
@@ -310,7 +337,7 @@ impl HeaderView {
     /// Queue `action` for the tray, closing the menu first when it opens
     /// the window or quits.
     fn ask(&self, action: Action, close: bool) {
-        ACTIONS.fetch_or(action.bit(), Ordering::SeqCst);
+        ACTIONS.lock().unwrap_or_else(|e| e.into_inner()).push(action);
         if close {
             // SAFETY: a plain getter; the item outlives this event.
             if let Some(menu) = self.enclosingMenuItem().and_then(|i| unsafe { i.menu() }) {
@@ -320,30 +347,33 @@ impl HeaderView {
     }
 }
 
-/// One meter's views, laid out like a device panel.
-struct MeterViews {
-    value: Retained<NSTextField>,
-    label: Retained<NSTextField>,
-    track: Retained<NSBox>,
-    fill: Retained<NSBox>,
-    /// The Fable strip: a box shaped like the fill (`fable_strip`) inside a
-    /// clipping view as wide as the overlay, as the Overview cuts it.
-    fable: Retained<NSView>,
-    fable_strip: Retained<NSBox>,
-    tick: Retained<NSBox>,
-    reset: Retained<NSTextField>,
+/// A Desk Status button: its lit background, its word, and the click.
+struct Segment {
+    word: &'static str,
+    back: Retained<NSBox>,
+    text: Retained<NSTextField>,
+    hit: Retained<NSButton>,
 }
 
-/// A weekly-only Codex plan's reset credits, laid out like the device's
-/// Resets card: "Resets expire", the count in a ticket pill, then a chip per
-/// held credit's expiry date (the soonest filled) or the line in their place.
-struct ResetViews {
+/// One chat card.
+struct ChatViews {
+    card: Retained<NSBox>,
+    badge: Retained<NSBox>,
+    initials: Retained<NSTextField>,
+    meta: Retained<NSTextField>,
     title: Retained<NSTextField>,
-    pill: Retained<NSBox>,
-    ticket: Retained<NSImageView>,
-    count: Retained<NSTextField>,
-    chips: [(Retained<NSBox>, Retained<NSTextField>); RESET_CHIPS],
-    note: Retained<NSTextField>,
+    hide_text: Retained<NSTextField>,
+    hide: Retained<NSButton>,
+}
+
+/// One account row.
+struct RowViews {
+    name: Retained<NSTextField>,
+    dot: Retained<NSBox>,
+    track: Retained<NSBox>,
+    fill: Retained<NSBox>,
+    tick: Retained<NSBox>,
+    value: Retained<NSTextField>,
 }
 
 /// The panel's two items (body and footer) and the views it updates.
@@ -354,13 +384,26 @@ pub struct MenuHeader {
     /// target is the body view).
     foot_item: Retained<NSMenuItem>,
     foot_view: Retained<HeaderView>,
+    status_dot: Retained<NSBox>,
     title: Retained<NSTextField>,
+    waiting: Retained<NSTextField>,
     detail: Retained<NSTextField>,
     age: Retained<NSTextField>,
     reload: Retained<HoverButton>,
     spinner: Retained<NSProgressIndicator>,
-    meters: [MeterViews; 2],
-    resets: ResetViews,
+    desk_head: Retained<NSTextField>,
+    desk_track: Retained<NSBox>,
+    segments: [Segment; 3],
+    desk_note: Retained<NSTextField>,
+    chats_line: Retained<NSBox>,
+    chats_head: Retained<NSTextField>,
+    chats: [ChatViews; CHAT_ROWS],
+    view_all_text: Retained<NSTextField>,
+    view_all: Retained<NSButton>,
+    usage_line: Retained<NSBox>,
+    usage_head: Retained<NSTextField>,
+    rows: [RowViews; ACCOUNT_ROWS],
+    no_rows: Retained<NSTextField>,
     line: Retained<NSBox>,
     open: Retained<NSButton>,
     update: Retained<HoverButton>,
@@ -387,13 +430,10 @@ fn label(mtm: MainThreadMarker, font: &NSFont, color: &NSColor) -> Retained<NSTe
     l
 }
 
-/// The width of `label`'s text in its font, without the field's padding.
-fn text_width(label: &NSTextField) -> f64 {
-    let text = label.attributedStringValue();
-    // SAFETY: NSAttributedString's `size` (AppKit's NSStringDrawing), called
-    // on the main thread like the rest of the panel.
-    let size: NSSize = unsafe { msg_send![&*text, size] };
-    size.width
+/// A label's width for its text, padding included, rounded up.
+fn fit_width(label: &NSTextField) -> f64 {
+    label.sizeToFit();
+    label.frame().size.width.ceil()
 }
 
 /// A borderless rounded rectangle filled with `color`.
@@ -407,43 +447,36 @@ fn bar(mtm: MainThreadMarker, radius: f64, color: &NSColor) -> Retained<NSBox> {
     b
 }
 
+/// An invisible button over a drawn control: it takes the clicks and draws
+/// nothing (the views under it are the look).
+fn hit(mtm: MainThreadMarker, target: &AnyObject, action: objc2::runtime::Sel) -> Retained<NSButton> {
+    // SAFETY: the target is the panel view, which holds the button (a
+    // control doesn't retain its target), and `action` is its method.
+    let b =
+        unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str(""), Some(target), Some(action), mtm) };
+    b.setBordered(false);
+    b.setTransparent(true);
+    b
+}
+
+/// A small caps section heading.
+fn heading(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
+    // SAFETY: AppKit's font weight constant, read on the main thread.
+    let medium = unsafe { NSFontWeightMedium };
+    let l = label(mtm, &NSFont::systemFontOfSize_weight(10.0, medium), &NSColor::secondaryLabelColor());
+    l.setStringValue(&NSString::from_str(text));
+    l
+}
+
 fn srgb(rgb: u32) -> Retained<NSColor> {
     let c = |shift: u32| f64::from((rgb >> shift) & 0xff) / 255.0;
     NSColor::colorWithSRGBRed_green_blue_alpha(c(16), c(8), c(0), 1.0)
 }
 
-/// A bar's fill in the Overview's colours (`overview::bar_fill`) for the
-/// view's appearance; `None`, a Codex account's neutral bar
-/// (`overview::codex_fill`).
-fn fill_color(tone: Option<Tone>, dark: bool) -> Retained<NSColor> {
+/// The update dot's amber, the Overview's, for the view's appearance.
+fn accent_color(dark: bool) -> Retained<NSColor> {
     let theme = if dark { Theme::dark() } else { Theme::light() };
-    let c = match tone {
-        Some(tone) => crate::ui::overview::bar_fill(&theme, tone),
-        None => crate::ui::overview::codex_fill(&theme),
-    };
-    rgba_color(c)
-}
-
-/// The Fable strip's colour, the Overview's (`overview::fable_color`), for
-/// the view's appearance.
-fn fable_color(dark: bool) -> Retained<NSColor> {
-    srgb(crate::ui::overview::fable_color(dark))
-}
-
-/// A view that clips its subviews to its frame. Views stopped clipping by
-/// default with the macOS 14 SDK, so it's asked for (the property is there
-/// from macOS 10.9).
-fn clip_view(mtm: MainThreadMarker) -> Retained<NSView> {
-    let v = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, 1.0, 1.0));
-    v.setClipsToBounds(true);
-    v
-}
-
-/// The theme's dim colour, opaque: the pace marker on a neutral (Codex)
-/// bar, as the device draws it in `TH_DIM`.
-fn dim_color(dark: bool) -> Retained<NSColor> {
-    let theme = if dark { Theme::dark() } else { Theme::light() };
-    rgba_color(theme.dim)
+    rgba_color(crate::ui::overview::bar_fill(&theme, Tone::Accent))
 }
 
 fn rgba_color(c: gpui::Rgba) -> Retained<NSColor> {
@@ -489,30 +522,6 @@ fn icon_image_at(name: &str, size: f64) -> Option<Retained<NSImage>> {
     Some(image)
 }
 
-/// The idle Clawd at 2x as an image `CLAWD_W` x `CLAWD_H` points: whole
-/// pixels per cell, as published (the art module's sprite).
-fn clawd_image() -> Option<Retained<NSImage>> {
-    let k = (CELL * 2.0) as usize;
-    let (w, h) = (IDLE_W * k, IDLE_H * k);
-    let mut rgba = vec![0u8; w * h * 4];
-    for r in 0..IDLE_H {
-        for c in 0..IDLE_W {
-            let v = idle_cell(c, r);
-            if v == 0 {
-                continue;
-            }
-            let rgb = cell_rgb(v);
-            for y in r * k..(r + 1) * k {
-                for x in c * k..(c + 1) * k {
-                    let i = (y * w + x) * 4;
-                    rgba[i..i + 4].copy_from_slice(&[(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 0xff]);
-                }
-            }
-        }
-    }
-    image_from_rgba(&rgba, w, h, NSSize::new(CLAWD_W, CLAWD_H))
-}
-
 /// The view's appearance is a dark one.
 fn is_dark(view: &NSView) -> bool {
     // SAFETY: AppKit's appearance name constants, read on the main thread.
@@ -528,6 +537,36 @@ pub fn ns_menu(menu: &tray_icon::menu::Menu) -> Retained<NSMenu> {
     // Menu's life; retaining it here only adds a reference.
     unsafe { Retained::retain(ptr) }.expect("muda menus have an NSMenu")
 }
+
+/// The menu bar glyph, 18 points at 2x, as straight RGBA for a template
+/// image: a plain screen outline, faded while the board is away
+/// (`connected` false), and a dot in its top-right corner while a chat waits
+/// (the dot never fades). AppKit tints a template for the menu bar.
+pub fn glyph_rgba(connected: bool, waiting: bool) -> Vec<u8> {
+    use resvg::{tiny_skia, usvg};
+    const PX: u32 = 36;
+    let outline = if connected { "1" } else { "0.4" };
+    let (cut, dot) = if waiting {
+        (r#"<circle cx="14.5" cy="3.5" r="4.6" fill="black"/>"#, r#"<circle cx="14.5" cy="3.5" r="3" fill="black"/>"#)
+    } else {
+        ("", "")
+    };
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{PX}" height="{PX}" viewBox="0 0 18 18"><defs><mask id="m"><rect width="18" height="18" fill="white"/>{cut}</mask></defs><rect x="2.25" y="3.25" width="13.5" height="12" rx="3" fill="none" stroke="black" stroke-width="1.5" opacity="{outline}" mask="url(#m)"/>{dot}</svg>"#
+    );
+    let mut rgba = vec![0u8; (PX * PX * 4) as usize];
+    let Ok(tree) = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default()) else { return rgba };
+    let Some(mut pixmap) = tiny_skia::Pixmap::new(PX, PX) else { return rgba };
+    resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+    // A template only uses the alpha (tiny-skia's colour is premultiplied).
+    for (out, p) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(pixmap.data().as_chunks::<4>().0) {
+        *out = [0, 0, 0, p[3]];
+    }
+    rgba
+}
+
+/// The glyph's side in pixels ([`glyph_rgba`]).
+pub const GLYPH_PX: u32 = 36;
 
 impl MenuHeader {
     /// Build the panel and put it in muda's `menu`: its body first, its
@@ -547,29 +586,24 @@ impl MenuHeader {
         let primary = NSColor::labelColor();
         let secondary = NSColor::secondaryLabelColor();
         let small = NSFont::monospacedDigitSystemFontOfSize_weight(11.0, regular);
+        let body = NSFont::systemFontOfSize_weight(13.0, regular);
+        let target: &AnyObject = &view;
 
-        if let Some(image) = clawd_image() {
-            let clawd = NSImageView::imageViewWithImage(&image, mtm);
-            clawd.setFrame(rect(PAD, 10.0, CLAWD_W, CLAWD_H));
-            view.addSubview(&clawd);
-        }
+        // The status line.
+        let status_dot = bar(mtm, 3.5, &secondary);
         let title = label(mtm, &NSFont::systemFontOfSize_weight(13.0, semibold), &primary);
-        // The title leaves the corner to the reload button.
-        title.setFrame(rect(TEXT_X, 10.0, W - ICON_INSET - ICON - (HIT - ICON) / 2.0 - 6.0 - TEXT_X, 17.0));
-        let detail = label(mtm, &NSFont::systemFontOfSize_weight(11.0, regular), &secondary);
-        // A long folder loses its middle, keeping the drive and the name.
+        let waiting = label(mtm, &body, &srgb(WAITING));
+        let detail = label(mtm, &small, &secondary);
         detail.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
         let age = label(mtm, &small, &secondary);
-        view.addSubview(&title);
-        view.addSubview(&detail);
-        view.addSubview(&age);
+        for v in [&*status_dot as &NSView, &title, &waiting, &detail, &age] {
+            view.addSubview(v);
+        }
 
         // The reload button and, while a check runs, a spinner in its place.
         let pad = (HIT - ICON) / 2.0;
-        let hit = rect(GLYPH.origin.x - pad, GLYPH.origin.y - pad, HIT, HIT);
-        let target: &AnyObject = &view;
         let reload = HoverButton::new(mtm, "refresh-cw", "Refresh usage", target, sel!(refresh:));
-        reload.setFrame(hit);
+        reload.setFrame(rect(GLYPH.origin.x - pad, GLYPH.origin.y - pad, HIT, HIT));
         let spinner = NSProgressIndicator::initWithFrame(NSProgressIndicator::alloc(mtm), GLYPH);
         spinner.setStyle(NSProgressIndicatorStyle::Spinning);
         spinner.setControlSize(NSControlSize::Small);
@@ -578,60 +612,89 @@ impl MenuHeader {
         view.addSubview(&reload);
         view.addSubview(&spinner);
 
-        let meter = || {
-            let m = MeterViews {
-                value: label(mtm, &NSFont::monospacedDigitSystemFontOfSize_weight(22.0, medium), &primary),
-                label: label(mtm, &NSFont::systemFontOfSize_weight(11.0, regular), &secondary),
-                track: bar(mtm, 3.0, &NSColor::quaternaryLabelColor()),
-                fill: bar(mtm, 3.0, &fill_color(Some(Tone::Ok), true)),
-                fable: clip_view(mtm),
-                fable_strip: bar(mtm, 3.0, &fable_color(true)),
-                tick: bar(mtm, 1.0, &primary),
-                reset: label(mtm, &small, &secondary),
+        // Desk Status: a track with three buttons, and the note.
+        let desk_head = heading(mtm, "DESK STATUS");
+        let desk_track = bar(mtm, 7.0, &NSColor::quaternaryLabelColor());
+        view.addSubview(&desk_head);
+        view.addSubview(&desk_track);
+        let segment = |word: &'static str, text: &str, action| {
+            let s = Segment {
+                word,
+                back: bar(mtm, 5.0, &srgb(desk_colors(word).0)),
+                text: label(mtm, &NSFont::systemFontOfSize_weight(12.0, medium), &secondary),
+                hit: hit(mtm, target, action),
             };
-            m.label.setAlignment(NSTextAlignment::Right);
-            m.fable.addSubview(&m.fable_strip);
-            for v in [&*m.value, &*m.label, &*m.reset] {
+            s.text.setStringValue(&NSString::from_str(text));
+            s.text.setAlignment(NSTextAlignment::Center);
+            view.addSubview(&s.back);
+            view.addSubview(&s.text);
+            view.addSubview(&s.hit);
+            s
+        };
+        let segments = [
+            segment("here", "Here", sel!(deskHere:)),
+            segment("phone", "Phone", sel!(deskPhone:)),
+            segment("away", "Away", sel!(deskAway:)),
+        ];
+        let desk_note = label(mtm, &NSFont::systemFontOfSize_weight(10.5, regular), &NSColor::tertiaryLabelColor());
+        view.addSubview(&desk_note);
+
+        // Waiting on you: up to two cards, then "View all N".
+        let chats_line = bar(mtm, 0.0, &NSColor::separatorColor());
+        let chats_head = heading(mtm, "WAITING ON YOU");
+        view.addSubview(&chats_line);
+        view.addSubview(&chats_head);
+        let orange = srgb(WAITING);
+        let chats = std::array::from_fn(|i| {
+            let c = ChatViews {
+                card: bar(mtm, 7.0, &orange.colorWithAlphaComponent(0.10)),
+                badge: bar(mtm, 5.0, &NSColor::tertiaryLabelColor()),
+                initials: label(mtm, &NSFont::systemFontOfSize_weight(10.0, semibold), &primary),
+                meta: label(mtm, &NSFont::systemFontOfSize_weight(10.5, regular), &secondary),
+                title: label(mtm, &body, &primary),
+                hide_text: label(mtm, &NSFont::systemFontOfSize_weight(11.0, regular), &secondary),
+                hide: hit(mtm, target, sel!(hide:)),
+            };
+            c.card.setBorderWidth(1.0);
+            c.card.setBorderColor(&orange.colorWithAlphaComponent(0.45));
+            c.initials.setAlignment(NSTextAlignment::Center);
+            c.hide_text.setStringValue(&NSString::from_str("Hide"));
+            c.hide_text.setAlignment(NSTextAlignment::Right);
+            c.hide.setTag(i as isize);
+            for v in [&*c.card as &NSView, &c.badge, &c.initials, &c.meta, &c.title, &c.hide_text, &c.hide] {
                 view.addSubview(v);
             }
-            // Bottom to top: the track, the fill, the Fable strip over it, and
-            // the pace marker over both.
-            view.addSubview(&m.track);
-            view.addSubview(&m.fill);
-            view.addSubview(&m.fable);
-            view.addSubview(&m.tick);
-            m
-        };
-        let meters = [meter(), meter()];
+            c
+        });
+        let view_all_text = label(mtm, &NSFont::systemFontOfSize_weight(11.5, regular), &secondary);
+        let view_all = hit(mtm, target, sel!(open:));
+        view.addSubview(&view_all_text);
+        view.addSubview(&view_all);
 
-        // The Resets block, in the second meter's place.
-        let chip_text = NSFont::monospacedDigitSystemFontOfSize_weight(11.0, medium);
-        let ticket = NSImageView::new(mtm);
-        if let Some(image) = icon_image_at("ticket", TICKET) {
-            ticket.setImage(Some(&image));
-        }
-        let resets = ResetViews {
-            title: label(mtm, &NSFont::systemFontOfSize_weight(13.0, medium), &primary),
-            pill: bar(mtm, RESETS_HEAD_H / 2.0, &NSColor::quaternaryLabelColor()),
-            ticket,
-            count: label(mtm, &chip_text, &primary),
-            chips: std::array::from_fn(|_| {
-                let text = label(mtm, &chip_text, &primary);
-                text.setAlignment(NSTextAlignment::Center);
-                (bar(mtm, CHIP_H / 2.0, &NSColor::quaternaryLabelColor()), text)
-            }),
-            note: label(mtm, &small, &secondary),
-        };
-        resets.title.setStringValue(&NSString::from_str("Resets expire"));
-        view.addSubview(&resets.title);
-        view.addSubview(&resets.pill);
-        view.addSubview(&resets.ticket);
-        view.addSubview(&resets.count);
-        for (chip, text) in &resets.chips {
-            view.addSubview(chip);
-            view.addSubview(text);
-        }
-        view.addSubview(&resets.note);
+        // Usage: a compact row per account.
+        let usage_line = bar(mtm, 0.0, &NSColor::separatorColor());
+        let usage_head = heading(mtm, "USAGE");
+        view.addSubview(&usage_line);
+        view.addSubview(&usage_head);
+        let rows = std::array::from_fn(|_| {
+            let r = RowViews {
+                name: label(mtm, &body, &primary),
+                dot: bar(mtm, 2.5, &srgb(WAITING)),
+                track: bar(mtm, BAR_H / 2.0, &NSColor::quaternaryLabelColor()),
+                fill: bar(mtm, BAR_H / 2.0, &srgb(BAR_FILL)),
+                tick: bar(mtm, 1.0, &srgb(PACE_TICK)),
+                value: label(mtm, &NSFont::monospacedDigitSystemFontOfSize_weight(13.0, regular), &primary),
+            };
+            r.value.setAlignment(NSTextAlignment::Right);
+            // Bottom to top: the track, the fill, the tick over both.
+            for v in [&*r.name as &NSView, &r.dot, &r.track, &r.fill, &r.tick, &r.value] {
+                view.addSubview(v);
+            }
+            r
+        });
+        let no_rows = label(mtm, &small, &secondary);
+        no_rows.setStringValue(&NSString::from_str("No accounts yet"));
+        view.addSubview(&no_rows);
 
         // The footer: a line, Open Clawdmeter, and the icons on the right.
         let line = bar(mtm, 0.0, &NSColor::separatorColor());
@@ -648,7 +711,7 @@ impl MenuHeader {
         open.setControlSize(NSControlSize::Regular);
         open.sizeToFit();
         let update = HoverButton::new(mtm, "arrow-down-to-line", "Update", target, sel!(update:));
-        let update_dot = bar(mtm, 3.0, &fill_color(Some(Tone::Accent), true));
+        let update_dot = bar(mtm, 3.0, &accent_color(true));
         let chime = HoverButton::new(mtm, "volume-2", CHIME_OFF_TIP, target, sel!(chime:));
         let chime_icons = [("volume-2", CHIME_OFF_TIP), ("volume-x", CHIME_ON_TIP)].map(|(icon, label)| {
             let image = icon_image(icon);
@@ -678,13 +741,26 @@ impl MenuHeader {
             view,
             foot_item,
             foot_view,
+            status_dot,
             title,
+            waiting,
             detail,
             age,
             reload,
             spinner,
-            meters,
-            resets,
+            desk_head,
+            desk_track,
+            segments,
+            desk_note,
+            chats_line,
+            chats_head,
+            chats,
+            view_all_text,
+            view_all,
+            usage_line,
+            usage_head,
+            rows,
+            no_rows,
             line,
             open,
             update,
@@ -703,93 +779,13 @@ impl MenuHeader {
         if self.shown.as_ref().is_some_and(|(s, d)| s == h && *d == dark) {
             return;
         }
-        self.title.setStringValue(&NSString::from_str(h.title));
-        let checking = h.refresh == RefreshState::Checking;
-        let was_checking = self.shown.as_ref().is_some_and(|(s, _)| s.refresh == RefreshState::Checking);
-        let ready = h.refresh == RefreshState::Ready;
-        self.reload.setHidden(checking);
-        self.reload.setEnabled(ready);
-        self.reload.tint();
-        self.reload.setToolTip(Some(&NSString::from_str(&h.refresh_tip())));
-        // SAFETY: the sender is only reported to observers; none is valid.
-        if checking && !was_checking {
-            unsafe { self.spinner.startAnimation(None) };
-        } else if !checking && was_checking {
-            unsafe { self.spinner.stopAnimation(None) };
-        }
-        // "~/.claude · updated 6 min ago", as the Overview writes it: the age
-        // follows the folder and keeps its width; a long folder gives up its
-        // middle to make room.
-        let text_w = W - TEXT_X - PAD;
-        let age = h.age.as_deref().map(|a| format!("· {a}"));
-        self.age.setStringValue(&NSString::from_str(age.as_deref().unwrap_or("")));
-        self.age.sizeToFit();
-        let age_w = if age.is_some() { self.age.frame().size.width.ceil() } else { 0.0 };
-        self.detail.setStringValue(&NSString::from_str(&h.detail));
-        self.detail.sizeToFit();
-        // The labels' own padding makes the gap one space wide.
-        let room = if age.is_some() { text_w - age_w } else { text_w };
-        let detail_w = self.detail.frame().size.width.ceil().min(room);
-        self.detail.setFrame(rect(TEXT_X, 29.0, detail_w, 14.0));
-        self.age.setFrame(rect(TEXT_X + detail_w, 29.0, age_w, 14.0));
-        self.age.setHidden(age.is_none());
-        let bar_w = W - 2.0 * PAD;
-        for (i, m) in self.meters.iter().enumerate() {
-            let Some(data) = h.meters.get(i) else {
-                for v in [&**m.value, &**m.label, &**m.reset, &**m.track, &**m.fill, &**m.tick] {
-                    v.setHidden(true);
-                }
-                m.fable.setHidden(true);
-                continue;
-            };
-            let y = METERS_Y + i as f64 * (METER_H + METER_GAP);
-            m.value.setStringValue(&NSString::from_str(&data.value));
-            m.value.setFrame(rect(PAD, y, 140.0, 28.0));
-            m.label.setStringValue(&NSString::from_str(data.label));
-            m.label.setFrame(rect(W - PAD - 120.0, y + 9.0, 120.0, 14.0));
-            m.track.setFrame(rect(PAD, y + 31.0, bar_w, 6.0));
-            // A sliver of fill under 1 % still reads as "some", as the device's does.
-            let fill_w = if data.frac > 0.0 { (bar_w * data.frac).max(6.0) } else { 0.0 };
-            m.fill.setFrame(rect(PAD, y + 31.0, fill_w, 6.0));
-            m.fill.setFillColor(&fill_color(data.fill, dark));
-            m.fill.setHidden(fill_w == 0.0);
-            // Fable's share of the week, as the Overview draws it: the fill's
-            // shape cut to the strip's width (`Meter::fable_width`), so its
-            // left end is the fill's rounded end and its right end straight;
-            // where it reaches the fill's end, the fill itself.
-            match data.fable_width(bar_w, fill_w) {
-                Some(w) => {
-                    m.fable.setFrame(rect(PAD, y + 31.0, w, 6.0));
-                    m.fable_strip.setFrame(rect(0.0, 0.0, fill_w, 6.0));
-                    m.fable_strip.setFillColor(&fable_color(dark));
-                    m.fable.setHidden(false);
-                }
-                None => m.fable.setHidden(true),
-            }
-            // On a neutral (Codex) bar the marker is the opaque dim colour so
-            // it shows on the fill, as the device's does.
-            let tick = if data.fill.is_some() { NSColor::labelColor() } else { dim_color(dark) };
-            m.tick.setFillColor(&tick);
-            match data.pace {
-                Some(p) => {
-                    m.tick.setFrame(rect(PAD + (bar_w * p - 1.0).clamp(0.0, bar_w - 2.0), y + 29.0, 2.0, 10.0));
-                    m.tick.setHidden(false);
-                }
-                None => m.tick.setHidden(true),
-            }
-            m.reset.setStringValue(&NSString::from_str(&data.reset));
-            m.reset.setFrame(rect(PAD, y + 41.0, bar_w, 14.0));
-            for v in [&**m.value, &**m.label, &**m.reset, &**m.track] {
-                v.setHidden(false);
-            }
-        }
-        // A weekly-only Codex plan's resets take the second meter's place:
-        // they only come with its one meter (`StatusSnapshot::shown_resets`).
-        debug_assert!(h.resets.is_none() || h.meters.len() == 1, "resets beside {} meters", h.meters.len());
-        self.layout_resets(h.resets.as_ref(), METERS_Y + METER_H + METER_GAP, dark);
-        let n = if h.resets.is_some() { 2.0 } else { h.meters.len().min(2) as f64 };
-        let meters_end = METERS_Y + n * METER_H + (n - 1.0).max(0.0) * METER_GAP;
-        let height = meters_end + FOOT_GAP;
+        *SHOWN_CHATS.lock().unwrap_or_else(|e| e.into_inner()) =
+            h.chats.iter().take(CHAT_ROWS).map(|c| c.episode.clone()).collect();
+        let mut y = self.layout_status(h);
+        y = self.layout_desk(h, y);
+        y = self.layout_chats(h, y);
+        y = self.layout_rows(h, y);
+        let height = y + BODY_END;
         let foot_height = self.layout_footer(h, 0.0, dark);
         for (item, view, h) in [(&self.item, &self.view, height), (&self.foot_item, &self.foot_view, foot_height)] {
             if (view.frame().size.height - h).abs() > 0.5 {
@@ -803,79 +799,192 @@ impl MenuHeader {
         self.shown = Some((h.clone(), dark));
     }
 
-    /// Lay out the Resets block from `y` (a meter's top), or hide it.
-    fn layout_resets(&self, resets: Option<&Resets>, y: f64, dark: bool) {
-        let r = &self.resets;
-        let Some(data) = resets else {
-            for v in [&**r.title, &**r.pill, &**r.ticket, &**r.count, &**r.note] {
-                v.setHidden(true);
-            }
-            for (chip, text) in &r.chips {
-                chip.setHidden(true);
-                text.setHidden(true);
-            }
-            return;
-        };
-        let bar_w = W - 2.0 * PAD;
-        // The header: the title, and the count in a pill at the right edge,
-        // its ticket dim with none held, as the device draws it.
-        r.title.setFrame(rect(PAD, y + 1.0, 160.0, 17.0));
-        r.count.setStringValue(&NSString::from_str(&data.held.to_string()));
-        r.count.sizeToFit();
-        let count_w = r.count.frame().size.width.ceil();
-        let pill_w = 8.0 + TICKET + 4.0 + count_w + 6.0;
-        let pill_x = W - PAD - pill_w;
-        r.pill.setFrame(rect(pill_x, y, pill_w, RESETS_HEAD_H));
-        r.ticket.setFrame(rect(pill_x + 8.0, y + (RESETS_HEAD_H - TICKET) / 2.0, TICKET, TICKET));
-        r.count.setFrame(rect(pill_x + 8.0 + TICKET + 4.0, y + 3.0, count_w, 14.0));
-        let fg = if data.held == 0 { NSColor::secondaryLabelColor() } else { NSColor::labelColor() };
-        r.ticket.setContentTintColor(Some(&fg));
-        r.count.setTextColor(Some(&fg));
-        for v in [&**r.title, &**r.pill, &**r.ticket, &**r.count] {
-            v.setHidden(false);
+    /// The status line and the board line under it; where the next block
+    /// starts.
+    fn layout_status(&self, h: &Header) -> f64 {
+        let dot = if h.connected { srgb(0x788c5d) } else { NSColor::tertiaryLabelColor() };
+        self.status_dot.setFillColor(&dot);
+        self.status_dot.setFrame(rect(PAD, 15.0, 7.0, 7.0));
+        // The title, then " · N chats waiting" in orange, both left of the
+        // reload button; the title gives way first.
+        let room = GLYPH.origin.x - (HIT - ICON) / 2.0 - 6.0 - (PAD + 11.0);
+        self.title.setStringValue(&NSString::from_str(h.title));
+        let waiting = h.waiting_text();
+        self.waiting.setStringValue(&NSString::from_str(waiting.as_deref().unwrap_or("")));
+        let waiting_w = if waiting.is_some() { fit_width(&self.waiting).min(room / 2.0) } else { 0.0 };
+        let title_w = fit_width(&self.title).min(room - waiting_w);
+        self.title.setFrame(rect(PAD + 11.0, 10.0, title_w, 17.0));
+        self.waiting.setFrame(rect(PAD + 11.0 + title_w - 4.0, 10.0, waiting_w, 17.0));
+        self.waiting.setHidden(waiting.is_none());
+
+        let checking = h.refresh == RefreshState::Checking;
+        let was_checking = self.shown.as_ref().is_some_and(|(s, _)| s.refresh == RefreshState::Checking);
+        self.reload.setHidden(checking);
+        self.reload.setEnabled(h.refresh == RefreshState::Ready);
+        self.reload.tint();
+        self.reload.setToolTip(Some(&NSString::from_str(&h.refresh_tip())));
+        // SAFETY: the sender is only reported to observers; none is valid.
+        if checking && !was_checking {
+            unsafe { self.spinner.startAnimation(None) };
+        } else if !checking && was_checking {
+            unsafe { self.spinner.stopAnimation(None) };
         }
-        // The row: equal chips across the panel, the soonest filled like a
-        // Codex bar; or the line in their place.
-        let row_y = y + RESETS_HEAD_H + 7.0;
-        let chip_w = (bar_w - (RESET_CHIPS - 1) as f64 * CHIP_GAP) / RESET_CHIPS as f64;
-        let more = (data.chips.more > 0).then(|| format!("+{} more", data.chips.more));
-        let cells: Vec<&str> = data.chips.dates.iter().map(String::as_str).chain(more.as_deref()).collect();
-        let theme = if dark { Theme::dark() } else { Theme::light() };
-        for (i, (chip, text)) in r.chips.iter().enumerate() {
-            let Some(cell) = cells.get(i) else {
-                chip.setHidden(true);
-                text.setHidden(true);
+
+        // "AMOLED 2.16 · updated 1 min ago": the age keeps its width; a long
+        // detail gives up its middle to make room.
+        let text_w = W - 2.0 * PAD;
+        let age = h.age.as_deref().map(|a| format!("· {a}"));
+        self.age.setStringValue(&NSString::from_str(age.as_deref().unwrap_or("")));
+        let age_w = if age.is_some() { fit_width(&self.age) } else { 0.0 };
+        self.detail.setStringValue(&NSString::from_str(&h.detail));
+        let detail_w = fit_width(&self.detail).min(text_w - age_w);
+        self.detail.setFrame(rect(PAD, 29.0, detail_w, 14.0));
+        self.age.setFrame(rect(PAD + detail_w, 29.0, age_w, 14.0));
+        self.age.setHidden(age.is_none());
+        52.0
+    }
+
+    /// Desk Status from `y`; where the next block starts.
+    fn layout_desk(&self, h: &Header, y: f64) -> f64 {
+        self.desk_head.setFrame(rect(PAD, y, W - 2.0 * PAD, HEAD_H));
+        let top = y + HEAD_H + HEAD_GAP;
+        let track_h = SEG_H + 2.0 * SEG_INSET;
+        self.desk_track.setFrame(rect(PAD, top, 3.0 * SEG_W + 2.0 * SEG_INSET, track_h));
+        let current = h.desk.current.as_deref();
+        for (i, s) in self.segments.iter().enumerate() {
+            let x = PAD + SEG_INSET + i as f64 * SEG_W;
+            let on = current == Some(s.word);
+            let (fill, ink) = desk_colors(s.word);
+            s.back.setFrame(rect(x, top + SEG_INSET, SEG_W, SEG_H));
+            s.back.setFillColor(&srgb(fill).colorWithAlphaComponent(if h.desk.pending { 0.55 } else { 1.0 }));
+            s.back.setHidden(!on);
+            s.text.setFrame(rect(x, top + SEG_INSET + 4.0, SEG_W, 15.0));
+            let color = if on {
+                srgb(ink)
+            } else if current.is_some() {
+                NSColor::secondaryLabelColor()
+            } else {
+                NSColor::tertiaryLabelColor()
+            };
+            s.text.setTextColor(Some(&color));
+            s.hit.setFrame(rect(x, top + SEG_INSET, SEG_W, SEG_H));
+            // The lit one, an unconfirmed press, or no server: nothing to do.
+            s.hit.setEnabled(current.is_some() && !on && !h.desk.pending);
+        }
+        let note_y = top + track_h + 5.0;
+        self.desk_note.setStringValue(&NSString::from_str(h.desk.note));
+        self.desk_note.setFrame(rect(PAD, note_y, W - 2.0 * PAD, 14.0));
+        note_y + 14.0 + 8.0
+    }
+
+    /// The waiting chats from `y`, or nothing; where the next block starts.
+    fn layout_chats(&self, h: &Header, y: f64) -> f64 {
+        let any = !h.chats.is_empty();
+        self.chats_line.setHidden(!any);
+        self.chats_head.setHidden(!any);
+        let mut y = y;
+        if any {
+            self.chats_line.setFrame(rect(PAD, y, W - 2.0 * PAD, 1.0));
+            y += 8.0;
+            self.chats_head.setFrame(rect(PAD, y, W - 2.0 * PAD, HEAD_H));
+            y += HEAD_H + HEAD_GAP;
+        }
+        let card_w = W - 2.0 * PAD + 4.0;
+        for (i, c) in self.chats.iter().enumerate() {
+            let Some(data) = h.chats.get(i) else {
+                for v in [&*c.card as &NSView, &c.badge, &c.initials, &c.meta, &c.title, &c.hide_text, &c.hide] {
+                    v.setHidden(true);
+                }
                 continue;
             };
-            let x = PAD + i as f64 * (chip_w + CHIP_GAP);
-            chip.setFrame(rect(x, row_y, chip_w, CHIP_H));
-            let soonest = i == 0 && !data.chips.dates.is_empty();
-            let is_more = more.is_some() && i == cells.len() - 1;
-            text.setStringValue(&NSString::from_str(cell));
-            // "+N more" shortens to "+N" where it doesn't fit, as on the device.
-            if is_more && text_width(text) > chip_w - 2.0 * CHIP_TEXT_INSET {
-                text.setStringValue(&NSString::from_str(&format!("+{}", data.chips.more)));
+            let x = PAD - 2.0;
+            c.card.setFrame(rect(x, y, card_w, CARD_H));
+            c.badge.setFrame(rect(x + 7.0, y + (CARD_H - BADGE) / 2.0, BADGE, BADGE));
+            c.initials.setStringValue(&NSString::from_str(&data.initials));
+            c.initials.setFrame(rect(x + 3.0, y + (CARD_H - 13.0) / 2.0, BADGE + 8.0, 13.0));
+            let text_x = x + 7.0 + BADGE + 9.0;
+            let hide_w = 40.0;
+            let text_w = card_w - (text_x - x) - hide_w - 6.0;
+            c.meta.setStringValue(&NSString::from_str(&data.meta));
+            c.meta.setFrame(rect(text_x, y + 6.0, text_w, 13.0));
+            c.title.setStringValue(&NSString::from_str(&data.title));
+            c.title.setFrame(rect(text_x, y + 21.0, text_w, 17.0));
+            c.hide_text.setFrame(rect(x + card_w - hide_w - 10.0, y + (CARD_H - 14.0) / 2.0, hide_w, 14.0));
+            c.hide.setFrame(rect(x + card_w - hide_w - 14.0, y, hide_w + 14.0, CARD_H));
+            for v in [&*c.card as &NSView, &c.badge, &c.initials, &c.meta, &c.title, &c.hide_text, &c.hide] {
+                v.setHidden(false);
             }
-            text.setFrame(rect(x, row_y + (CHIP_H - 14.0) / 2.0, chip_w, 14.0));
-            if soonest {
-                chip.setFillColor(&fill_color(None, dark));
-                text.setTextColor(Some(&rgba_color(theme.panel)));
-            } else {
-                chip.setFillColor(&NSColor::quaternaryLabelColor());
-                let color = if is_more { NSColor::secondaryLabelColor() } else { NSColor::labelColor() };
-                text.setTextColor(Some(&color));
-            }
-            chip.setHidden(false);
-            text.setHidden(false);
+            y += CARD_H + CARD_GAP;
         }
-        match data.chips.note {
-            Some(note) => {
-                r.note.setStringValue(&NSString::from_str(note));
-                r.note.setFrame(rect(PAD, row_y + (CHIP_H - 14.0) / 2.0, bar_w, 14.0));
-                r.note.setHidden(false);
+        match h.view_all() {
+            Some(text) => {
+                self.view_all_text.setStringValue(&NSString::from_str(&text));
+                let w = fit_width(&self.view_all_text);
+                self.view_all_text.setFrame(rect(PAD, y + 2.0, w, 15.0));
+                self.view_all.setFrame(rect(PAD, y, w, 19.0));
+                self.view_all_text.setHidden(false);
+                self.view_all.setHidden(false);
+                y += 19.0 + 6.0;
             }
-            None => r.note.setHidden(true),
+            None => {
+                self.view_all_text.setHidden(true);
+                self.view_all.setHidden(true);
+                if any {
+                    y += 2.0;
+                }
+            }
         }
+        y
+    }
+
+    /// The account rows from `y`; their bottom.
+    fn layout_rows(&self, h: &Header, y: f64) -> f64 {
+        self.usage_line.setFrame(rect(PAD, y, W - 2.0 * PAD, 1.0));
+        let mut y = y + 8.0;
+        self.usage_head.setFrame(rect(PAD, y, W - 2.0 * PAD, HEAD_H));
+        y += HEAD_H + HEAD_GAP;
+        let bar_x = PAD + NAME_W + 8.0;
+        let bar_w = W - PAD - VALUE_W - 8.0 - bar_x;
+        for (i, r) in self.rows.iter().enumerate() {
+            let Some(data) = h.rows.get(i) else {
+                for v in [&*r.name as &NSView, &r.dot, &r.track, &r.fill, &r.tick, &r.value] {
+                    v.setHidden(true);
+                }
+                continue;
+            };
+            let mid = y + ROW_H / 2.0;
+            r.name.setStringValue(&NSString::from_str(&data.label));
+            let name_w = fit_width(&r.name).min(NAME_W - if data.in_use { 9.0 } else { 0.0 });
+            r.name.setFrame(rect(PAD, mid - 8.5, name_w, 17.0));
+            r.dot.setFrame(rect(PAD + name_w + 2.0, mid - 2.5, 5.0, 5.0));
+            r.dot.setHidden(!data.in_use);
+            r.track.setFrame(rect(bar_x, mid - BAR_H / 2.0, bar_w, BAR_H));
+            // A sliver under 1 % still reads as "some", as on the board.
+            let fill_w = if data.frac > 0.0 { (bar_w * data.frac).max(BAR_H) } else { 0.0 };
+            r.fill.setFrame(rect(bar_x, mid - BAR_H / 2.0, fill_w, BAR_H));
+            r.fill.setHidden(fill_w == 0.0);
+            match data.tick {
+                Some(t) => {
+                    r.tick.setFrame(rect(bar_x + (bar_w * t - 1.0).clamp(0.0, bar_w - 2.0), mid - 5.5, 2.0, 11.0));
+                    r.tick.setHidden(false);
+                }
+                None => r.tick.setHidden(true),
+            }
+            r.value.setStringValue(&NSString::from_str(&data.value));
+            r.value.setFrame(rect(W - PAD - VALUE_W, mid - 8.5, VALUE_W, 17.0));
+            let ink = if data.stale { NSColor::tertiaryLabelColor() } else { NSColor::labelColor() };
+            r.value.setTextColor(Some(&ink));
+            for v in [&*r.name as &NSView, &r.track, &r.value] {
+                v.setHidden(false);
+            }
+            y += ROW_H;
+        }
+        self.no_rows.setHidden(!h.rows.is_empty());
+        if h.rows.is_empty() {
+            self.no_rows.setFrame(rect(PAD, y, W - 2.0 * PAD, 14.0));
+            y += 14.0;
+        }
+        y
     }
 
     /// Lay out the footer from `top` (its line); its bottom.
@@ -916,7 +1025,7 @@ impl MenuHeader {
             let f = self.update.frame();
             let glyph_right = f.origin.x + pad + ICON;
             self.update_dot.setFrame(rect(glyph_right - 3.0, f.origin.y + pad - 3.0, 6.0, 6.0));
-            self.update_dot.setFillColor(&fill_color(Some(Tone::Accent), dark));
+            self.update_dot.setFillColor(&accent_color(dark));
         }
         self.update_dot.setHidden(h.update.is_none());
         row + FOOT_ROW + FOOT_PAD

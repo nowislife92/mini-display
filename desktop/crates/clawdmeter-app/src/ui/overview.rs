@@ -277,8 +277,7 @@ fn fable_frac(fable_pct: Option<u32>) -> Option<f32> {
 /// The overlay's width (0..1 of the bar) on a weekly fill at `week_pct`, and
 /// whether it reaches the fill's end. It never runs past the fill, and runs
 /// to its end by the device's rule ([`fable_reaches_week`]: within 1.5
-/// points of it, since Fable usage is part of the week's). The macOS tray
-/// panel's Weekly meter draws the same strip (`tray::header::Meter::fable`).
+/// points of it, since Fable usage is part of the week's).
 pub fn fable_extent(fable_pct: Option<u32>, week_pct: u32) -> Option<(f32, bool)> {
     let f = fable_frac(fable_pct)?;
     let fable_pct = fable_pct?;
@@ -374,8 +373,7 @@ fn meter_in(
 /// What the Resets card lists in `cells` chips: each held credit's expiry
 /// date ("Nov 27", local time, as the device shows `rx`), soonest first;
 /// how many held credits have no chip of their own ("+N more", in the last
-/// cell); or, with none to list, the line in their place. The macOS tray
-/// panel lists them the same way (`tray::header::Resets`).
+/// cell); or, with none to list, the line in their place.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResetChips {
     /// The dates that get a chip, soonest first.
@@ -784,9 +782,10 @@ impl Render for OverviewView {
     }
 }
 
-/// The board's salmon bar fill and pace tick (CodexBar style).
-const BAR_FILL: u32 = 0xC87D62;
-const PACE_TICK: u32 = 0xF94B4A;
+/// The board's salmon bar fill (CodexBar style).
+pub const BAR_FILL: u32 = 0xC87D62;
+/// The board's pace tick.
+pub const PACE_TICK: u32 = 0xF94B4A;
 /// Desk Status colours: fill, text.
 pub fn desk_colors(word: &str) -> (u32, u32) {
     match word {
