@@ -173,6 +173,28 @@ Mockups (Mac app: `macapp.html`, `menu-normal.html`, `menu-waiting.html`, `menub
 
 ## Decided with the owner
 
+- Header clock: **Sans** (Styrene '8:24' with a smaller 'PM').
+- Bars, board and Mac app: CodexBar style.
+  - Fill #C87D62 on a dark track.
+  - A red pace tick #F94B4A at the expected-by-now share of the window,
+    3 px wide with dark gaps.
+  - **No Fable bar or strip.**
+  - Line under each account: `Resets 1d 14h / out in 12h`, `limit
+    reached`, or `on pace`. The runs-out estimate comes from that account's
+    weekly use so far: `rate = used / elapsed`, `out in = (100 - used) /
+    rate`, and `on pace` when that lands after the reset.
+- Corner Clawd in the 64 px header draws at the small cell size (about 2/3),
+  so every corner act (jump 30 cells, wave 21 cells) fits without clipping.
+- Buttons (2.16: Left, PWR, Right):
+  - **Left**: a new action, *cycle Desk Status*. Here → Phone → Away; the
+    board sends a TX request and the app POSTs /set (PM chat told).
+  - **Right**: a new action, *hide or night clock*. With chats waiting, it
+    hides them (like a tap). Otherwise it toggles the night clock manually.
+  - **PWR**: brightness, per mode. The night clock and the normal screen
+    each keep their own level in NVS. Pressing cycles the current mode's
+    level. The night clock gets extra-dim levels below today's lowest (64)
+    and defaults to the dimmest. Holding 3 s still clears pairing.
+
 - Night clock: **Sans** style (Styrene digits, short date in capitals), **quiet signals on**.
 - Desk Status switching from the app: **same as the page**, PM-chat message included, with a note in the app.
 - Build: **all at once**; flash and install once at the end.
