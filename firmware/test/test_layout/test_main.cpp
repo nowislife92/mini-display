@@ -270,7 +270,7 @@ static void check_v2() {
     check_on_glass("v2 night clock", night);
     const int pair_h = line_h(L.v2_night_font) + line_h(L.v2_ampm_font);
     const int top = L.v2_night_y, bottom = top + pair_h;
-    if (abs(top - (P->h - bottom)) > 40) fail("v2 night pair centred", night);
+    if (abs(top - (P->h - bottom)) > 1) fail("v2 night pair centred", night);
     if (text_w(L.v2_ampm_font, "Wednesday, September 30") > P->w - 16) fail("v2 night date", night);
 }
 
@@ -443,7 +443,11 @@ static void test_v2_480x480(void) {
     const int am = layout_text_width(L.v2_ampm_font, "AM"), pm = layout_text_width(L.v2_ampm_font, "PM");
     const int end = L.v2_clock_x + v2_widest_hm(L.v2_clock_font) + 8 + (am > pm ? am : pm);
     TEST_ASSERT_LESS_OR_EQUAL_INT(L.v2_pill_box.x - 8, end);
-    TEST_ASSERT_GREATER_OR_EQUAL_INT(layout_text_width(L.v2_pill_font, "PHONE"), L.v2_pill_box.w);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(layout_text_width(L.v2_pill_font, "PHONE") + 28, L.v2_pill_box.w);
+    // The mockup's 14 px sides and the pill 16 px from the right edge.
+    TEST_ASSERT_EQUAL_INT16(14, L.v2_row[0].x);
+    TEST_ASSERT_EQUAL_INT16(452, L.v2_row[0].w);
+    TEST_ASSERT_EQUAL_INT16(480 - 16, L.v2_pill_box.x + L.v2_pill_box.w);
 }
 
 static void test_v2_not_on_round_or_row(void) {

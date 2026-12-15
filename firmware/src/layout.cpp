@@ -668,23 +668,23 @@ static int16_t widest_hm(const lv_font_t* f) {
 static void fit_v2(Layout& L, bool round) {
     L.v2 = false;
     if (round || L.w != 480 || L.h != 480 || L.card[1].y == L.card[0].y) return;
-    const int16_t X = 8, W = 464, TOP = 72, BOTTOM = 476, HEADER = 64;
+    const int16_t X = 14, W = 452, TOP = 72, BOTTOM = 476, HEADER = 64;
     const lv_font_t *clock = &font_styrene_48, *ampm = &font_styrene_24, *pillf = &font_mono_24;
     const lv_font_t *title = &font_styrene_44, *sub = &font_styrene_20, *night = &font_styrene_132;
 
     // Header: corner Clawd at cell 2 (48 x 60 with its jump), clock, pill.
-    const LayoutRect clawd = { 12, 4, 48, 60 };
+    const LayoutRect clawd = { X, 4, 48, 60 };
     const int32_t hm = widest_hm(clock);
     const int32_t am = layout_text_width(ampm, "AM"), pm = layout_text_width(ampm, "PM");
     const int16_t clock_x = (int16_t)(clawd.x + clawd.w + 14);
     const int32_t clock_end = clock_x + hm + 8 + (am > pm ? am : pm);
-    static const char* const pill_words[] = { "DESK", "PHONE" };
-    const int16_t pill_w = (int16_t)(widest(pillf, pill_words, 2) + 28);
+    static const char* const pill_words[] = { "HERE", "PHONE", "AWAY" };
+    const int16_t pill_w = (int16_t)(widest(pillf, pill_words, 3) + 28);
     const int16_t pill_h = (int16_t)(line_h(pillf) + 8);
-    const LayoutRect pill = { (int16_t)(L.w - 12 - pill_w), (int16_t)((HEADER - pill_h) / 2), pill_w, pill_h };
+    const LayoutRect pill = { (int16_t)(L.w - 16 - pill_w), (int16_t)((HEADER - pill_h) / 2), pill_w, pill_h };
     if (line_h(clock) > HEADER || pill_h > HEADER || clock_end > pill.x - 8) return;
 
-    // Chat card text: title over the project line, beside the 36 px icon.
+    // Chat card text: the project line over the title, beside the 36 px icon.
     const int16_t card_text = (int16_t)(line_h(title) + line_h(sub));
     if (card_text > 92 || card_text + 8 > 95) return;
 
