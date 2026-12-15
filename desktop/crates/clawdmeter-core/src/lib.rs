@@ -32,6 +32,7 @@ pub mod buttons;
 pub mod cadence;
 pub mod codex;
 pub mod config;
+pub mod desk;
 pub mod engine;
 pub mod events;
 pub mod keep_awake;
