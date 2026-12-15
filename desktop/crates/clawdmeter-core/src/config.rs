@@ -773,6 +773,75 @@ pub struct Settings {
     /// Whether the device shows every account as a card (`all`, sent as the
     /// account list to firmware that takes it) or one at a time (`one`).
     pub device_layout: DeviceLayout,
+    /// The accounts' order on the device and in the app (`account_order`,
+    /// folders). Presentation only: picking the shown account doesn't read
+    /// it. Folders not listed follow in their usual order.
+    pub account_order: Vec<PathBuf>,
+    /// Board v2's night clock while the computer is locked (`night_clock`).
+    pub night_clock: bool,
+    /// Its look (`night_style`).
+    pub night_style: NightStyle,
+    /// Its quiet signals: Desk Status and waiting chats (`night_signals`).
+    pub night_signals: bool,
+    /// The Desk Status pill and switcher (`desk_status`).
+    pub desk_status: bool,
+    /// Where Desk Status lives (`desk_url`: `GET /state`, `POST /set`).
+    pub desk_url: String,
+    /// Waiting Orca chats on the board (`orca_chats`).
+    pub orca_chats: bool,
+    /// The board's brightness level per mode (`brightness_day`, 0–3, and
+    /// `brightness_night`, 0–3; board v2).
+    pub brightness_day: u8,
+    /// See `brightness_day`.
+    pub brightness_night: u8,
+}
+
+/// The Desk Status server's address by default.
+pub const DEFAULT_DESK_URL: &str = "http://localhost:4777";
+
+/// `night_style`: how the night clock draws its digits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NightStyle {
+    /// Styrene digits (default).
+    #[default]
+    Sans,
+    /// Tiempos digits.
+    Serif,
+    /// Styrene in a warm amber.
+    Warm,
+}
+
+impl NightStyle {
+    /// `serif` or `warm` (any case); anything else is Sans.
+    pub fn parse(v: &str) -> Self {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "serif" => Self::Serif,
+            "warm" => Self::Warm,
+            _ => Self::Sans,
+        }
+    }
+
+    /// The value as the config file spells it.
+    pub fn as_config(self) -> &'static str {
+        match self {
+            Self::Sans => "sans",
+            Self::Serif => "serif",
+            Self::Warm => "warm",
+        }
+    }
+
+    /// The board's code (`nc.s`).
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Sans => 0,
+            Self::Serif => 1,
+            Self::Warm => 2,
+        }
+    }
+}
+
+fn level(v: Option<&str>, default: u8) -> u8 {
+    v.and_then(|s| s.trim().parse::<u8>().ok()).filter(|n| *n <= 3).unwrap_or(default)
 }
 
 /// `device_layout`: every account on the device at once, or one at a time.
@@ -905,6 +974,27 @@ impl Settings {
         self.config_dirs.iter().map(|d| (d, false)).chain(self.codex_dirs.iter().map(|d| (d, true)))
     }
 
+    /// Every account in `account_order`: the listed folders first (each
+    /// once, only those that are accounts), then the rest as `accounts()`
+    /// gives them. For showing them; picking the shown one never reads it.
+    pub fn accounts_in_order(&self) -> Vec<(&PathBuf, bool)> {
+        let all: Vec<(&PathBuf, bool)> = self.accounts().collect();
+        let mut out: Vec<(&PathBuf, bool)> = Vec::with_capacity(all.len());
+        for want in &self.account_order {
+            if let Some(a) = all.iter().find(|(d, _)| *d == want) {
+                if !out.iter().any(|(d, _)| *d == a.0) {
+                    out.push(*a);
+                }
+            }
+        }
+        for a in &all {
+            if !out.iter().any(|(d, _)| *d == a.0) {
+                out.push(*a);
+            }
+        }
+        out
+    }
+
     /// The card name `account_labels` gives `dir`, if any.
     pub fn account_label(&self, dir: &PathBuf) -> Option<&str> {
         self.account_labels.iter().find(|(d, _)| d == dir).map(|(_, l)| l.as_str())
@@ -1024,6 +1114,20 @@ impl Settings {
                 })
                 .unwrap_or_default(),
             device_layout: cfg.get("device_layout").map(DeviceLayout::parse).unwrap_or_default(),
+            account_order: parse_dir_list(cfg.get("account_order").unwrap_or(""), paths),
+            night_clock: on_off(cfg.get("night_clock"), true),
+            night_style: cfg.get("night_style").map(NightStyle::parse).unwrap_or_default(),
+            night_signals: on_off(cfg.get("night_signals"), true),
+            desk_status: on_off(cfg.get("desk_status"), true),
+            desk_url: cfg
+                .get("desk_url")
+                .map(str::trim)
+                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                .map(|s| s.trim_end_matches('/').to_owned())
+                .unwrap_or_else(|| DEFAULT_DESK_URL.to_owned()),
+            orca_chats: on_off(cfg.get("orca_chats"), true),
+            brightness_day: level(cfg.get("brightness_day"), 2),
+            brightness_night: level(cfg.get("brightness_night"), 0),
         }
     }
 
@@ -1173,6 +1277,37 @@ impl Settings {
         if current.device_layout != self.device_layout {
             cfg.set("device_layout", self.device_layout.as_config());
         }
+        if current.account_order != self.account_order {
+            if self.account_order.is_empty() {
+                cfg.remove("account_order");
+            } else {
+                cfg.set("account_order", &list(&self.account_order));
+            }
+        }
+        if current.night_clock != self.night_clock {
+            cfg.set("night_clock", oo(self.night_clock));
+        }
+        if current.night_style != self.night_style {
+            cfg.set("night_style", self.night_style.as_config());
+        }
+        if current.night_signals != self.night_signals {
+            cfg.set("night_signals", oo(self.night_signals));
+        }
+        if current.desk_status != self.desk_status {
+            cfg.set("desk_status", oo(self.desk_status));
+        }
+        if current.desk_url != self.desk_url {
+            cfg.set("desk_url", &self.desk_url);
+        }
+        if current.orca_chats != self.orca_chats {
+            cfg.set("orca_chats", oo(self.orca_chats));
+        }
+        if current.brightness_day != self.brightness_day {
+            cfg.set("brightness_day", &self.brightness_day.min(3).to_string());
+        }
+        if current.brightness_night != self.brightness_night {
+            cfg.set("brightness_night", &self.brightness_night.min(3).to_string());
+        }
         if current.skipped_update != self.skipped_update {
             match &self.skipped_update {
                 Some(tag) => cfg.set("skipped_update", tag),
@@ -1280,6 +1415,10 @@ mod tests {
         Settings::from_config(&ConfigFile::parse(text), &paths(), None)
     }
 
+    fn home(p: &str) -> PathBuf {
+        PathBuf::from(format!("/home/u/{p}"))
+    }
+
     #[test]
     fn alert_kinds_round_trip() {
         use crate::attention::AlertKind;
@@ -1330,6 +1469,80 @@ mod tests {
         s.account_labels.clear();
         s.apply_to(&mut cfg, &paths());
         assert!(cfg.get("account_labels").is_none());
+    }
+
+    #[test]
+    fn account_order_reorders_mixed() {
+        let s = settings("config_dirs = ~/p, ~/w, ~/d\ncodex_dirs = ~/.codex\naccount_order = ~/w, ~/.codex, ~/p\n");
+        let order: Vec<PathBuf> = s.accounts_in_order().into_iter().map(|(d, _)| d.clone()).collect();
+        assert_eq!(order, vec![home("w"), home(".codex"), home("p"), home("d")]);
+        let codex: Vec<bool> = s.accounts_in_order().into_iter().map(|(_, c)| c).collect();
+        assert_eq!(codex, vec![false, true, false, false]);
+        // accounts() itself is unchanged: picking the shown account doesn't read the order.
+        assert_eq!(s.accounts().next().map(|(d, _)| d.clone()), Some(home("p")));
+    }
+
+    #[test]
+    fn account_order_ignores_unknown_and_dupes() {
+        let s = settings("config_dirs = ~/p, ~/w\naccount_order = ~/gone, ~/w, ~/w, ~/p, ~/w\n");
+        let order: Vec<PathBuf> = s.accounts_in_order().into_iter().map(|(d, _)| d.clone()).collect();
+        assert_eq!(order, vec![home("w"), home("p")]);
+    }
+
+    #[test]
+    fn account_order_fifth_account_appended() {
+        let s = settings("config_dirs = ~/a, ~/b, ~/c, ~/d, ~/e\naccount_order = ~/d, ~/c, ~/b, ~/a\n");
+        let order: Vec<PathBuf> = s.accounts_in_order().into_iter().map(|(d, _)| d.clone()).collect();
+        assert_eq!(order, vec![home("d"), home("c"), home("b"), home("a"), home("e")]);
+    }
+
+    #[test]
+    fn v2_settings_round_trip() {
+        let s = settings("");
+        assert!(s.night_clock && s.night_signals && s.desk_status && s.orca_chats);
+        assert_eq!(s.night_style, NightStyle::Sans);
+        assert_eq!(s.desk_url, DEFAULT_DESK_URL);
+        assert_eq!((s.brightness_day, s.brightness_night), (2, 0));
+        let mut cfg = ConfigFile::parse("");
+        let paths = paths();
+        s.apply_to(&mut cfg, &paths);
+        for k in [
+            "account_order",
+            "night_clock",
+            "night_style",
+            "night_signals",
+            "desk_status",
+            "desk_url",
+            "orca_chats",
+            "brightness_day",
+            "brightness_night",
+        ] {
+            assert!(cfg.get(k).is_none(), "{k}: defaults stay out of the file");
+        }
+        let mut s = s;
+        s.account_order = vec![home("w"), home("p")];
+        s.night_clock = false;
+        s.night_style = NightStyle::Warm;
+        s.night_signals = false;
+        s.desk_status = false;
+        s.desk_url = "http://127.0.0.1:9000".into();
+        s.orca_chats = false;
+        s.brightness_day = 3;
+        s.brightness_night = 1;
+        s.apply_to(&mut cfg, &paths);
+        assert_eq!(cfg.get("account_order"), Some("~/w, ~/p"));
+        assert_eq!(cfg.get("night_style"), Some("warm"));
+        let back = settings(&cfg.render());
+        assert_eq!(back.account_order, s.account_order);
+        assert!(!back.night_clock && !back.night_signals && !back.desk_status && !back.orca_chats);
+        assert_eq!(back.night_style, NightStyle::Warm);
+        assert_eq!(back.desk_url, "http://127.0.0.1:9000");
+        assert_eq!((back.brightness_day, back.brightness_night), (3, 1));
+        // Out of range or not a URL: the default.
+        let odd = settings("brightness_day = 7\nbrightness_night = -1\ndesk_url = localhost:4777\n");
+        assert_eq!((odd.brightness_day, odd.brightness_night), (2, 0));
+        assert_eq!(odd.desk_url, DEFAULT_DESK_URL);
+        assert_eq!(settings("desk_url = http://h:1/\n").desk_url, "http://h:1");
     }
 
     #[test]
