@@ -173,6 +173,14 @@ Mockups (Mac app: `macapp.html`, `menu-normal.html`, `menu-waiting.html`, `menub
 
 ## Decided with the owner
 
+- Ding: **once per notification**, never repeated.
+  - A chat newly waiting dings once, and nothing more while its card stays.
+  - The same question seen through both the Claude hook alert and the Orca
+    poll dings once (whichever lands first).
+  - Several chats starting to wait within 5 s share one ding.
+  - No ding while the night clock shows or in quiet hours.
+  - A chat that leaves waiting (answered or hidden) and later waits again
+    is a new notification.
 - Header clock: **Sans**, larger: Styrene 48 '8:24' with 'PM' in Styrene 24 (existing fonts).
 - Percentages a notch smaller: **Styrene 40** (new, full ASCII). The waiting-chat titles use the same Styrene 40 in place of the planned 36, so there is one new text font plus the night clock's digits. The waiting header uses the same small corner Clawd as the normal header.
 - Bars, board and Mac app: CodexBar style.
