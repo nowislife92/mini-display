@@ -9,3 +9,10 @@
 void    imu_hal_init(void);
 void    imu_hal_tick(void);
 uint8_t imu_hal_rotation_quadrant(void);
+
+// Taps on the casing since the last call (tap_detect.h; boards that can't
+// tell report none). Called once per loop pass; the caller adds its own
+// vetoes (touch, buttons, the board's own chime).
+uint8_t imu_hal_take_taps(void);
+// Print every jolt the tap detector decides, for tuning (serial `taps`).
+void    imu_hal_tap_log(bool on);

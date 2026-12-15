@@ -36,6 +36,18 @@ bool ui_v2_night_on(void);
 #define TOAST_MS 1500
 void ui_v2_toast(const char* big, const char* small, uint32_t rgb, int level = -1);
 
+// The Desk Status picker (casing taps): the whole screen in `state`'s
+// colour with its word, and a bar along the bottom that shrinks with the
+// time left (left_ms of total_ms). state NULL hides it.
+void ui_v2_picker(const char* state, uint32_t left_ms, uint32_t total_ms);
+bool ui_v2_picker_on(void);
+
+// A Claude Code question with no chat card for it: a banner over the header
+// until it's cleared or tapped (NULL hides it). It goes when chat cards or
+// the night clock show.
+void ui_v2_alert(const char* message);
+bool ui_v2_alert_on(void);
+
 // This panel draws board v2 (Layout.v2).
 bool ui_v2_capable(void);
 

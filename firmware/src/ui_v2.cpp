@@ -71,6 +71,16 @@ static lv_obj_t* toast_small = nullptr;
 static lv_obj_t* toast_steps[4] = {};
 static uint32_t  toast_until = 0;
 static bool      toast_on = false;
+static lv_obj_t* alert_panel = nullptr;
+static lv_obj_t* alert_lbl = nullptr;
+static bool      alert_on = false;
+static lv_obj_t* picker = nullptr;
+static lv_obj_t* picker_cap = nullptr;
+static lv_obj_t* picker_word = nullptr;
+static lv_obj_t* picker_track = nullptr;
+static lv_obj_t* picker_bar = nullptr;
+static bool      picker_on = false;
+static char      picker_state[8] = "";
 
 // ---- State.
 static AccountList row_list = {};
@@ -416,7 +426,8 @@ static void pin_visible_icons(void) {
 static int cards_shown(void) {
     if (!chats_on) return 0;
     const int total = chat_list.total > chat_list.n ? chat_list.total : chat_list.n;
-    if (total > CHAT_MAX) return 3;
+    // Never more cards than entries (some may have been hidden here).
+    if (total > CHAT_MAX) return chat_list.n < 3 ? chat_list.n : 3;
     return chat_list.n;
 }
 
@@ -445,34 +456,38 @@ static void relayout(void) {
     lv_obj_clear_flag(chats_group, LV_OBJ_FLAG_HIDDEN);
     const int shown = cards_shown();
     const int total = chat_list.total > chat_list.n ? chat_list.total : chat_list.n;
+    // Waiting but not drawn: a "+N more" slot right under the cards.
+    const int more = total - shown;
+    const bool grid = more > 0 || shown >= 3;
     for (int i = 0; i < CHAT_MAX; i++) {
         if (i >= shown) {
             lv_obj_add_flag(cards[i].panel, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
         LayoutRect r;
-        if (shown == 1)      r = L.v2_chat1;
-        else if (shown == 2) r = L.v2_chat2[i];
+        if (!grid && shown == 1)      r = L.v2_chat1;
+        else if (!grid && shown == 2) r = L.v2_chat2[i];
         else {
-            const int h = shown == 3 && total <= CHAT_MAX ? L.v2_chat_h3 : L.v2_chat_h4;
+            const int h = shown == 3 && more == 0 ? L.v2_chat_h3 : L.v2_chat_h4;
             r = { L.v2_row[0].x, (int16_t)(L.v2_row[0].y + i * (h + L.v2_chat_gap)), L.v2_row[0].w, (int16_t)h };
         }
         place_card(cards[i], r);
         draw_card(cards[i], chat_list.c[i]);
         lv_obj_clear_flag(cards[i].panel, LV_OBJ_FLAG_HIDDEN);
     }
-    if (total > CHAT_MAX) {
+    if (more > 0) {
         const int h = L.v2_chat_h4;
-        lv_obj_set_pos(more_panel, L.v2_row[0].x, L.v2_row[0].y + 3 * (h + L.v2_chat_gap));
+        lv_obj_set_pos(more_panel, L.v2_row[0].x, L.v2_row[0].y + shown * (h + L.v2_chat_gap));
         lv_obj_set_size(more_panel, L.v2_row[0].w, h);
-        lv_label_set_text_fmt(more_lbl, "+%d more on your Mac", total - 3);
+        lv_label_set_text_fmt(more_lbl, "+%d more on your Mac", more);
         lv_obj_center(more_lbl);
         lv_obj_clear_flag(more_panel, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(more_panel, LV_OBJ_FLAG_HIDDEN);
     }
-    // One or two chats keep the accounts, compact, under them.
-    if (shown == 1 || shown == 2) {
+    // One or two chats (and nothing more waiting) keep the accounts, compact,
+    // under them; with a "+N more" slot the cards use the grid alone.
+    if (!grid && (shown == 1 || shown == 2)) {
         for (int i = 0; i < MA_MAX; i++) {
             if (shown == 1) place_row(crow[i], L.v2_compact1[i], true, L.v2_cname1_font, L.v2_cpct1_font);
             else            place_row(crow[i], L.v2_compact2[i], true, L.v2_cname2_font, L.v2_cpct2_font);
@@ -653,6 +668,39 @@ void ui_v2_build_overlays(lv_obj_t* scr) {
         lv_obj_set_style_bg_opa(toast_steps[i], LV_OPA_COVER, 0);
     }
     lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
+
+    // A Claude Code question no chat card shows: a banner over the header.
+    alert_panel = bare(scr);
+    lv_obj_set_pos(alert_panel, L.v2_row[0].x, 6);
+    lv_obj_set_size(alert_panel, L.v2_row[0].w, L.v2_row[0].y - 12);
+    lv_obj_set_style_bg_color(alert_panel, lv_color_mix(THEME_ACCENT, THEME_PANEL, 40), 0);
+    lv_obj_set_style_bg_opa(alert_panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(alert_panel, 14, 0);
+    lv_obj_set_style_border_color(alert_panel, THEME_ACCENT, 0);
+    lv_obj_set_style_border_width(alert_panel, 2, 0);
+    lv_obj_set_style_pad_hor(alert_panel, 16, 0);
+    alert_lbl = label(alert_panel, L.v2_sub_font, THEME_TEXT);
+    lv_label_set_long_mode(alert_lbl, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(alert_lbl, L.v2_row[0].w - 36);
+    lv_obj_align(alert_lbl, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_add_flag(alert_panel, LV_OBJ_FLAG_HIDDEN);
+
+    // The Desk Status picker, over everything (the toast and the night clock
+    // included) while it's up.
+    picker = bare(scr);
+    lv_obj_set_pos(picker, 0, 0);
+    lv_obj_set_size(picker, L.w, L.h);
+    lv_obj_set_style_bg_opa(picker, LV_OPA_COVER, 0);
+    picker_cap = label(picker, L.v2_sub_font, lv_color_white());
+    lv_label_set_text(picker_cap, "DESK STATUS");
+    lv_obj_set_style_text_letter_space(picker_cap, 3, 0);
+    lv_obj_set_style_text_opa(picker_cap, LV_OPA_70, 0);
+    picker_word = label(picker, L.v2_picker_font, lv_color_white());
+    picker_track = bare(picker);
+    lv_obj_set_style_bg_opa(picker_track, LV_OPA_20, 0);
+    picker_bar = bare(picker);
+    lv_obj_set_style_bg_opa(picker_bar, LV_OPA_COVER, 0);
+    lv_obj_add_flag(picker, LV_OBJ_FLAG_HIDDEN);
 }
 
 // ---- Public ------------------------------------------------------------------
@@ -728,6 +776,66 @@ void ui_v2_toast(const char* big, const char* small, uint32_t rgb, int level) {
     toast_until = millis() + TOAST_MS;
 }
 
+void ui_v2_picker(const char* state, uint32_t left_ms, uint32_t total_ms) {
+    if (!LP || !picker) return;
+    if (!state || !state[0]) {
+        if (picker_on) lv_obj_add_flag(picker, LV_OBJ_FLAG_HIDDEN);
+        picker_on = false;
+        picker_state[0] = 0;
+        return;
+    }
+    const int bar_h = 14, inset = 28;
+    if (!picker_on || strcmp(picker_state, state) != 0) {
+        snprintf(picker_state, sizeof(picker_state), "%s", state);
+        const lv_color_t ink = lv_color_hex(desk_ink(state));
+        lv_obj_set_style_bg_color(picker, lv_color_hex(desk_rgb(state)), 0);
+        char word[8];
+        snprintf(word, sizeof(word), "%c%s", state[0] - 32, state + 1);
+        lv_label_set_text(picker_word, word);
+        lv_obj_set_style_text_color(picker_word, ink, 0);
+        lv_obj_set_style_text_color(picker_cap, ink, 0);
+        lv_obj_align(picker_word, LV_ALIGN_CENTER, 0, 6);
+        lv_obj_align_to(picker_cap, picker_word, LV_ALIGN_OUT_TOP_MID, 0, -10);
+        lv_obj_set_style_bg_color(picker_track, ink, 0);
+        lv_obj_set_style_bg_color(picker_bar, ink, 0);
+        lv_obj_set_style_radius(picker_track, bar_h / 2, 0);
+        lv_obj_set_style_radius(picker_bar, bar_h / 2, 0);
+        lv_obj_set_pos(picker_track, inset, L.h - inset - bar_h);
+        lv_obj_set_size(picker_track, L.w - 2 * inset, bar_h);
+    }
+    if (!picker_on) {
+        lv_obj_move_foreground(picker);
+        lv_obj_clear_flag(picker, LV_OBJ_FLAG_HIDDEN);
+        picker_on = true;
+    }
+    // The bar shrinks toward the middle as the time runs out.
+    const int full = L.w - 2 * inset;
+    const int w = total_ms ? (int)((uint64_t)full * left_ms / total_ms) : 0;
+    lv_obj_set_pos(picker_bar, inset + (full - w) / 2, L.h - inset - bar_h);
+    lv_obj_set_size(picker_bar, w > bar_h ? w : bar_h, bar_h);
+    lv_obj_set_style_bg_opa(picker_bar, w > 0 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+}
+
+bool ui_v2_picker_on(void) { return picker_on; }
+
+void ui_v2_alert(const char* message) {
+    if (!LP || !alert_panel) return;
+    if (!message || !message[0]) {
+        alert_on = false;
+        lv_obj_add_flag(alert_panel, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    char text[96];
+    snprintf(text, sizeof(text), "Claude needs you: %s", message);
+    lv_label_set_text(alert_lbl, text);
+    lv_obj_move_foreground(alert_panel);
+    if (picker_on) lv_obj_move_foreground(picker);
+    lv_obj_clear_flag(alert_panel, LV_OBJ_FLAG_HIDDEN);
+    alert_on = true;
+}
+
+bool ui_v2_alert_on(void) { return alert_on; }
+
 bool ui_v2_capable(void) { return LP != nullptr; }
 bool ui_v2_showing(void) { return showing; }
 bool ui_v2_chats_visible(void) { return showing && chats_on && !night.on; }
@@ -790,6 +898,13 @@ void ui_v2_icons_changed(void) {
 
 void ui_v2_tick(void) {
     if (!LP) return;
+    // A chat card now carries the question (or the clock is up): the banner goes.
+    if (alert_on && (ui_v2_chats_visible() || night.on || !showing)) ui_v2_alert(nullptr);
+    if (picker_on) {
+        // Nothing may cover the picker (Clawd's sprites, the night clock).
+        lv_obj_t* scr = lv_obj_get_parent(picker);
+        if ((uint32_t)lv_obj_get_index(picker) != lv_obj_get_child_count(scr) - 1) lv_obj_move_foreground(picker);
+    }
     if (toast_on && (int32_t)(millis() - toast_until) >= 0) {
         toast_on = false;
         lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
@@ -801,7 +916,7 @@ void ui_v2_tick(void) {
         const uint32_t top = lv_obj_get_child_count(scr) - 1;
         const bool toast_top = toast && (uint32_t)lv_obj_get_index(toast) == top;
         const bool night_next = (uint32_t)lv_obj_get_index(night_group) == (toast_top ? top - 1 : top);
-        if (!night_next) {
+        if (!night_next && !picker_on) {
             lv_obj_move_foreground(night_group);
             if (toast) lv_obj_move_foreground(toast);
         }

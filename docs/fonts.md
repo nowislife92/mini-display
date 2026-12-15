@@ -43,6 +43,12 @@ lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x30-0x3A,0x41,0x4D,0x50
   --size 132 --format lvgl --bpp 4 --no-compress \
   -o firmware/src/font_styrene_132.c --lv-include "lvgl.h"
 
+# The Desk Status picker's words ("Here", "Phone", "Away"), a subset too.
+lv_font_conv --font assets/StyreneB-Regular.otf \
+  -r 0x20,0x41,0x48,0x50,0x61,0x65,0x68,0x6E,0x6F,0x72,0x77,0x79 \
+  --size 96 --format lvgl --bpp 4 --no-compress \
+  -o firmware/src/font_styrene_96.c --lv-include "lvgl.h"
+
 for size in 32 24 18; do
   lv_font_conv --font assets/DejaVuSansMono.ttf \
     -r 0x20-0x7E,0xB7,0x2026,0x2722,0x2733,0x2736,0x273B,0x273D \
@@ -51,7 +57,7 @@ for size in 32 24 18; do
 done
 ```
 
-For the subset fonts (Styrene 32 and 132, Tiempos 44), also add a line under the
+For the subset fonts (Styrene 32, 96 and 132, Tiempos 44), also add a line under the
 `Opts:` header saying which glyphs they hold and that the line metrics are
 the full range's, so nobody draws other text with them.
 

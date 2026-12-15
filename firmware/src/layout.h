@@ -109,6 +109,7 @@ struct Layout {
     const lv_font_t* v2_sub_font;
     const lv_font_t* v2_pill_font;
     const lv_font_t* v2_night_font;
+    const lv_font_t* v2_picker_font;   // the Desk Status picker's word
     const lv_font_t* v2_cname1_font;   // compact rows under 1 chat
     const lv_font_t* v2_cpct1_font;
     const lv_font_t* v2_cname2_font;   // compact rows under 2 chats

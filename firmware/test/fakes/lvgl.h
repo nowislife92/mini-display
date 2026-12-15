@@ -62,6 +62,14 @@ typedef struct {
 } lv_font_fmt_txt_kern_pair_t;
 
 typedef struct {
+    const int8_t* class_pair_values;
+    const uint8_t* left_class_mapping;
+    const uint8_t* right_class_mapping;
+    uint8_t left_class_cnt;
+    uint8_t right_class_cnt;
+} lv_font_fmt_txt_kern_classes_t;
+
+typedef struct {
     const uint8_t* glyph_bitmap;
     const lv_font_fmt_txt_glyph_dsc_t* glyph_dsc;
     const lv_font_fmt_txt_cmap_t* cmaps;

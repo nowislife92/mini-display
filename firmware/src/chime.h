@@ -46,6 +46,8 @@ bool chime_init(const ChimeConfig& cfg);
 // Queue one ding (non-blocking). No-op if not ready or already playing;
 // before the render is done, it plays when the render finishes.
 void chime_play(void);
+// A ding is playing (or about to).
+bool chime_busy(void);
 
 // Call every loop: the first call starts the background render.
 void chime_tick(void);

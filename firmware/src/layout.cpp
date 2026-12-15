@@ -6,6 +6,7 @@
 LV_FONT_DECLARE(font_tiempos_56);
 LV_FONT_DECLARE(font_tiempos_44);   // the clock's glyphs only: digits, ':', space, "AM", "PM", "Usage"
 LV_FONT_DECLARE(font_tiempos_34);
+LV_FONT_DECLARE(font_styrene_96);   // the Desk Status picker: "Here", "Phone", "Away" only
 LV_FONT_DECLARE(font_styrene_132);  // clock digits only: digits, ':', space, "A", "M", "P"
 LV_FONT_DECLARE(font_styrene_48);
 LV_FONT_DECLARE(font_styrene_44);
@@ -732,6 +733,7 @@ static void fit_v2(Layout& L, bool round) {
     L.v2_night_y = night_y;
     L.v2_clock_font = clock; L.v2_ampm_font = ampm; L.v2_name_font = name; L.v2_pct_font = pct;
     L.v2_title_font = title; L.v2_sub_font = sub; L.v2_pill_font = pillf; L.v2_night_font = night;
+    L.v2_picker_font = &font_styrene_96;
     L.v2_cname1_font = cn1; L.v2_cpct1_font = cp1; L.v2_cname2_font = cn2; L.v2_cpct2_font = cp2;
     L.v2 = true;
 }

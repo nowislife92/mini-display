@@ -262,6 +262,21 @@ public:
         }
     }
 
+    // To the owner alone: a subscriber over an encrypted link whose identity
+    // is the owner's. False if none took it.
+    bool send_owner(NimBLECharacteristic* chr, const uint8_t* report, size_t len) const {
+        if (!owner_set) return false;
+        bool sent = false;
+        for (uint16_t h : handles) {
+            if (h == CONN_HANDLE_NONE) continue;
+            NimBLEConnInfo peer = server->getPeerInfoByHandle(h);
+            if (!peer.isEncrypted()) continue;
+            if (strcmp(peer.getIdAddress().toString().c_str(), owner_addr) != 0) continue;
+            sent = chr->notify(report, len, h) || sent;
+        }
+        return sent;
+    }
+
     // False if a subscribed peer didn't take it (no buffer free), to retry.
     bool send(NimBLECharacteristic* chr, const uint8_t* report, size_t len) const {
         bool ok = true;
@@ -733,6 +748,13 @@ void ble_send_ack(void) {
     }
 }
 
+void ble_send_ack_aux(void) {
+    if (state == BLE_STATE_CONNECTED && tx_char) {
+        tx_char->setValue("{\"aux\":true}");
+        tx_send_event();
+    }
+}
+
 void ble_send_nack(void) {
     if (state == BLE_STATE_CONNECTED && tx_char) {
         tx_char->setValue("{\"err\":true}");
@@ -761,12 +783,13 @@ void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn) {
     if (state == BLE_STATE_CONNECTED && tx_char) tx_char->notify(data, len, conn);
 }
 
-void ble_send_json(const char* json) {
-    if (state == BLE_STATE_CONNECTED && tx_char && json) {
-        tx_char->setValue(json);
-        tx_send_event();
-        Serial.printf("BLE: sent %s\n", json);
-    }
+bool ble_send_json(const char* json) {
+    if (state != BLE_STATE_CONNECTED || !tx_char || !json) return false;
+    tx_char->setValue(json);
+    const NimBLEAttValue v = tx_char->getValue();
+    const bool sent = tx_subscribers.send_owner(tx_char, v.data(), v.size());
+    Serial.printf("BLE: %s %s\n", sent ? "sent" : "no owner for", json);
+    return sent;
 }
 
 void ble_send_next_account(void) {

@@ -342,3 +342,5 @@ void chime_tune(float g, int volume) {
     if (rerender) start_render();
     else chime_play();
 }
+
+bool chime_busy(void) { return playing; }

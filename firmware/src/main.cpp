@@ -79,12 +79,19 @@ static void rounder_cb(lv_event_t* e) {
 // A finger is on the panel (after the wake filter below); read by the
 // touch-hold re-pair on boards without a PWR button.
 static bool touch_down = false;
+// The last touch or button press: a casing tap that close to one is the
+// finger or the press shaking the board, not a tap (TAP_VETO_MS).
+static uint32_t last_input_ms = 0;
+#define TAP_VETO_MS 350
 
 static void my_touch_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     uint16_t x, y;
     bool pressed;
     touch_hal_read(&x, &y, &pressed);
     const bool raw_pressed = pressed;
+    static bool raw_was = false;
+    if (raw_pressed || raw_was) last_input_ms = millis();   // the press, the hold and the release
+    raw_was = raw_pressed;
 
     if (IDLE_WAKE_ON_TOUCH) {
         static bool touch_was = false;
@@ -213,6 +220,12 @@ static void check_serial_cmd() {
                 }
             }
             else if (strcmp(cmd_buf, "info") == 0)  send_info();
+            // A casing tap, as if the accelerometer saw one (testing the
+            // Desk Status picker); `taps on|off` prints what the detector
+            // makes of every jolt, for tuning.
+            else if (strcmp(cmd_buf, "tap") == 0) v2_tap();
+            else if (strcmp(cmd_buf, "taps on") == 0) imu_hal_tap_log(true);
+            else if (strcmp(cmd_buf, "taps off") == 0) imu_hal_tap_log(false);
             else if (strcmp(cmd_buf, "perf") == 0)  perf_print();
             else if (strcmp(cmd_buf, "ble") == 0) ble_print_status();
             else if (strcmp(cmd_buf, "disconnect") == 0) ble_disconnect_all();
@@ -582,6 +595,7 @@ void loop() {
         static bool primary_wake_swallowed = false;
         static ButtonRun primary_run = {};
         bool primary_now = input_hal_is_held(INPUT_BTN_PRIMARY);
+        if (primary_now || primary_now != primary_was) last_input_ms = millis();
         if (primary_now != primary_was) {
             if (primary_now) {
                 if (idle_consume_wake_press()) primary_wake_swallowed = true;
@@ -607,6 +621,7 @@ void loop() {
             static bool secondary_wake_swallowed = false;
             static ButtonRun secondary_run = {};
             bool secondary_now = input_hal_is_held(INPUT_BTN_SECONDARY);
+            if (secondary_now || secondary_now != secondary_was) last_input_ms = millis();
             if (secondary_now != secondary_was) {
                 if (secondary_now) {
                     if (idle_consume_wake_press()) secondary_wake_swallowed = true;
@@ -626,6 +641,7 @@ void loop() {
         }
 
         if (power_hal_pwr_pressed()) {
+            last_input_ms = millis();
             if (!idle_consume_wake_press() && !ota_button_press() && !ota_ui_visible()) {
                 // Counts as you being here. On a touchless board whose only
                 // button this is, it dismisses an active alert first; else it
@@ -656,6 +672,19 @@ void loop() {
             v2_list_changed();
         }
         v2_link(bs == BLE_STATE_CONNECTED);
+    }
+    // Taps on the casing (the IMU's tap detector): the Desk Status picker.
+    // Not the jolt of a touch or a button press just now, nor the board's own
+    // chime, nor while a firmware update has the screen.
+    {
+        static uint32_t chime_heard_ms = 0;
+        const uint32_t now = millis();
+        if (sound_hal_busy()) chime_heard_ms = now;
+        const uint8_t taps = imu_hal_take_taps();
+        const bool vetoed = touch_down || now - last_input_ms < TAP_VETO_MS ||
+                            now - chime_heard_ms < TAP_VETO_MS || ota_ui_visible();
+        if (taps && vetoed) Serial.printf("[tap] %u ignored (touch, button or chime)\n", taps);
+        else for (uint8_t i = 0; i < taps; i++) v2_tap();
     }
     // No list for MA_TTL_MS (the official app never sends one), no chats for
     // 90 s: the screens step back on their own (board_v2_run).
@@ -691,7 +720,7 @@ void loop() {
             // Only from the link that's up, like the list.
             bool ok = true;
             if (ble_get_state() == BLE_STATE_CONNECTED) ok = v2_on_write(v2_kind, json);
-            if (ok) ble_send_ack();
+            if (ok) ble_send_ack_aux();
             else    ble_send_nack();
         } else if (account_list_parse(json, &list)) {
             // Only from the link that's up: a list that arrived just before
@@ -700,7 +729,7 @@ void loop() {
                 account_list_set(&list, millis());
                 v2_list_changed();
             }
-            ble_send_ack();
+            ble_send_ack_aux();
         } else if (parse_json(json, &usage)) {
             // Fast + slow clock bookkeeping: rate sample (replays skipped),
             // hook activity lift, event dedupe. See signals.h.
@@ -762,11 +791,17 @@ void loop() {
                 // waves from his seat instead of walking on over the cards.
                 if (ui_v2_showing() || ui_v2_night_on()) {
                     if (!ui_v2_night_on() && mascot_free()) mascot_act("waving", 3);
+                    // No chat card for it (Orca off, down, or another
+                    // session): the question shows as a banner.
+                    if (!ui_v2_chats_visible() && !ui_v2_night_on()) ui_v2_alert(usage.alert_msg);
                 } else {
                     director_alert(usage.alert_msg);
                 }
             }
-            if (usage.alert_clear) director_alert_clear();
+            if (usage.alert_clear) {
+                director_alert_clear();
+                ui_v2_alert(nullptr);
+            }
             if (g_after != g_before)
                 Serial.printf("usage rate: group %d -> %d (s=%.2f%%)\n",
                     g_before, g_after, usage.session_pct);

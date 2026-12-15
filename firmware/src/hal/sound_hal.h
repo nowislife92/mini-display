@@ -16,3 +16,7 @@ void sound_hal_chime(void);
 // < 0 keeps it) until reboot, and play the ding. Buzzer boards just beep (nothing
 // to tune); no-op without sound.
 void sound_hal_tune(float gain, int volume);
+
+// The chime is playing now (its own vibration mustn't read as a tap).
+// Boards without a chime: never.
+bool sound_hal_busy(void);
