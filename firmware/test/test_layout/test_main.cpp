@@ -124,6 +124,35 @@ static void check_title(const char* text) {
 
 static void check_resets_card(void);
 
+static Box multi(int i) { return { L.multi[i].x, L.multi[i].y, L.multi[i].w, L.multi[i].h }; }
+
+// The four account cards (ui_multi.cpp), where the panel has room for them:
+// on the glass, apart, clear of the header, inside the space the two usage
+// cards take, and every row's text fits.
+static void check_multi() {
+    if (!L.multi_ok) return;
+    for (int i = 0; i < MA_MAX; i++) {
+        check_on_glass("account card", multi(i), 8);
+        check_apart("account card vs corner Clawd", multi(i), logo_art());
+        check_apart("account card vs battery", multi(i), battery());
+        if (i) check_apart("account cards", multi(i - 1), multi(i));
+        if (L.multi[i].y < L.card[0].y || L.multi[i].y + L.multi[i].h > L.card[1].y + L.card[1].h)
+            fail("account card outside the cards' space", multi(i));
+        for (title_fmt = 0; title_fmt < 2; title_fmt++) {
+            const lv_font_t* f = L.title_font[title_fmt];
+            if (f) check_apart("account card vs title", multi(i), { 0, L.title_y[title_fmt], P->w, ink_h(f) });
+        }
+    }
+    const int inner_w = L.multi[0].w - 2 * L.multi_pad_x, inner_h = L.multi[0].h - 2 * L.multi_pad_y;
+    if (L.multi_label_w + L.multi_pct_w + 2 * MULTI_GAP + 40 > inner_w) fail("account row: no room for the bar", multi(0));
+    if (text_w(L.multi_pct_font, "100%") > L.multi_pct_w) fail("account row: percentage", multi(0));
+    if (L.multi_reset_y < line_h(L.multi_label_font) || L.multi_reset_y < line_h(L.multi_pct_font))
+        fail("account row: reset line vs top row", multi(0));
+    if (L.multi_reset_y + ink_h(L.multi_reset_font) > inner_h) fail("account row: reset line vs card bottom", multi(0));
+    for (const char* s : RESET_TEXT_WIDEST)
+        if (text_w(L.multi_reset_font, s) > inner_w) fail(s, multi(0));
+}
+
 static void check_panel(const Panel& p) {
     P = &p;
     L = layout_compute({ p.w, p.h, p.round });
@@ -186,6 +215,8 @@ static void check_panel(const Panel& p) {
     if (L.bar_y + L.bar_h > L.reset_y) fail("bar vs reset line", card(0));
     if (L.reset_y + ink_h(L.reset_font) > inner_h) fail("reset line vs card bottom", card(0));
 
+    check_multi();
+
     // Status line: every state word fits, under the cards, on the glass.
     if (L.status_w > p.w) fail("status line wider than the panel", { 0, 0, L.status_w, 0 });
     for (const char* s : STATUS_TEXT_REQUIRED) {
@@ -226,6 +257,11 @@ static void test_every_panel_fits(void) {
 }
 
 // The boards on main keep the layout they were tuned with.
+static void test_multi_not_on_round(void) {
+    TEST_ASSERT_FALSE(layout_compute({ 480, 480, true }).multi_ok);
+    TEST_ASSERT_FALSE(layout_compute({ 320, 172, false }).multi_ok);   // side by side
+}
+
 static void test_large_480x480(void) {
     L = layout_compute({ 480, 480, false });
     TEST_ASSERT_EQUAL_INT16(20, L.card[0].x);   TEST_ASSERT_EQUAL_INT16(440, L.card[0].w);
@@ -248,6 +284,15 @@ static void test_large_480x480(void) {
     TEST_ASSERT_EQUAL_INT16(100, L.pair_y);
     TEST_ASSERT_EQUAL_INT16(230, L.pair_line_y[3]);
     TEST_ASSERT_EQUAL_PTR(PILL_TEXT, L.pills);
+    TEST_ASSERT_TRUE(L.multi_ok);
+    TEST_ASSERT_EQUAL_INT16(20, L.multi[0].x);   TEST_ASSERT_EQUAL_INT16(440, L.multi[0].w);
+    TEST_ASSERT_EQUAL_INT16(100, L.multi[0].y);  TEST_ASSERT_EQUAL_INT16(70, L.multi[0].h);
+    TEST_ASSERT_EQUAL_INT16(182, L.multi[1].y);  // 12 px apart
+    TEST_ASSERT_EQUAL_INT16(416, L.multi[3].y + L.multi[3].h);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_20, L.multi_label_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_24, L.multi_pct_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_14, L.multi_reset_font);
+    TEST_ASSERT_EQUAL_INT16(12, L.multi_bar_h);
     // Both fits under a day out; a 12-hour weekday line keeps only its time.
     TEST_ASSERT_EQUAL(RESET_TIME_BOTH, reset_shown(RESET_TIME_BOTH, 12, false));
     TEST_ASSERT_EQUAL(RESET_TIME_TIME, reset_shown(RESET_TIME_BOTH, 12, true));
@@ -401,6 +446,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_every_panel_fits);
     RUN_TEST(test_large_480x480);
+    RUN_TEST(test_multi_not_on_round);
     RUN_TEST(test_compact_368x448);
     RUN_TEST(test_medium_320x480);
     RUN_TEST(test_large_410x502);

@@ -1,4 +1,5 @@
 #pragma once
+#include "multi_account.h"
 #include <stdint.h>
 #include <lvgl.h>
 
@@ -67,6 +68,22 @@ struct Layout {
     int8_t  resets_cols, resets_rows;    // the grid (cells = cols * rows)
     const lv_font_t* resets_font;    // chip dates (and the empty-state line)
 
+    // Account cards (ui_multi.cpp): one compact card per account, MA_MAX
+    // stacked in the space the two usage cards take. A row: label on the
+    // left (multi_label_w), bar, percentage on the right (multi_pct_w), the
+    // reset line under them at multi_reset_y. multi_ok false: no room (a
+    // round panel, side-by-side cards, or rows under MULTI_MIN_H); the
+    // stock screen stays.
+    bool    multi_ok;
+    LayoutRect multi[MA_MAX];
+    int16_t multi_pad_x, multi_pad_y;
+    int16_t multi_label_w, multi_pct_w;
+    int16_t multi_bar_h;
+    int16_t multi_reset_y;           // reset line top, inside the padding
+    const lv_font_t* multi_label_font;
+    const lv_font_t* multi_pct_font;
+    const lv_font_t* multi_reset_font;
+
     // Status line, centred at the bottom.
     const lv_font_t* status_font;
     int16_t status_y;                // bottom edge offset from the panel's bottom (<= 0)
@@ -87,6 +104,9 @@ Layout layout_compute(const LayoutShape& shape);
 // limit, acct "week"): centred on the space the two cards take.
 int16_t layout_lone_card_x(const Layout& L);
 int16_t layout_lone_card_y(const Layout& L);
+
+#define MULTI_GAP   10   // label to bar, bar to percentage
+#define MULTI_MIN_H 52   // an account card shorter than this doesn't fit its rows
 
 // Corner icon sizes the layout plans with (ui.cpp checks them against the art).
 #define LAYOUT_LOGO_SLOT        80   // logo.h LOGO_HEIGHT

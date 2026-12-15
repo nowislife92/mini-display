@@ -607,6 +607,41 @@ static void fit_resets(Layout& L) {
     L.resets_rows = 1;
 }
 
+// Account cards: MA_MAX rows splitting the cards' space, with the largest
+// type set whose top row, bar and reset line fit a row.
+struct MultiType { const lv_font_t *label, *pct, *reset; int16_t bar_h, pad_x, pad_y, gap; };
+static const MultiType MULTI_TYPES[] = {
+    { &font_styrene_20, &font_styrene_24, &font_styrene_14, 12, 14, 8, 12 },
+    { &font_styrene_14, &font_styrene_18, &font_styrene_12, 8, 8, 4, 6 },
+};
+
+static void fit_multi(Layout& L, bool round) {
+    L.multi_ok = false;
+    if (round || L.card[1].y == L.card[0].y) return;
+    const int16_t top = L.card[0].y, bottom = stack_bottom(L);
+    for (const MultiType& t : MULTI_TYPES) {
+        const int16_t h = (int16_t)((bottom - top - (MA_MAX - 1) * t.gap) / MA_MAX);
+        if (h < MULTI_MIN_H) continue;
+        const int16_t top_row = line_h(t.label) > line_h(t.pct) ? line_h(t.label) : line_h(t.pct);
+        const int16_t reset_y = (int16_t)(top_row + 2);
+        if (reset_y + line_h(t.reset) > h - 2 * t.pad_y) continue;
+        const int16_t inner = (int16_t)(L.card[0].w - 2 * t.pad_x);
+        const int16_t pct_w = (int16_t)layout_text_width(t.pct, "100%");
+        const int16_t label_w = (int16_t)(inner / 4);
+        if (label_w + pct_w + 2 * MULTI_GAP + 40 > inner) continue;
+        for (int i = 0; i < MA_MAX; i++)
+            L.multi[i] = { L.card[0].x, (int16_t)(top + i * (h + t.gap)), L.card[0].w, h };
+        // The last row ends on the cards' bottom edge, whatever the rounding.
+        L.multi[MA_MAX - 1].h = (int16_t)(bottom - L.multi[MA_MAX - 1].y);
+        L.multi_pad_x = t.pad_x;   L.multi_pad_y = t.pad_y;
+        L.multi_label_w = label_w; L.multi_pct_w = pct_w;
+        L.multi_bar_h = t.bar_h;   L.multi_reset_y = reset_y;
+        L.multi_label_font = t.label; L.multi_pct_font = t.pct; L.multi_reset_font = t.reset;
+        L.multi_ok = true;
+        return;
+    }
+}
+
 Layout layout_compute(const LayoutShape& shape) {
     Layout L = {};
     L.w = shape.w;
@@ -636,6 +671,7 @@ Layout layout_compute(const LayoutShape& shape) {
     fit_pairing(L, *d);
     fit_period(L);
     fit_resets(L);
+    fit_multi(L, shape.round);
     return L;
 }
 
