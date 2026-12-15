@@ -1,0 +1,5 @@
+{"id":"req-2","ok":true,"result":{"repos":[
+{"id":"repo-a","path":"/Users/u/Developer/Project_A","displayName":"Project_A","badgeColor":"#0055ff","kind":"git","repoIcon":{"type":"image","src":"https://www.google.com/s2/favicons?domain=example.com&sz=64","source":"favicon","label":"Website favicon"}},
+{"id":"repo-b","path":"/Users/u/Developer/Mini Display","displayName":"Mini Display","badgeColor":"#737373","kind":"git","repoIcon":{"type":"image","src":"data:image/png;base64,iVBORw0KGgo=","source":"upload"}},
+{"id":"repo-c","path":"/Users/u/Developer/Plain","displayName":"Plain","kind":"git"}
+],"repoIconIds":{}},"_meta":{}}

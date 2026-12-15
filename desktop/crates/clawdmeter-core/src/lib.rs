@@ -37,6 +37,7 @@ pub mod events;
 pub mod keep_awake;
 pub mod launch;
 pub mod oauth;
+pub mod orca;
 pub mod paths;
 pub mod payload;
 pub mod platform;
