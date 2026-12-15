@@ -17,6 +17,7 @@ struct AccountEntry {
     int16_t fable_pct;
     int16_t session_pct;
     int16_t session_reset_mins;
+    int16_t expected_pct;   // where the weekly bar should be by now (the pace tick)
     bool    codex;
     bool    in_use;
     bool    stale;
