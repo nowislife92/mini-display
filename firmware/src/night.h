@@ -38,6 +38,6 @@ void night_format(int64_t epoch_utc, int16_t utc_off_min, uint8_t fmt,
                   char hhmm[6], char ampm[3], char date[12]);
 
 // Panel brightness for a level index: day {64,128,200,255}, night
-// {3,8,16,32}. Out-of-range indexes clamp to the last level.
+// {3,5,9,16}. Out-of-range indexes clamp to the last level.
 #define BRIGHT_LEVELS 4
 uint8_t bright_level(bool night, uint8_t idx);

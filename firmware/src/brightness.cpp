@@ -5,7 +5,7 @@
 #include <Arduino.h>
 
 // Four steps per mode (night.h bright_level): day {64,128,200,255}, default
-// index 2 (200, the old hard-coded level); night {3,8,16,32}, default 0.
+// index 2 (200, the old hard-coded level); night {3,5,9,16}, default 0.
 #define DAY_DEFAULT_IDX   2
 #define NIGHT_DEFAULT_IDX 0
 

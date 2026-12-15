@@ -72,7 +72,7 @@ void night_format(int64_t epoch_utc, int16_t utc_off_min, uint8_t fmt,
 
 uint8_t bright_level(bool night, uint8_t idx) {
     static const uint8_t DAY[BRIGHT_LEVELS] = { 64, 128, 200, 255 };
-    static const uint8_t NIGHT[BRIGHT_LEVELS] = { 3, 8, 16, 32 };
+    static const uint8_t NIGHT[BRIGHT_LEVELS] = { 3, 5, 9, 16 };
     if (idx >= BRIGHT_LEVELS) idx = BRIGHT_LEVELS - 1;
     return night ? NIGHT[idx] : DAY[idx];
 }

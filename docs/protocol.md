@@ -176,7 +176,7 @@ so it works before any usage payload. Sent on connect, on every lock or
 unlock, and on the Mac's wake.
 
 **Brightness** (`br`): `{"br":{"d":2,"n":0}}`, the level index (0–3) for day
-and for night. Day levels are 64, 128, 200, 255; night 3, 8, 16, 32. The
+and for night. Day levels are 64, 128, 200, 255; night 3, 5, 9, 16. The
 board keeps each in NVS.
 
 ### Board to app (TX)

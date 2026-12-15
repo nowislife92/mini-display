@@ -248,7 +248,7 @@ static void test_bright_levels(void) {
     TEST_ASSERT_EQUAL_UINT8(255, bright_level(false, 3));
     TEST_ASSERT_EQUAL_UINT8(255, bright_level(false, 9));
     TEST_ASSERT_EQUAL_UINT8(3, bright_level(true, 0));
-    TEST_ASSERT_EQUAL_UINT8(32, bright_level(true, 3));
+    TEST_ASSERT_EQUAL_UINT8(16, bright_level(true, 3));
     TEST_ASSERT_LESS_THAN_UINT8(bright_level(false, 0), bright_level(true, 3));   // night is dimmer than any day level
 }
 
