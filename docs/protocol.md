@@ -82,6 +82,39 @@ A Codex account (a $100 Pro plan: weekly window only, reset credits):
 | `th` | Palette: 66 hex digits, eleven `rrggbb` colours run together in this order: background, cards, text, secondary text, accent, green, amber, red, bar track, Clawd, face eyes (`firmware/src/theme_palette.h`). The board repaints live and keeps it in NVS; a string of any other length or with a non-hex digit is ignored. The Clawd colour paints the screensaver face and the sprite: at draw time the official art's body orange and the shaded side of his body become that colour and the same shade of it, while his eyes, props and scenery keep their own colours (`theme_clawd_art`; the frames are never changed). The app sends a preset theme's palette (for the System theme, Dark or Light by the computer's appearance) or the user's own colours; the board doesn't know which. Boards with a 1-bit panel (`BoardCaps.mono_panel`, the e-paper board) ignore it and keep the default palette. Absent = keep the stored palette. Always eleven colours: older firmware drops any other length, so colours added later get keys of their own (`fc`). |
 | `fc` | The Fable overlay's colour (`wf`): six hex digits, `rrggbb`. Each app theme has its own: for the editor presets, the colour in the slot the scheme's published palette names purple (or mauve, violet), whatever it looks like (Catppuccin Mocha mauve `cba6f7`, Dracula `bd93f9`, Gruvbox `d3869b`, Monokai `ae81ff`, Nord nord15 `b48ead`, One Dark `c678dd`, Solarized violet `6c71c4`, Tokyo Night `9d7cd8`) and, since Anthropic's brand palette has no purple, a violet at the brand accents' saturation and lightness for Dark (`9775c7`) and a deeper one for Light (`644294`); Custom has its own (`color_fable`). Sent with `th` on every data payload but a Codex one (`pv`), and right away when it changes; the board repaints live and keeps it in NVS. Anything but six hex digits is ignored; absent = keep the stored colour, `9775c7` until one arrives. 1-bit panels ignore it. |
 
+## Account list
+
+A write of its own, beside the usage payload: every account's numbers for
+firmware that draws one card per account. The app sends it only to a board
+whose INFO has `"ma":1`; stock firmware has no such key and would read the
+write as `{"ok":false}`. Sent with `device_layout = all` (the default) and two
+or more accounts, on a 0.5 s tick with no other write (the board holds one
+write at a time), when it changes, on every connect, and at least every 60 s
+(`LIST_RESEND_SECS`).
+
+```json
+{"ma":[{"n":"Personal","w":91,"wr":2580,"wf":74,"u":1},{"n":"Dev"},{"n":"Codex","w":0,"wr":10079,"cx":1}]}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `n` | Label: `account_labels` in `Settings::accounts` order, else the folder's name; printable ASCII, at most 12 bytes. |
+| `w` | Weekly % (spend-capped: spend %). Absent = never read: the card shows `--`, never 0 %. |
+| `wr` | Minutes to the weekly reset, -1 unknown. |
+| `wf` | Fable's weekly %, Claude accounts only. |
+| `s`, `sr` | Session % and minutes to its reset, for an account with a 5-hour window. |
+| `cx` | `1` = a Codex account (white bar, no Fable strip). |
+| `u` | `1` = the account the usage payload shows (a dot on its card). |
+| `st` | `1` = last numbers, stale (the card fades). |
+
+At most four entries (`MA_MAX`). The firmware takes a write as a list when
+its top-level `ma` is an array (any spacing), only while connected, and
+never passes it to the usage parser: it isn't a sample, a "no data" or an
+OTA confirmation. It keeps the list for 5 minutes (`MA_TTL_MS`) and drops it
+on disconnect; with no live list, or a panel without room for four cards
+(`Layout.multi_ok`: round panels, side-by-side layouts), it shows the usage
+cards.
+
 ## Firmware updates
 
 INFO and OTA let the app install firmware over the same link (`GATT_REVISION`

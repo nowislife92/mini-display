@@ -42,6 +42,14 @@ pins and hardware gotchas, which loads when you work in that folder.
   fits, then shape rules (narrow, tall, short, round). Strings it sizes for
   are in `ui_text.h`. Never branch on a board or exact size; add a shape rule
   and a `test_layout` panel (`docs/porting/adding-a-board.md`).
+- **Account cards**: a list-only write (`{"ma":[…]}`, `multi_account.cpp`,
+  pure, native `test_multi_account`) is caught in `main.cpp` before
+  `parse_json`, kept 5 min and dropped on disconnect. `ui.cpp`'s
+  `ui_multi_show()` puts one card per account (`build_multi_cards`) over the
+  usage cards, which sit in `stock_group`; `layout.cpp` `fit_multi()` sizes
+  them (`Layout.multi_ok` false keeps the usage cards). INFO says `"ma":1`.
+  This build also hides the battery icon (`SHOW_BATTERY_ICON`) and blanks the
+  status line while all is well (`SHOW_IDLE_VERBS`).
 - **Codex (a trial)**: a `pv:"codex"` payload draws the Codex screen in
   `ui.cpp` (white bars, "Codex" pill); the Resets card is all in
   `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd
