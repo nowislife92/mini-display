@@ -765,6 +765,42 @@ pub struct Settings {
     /// The custom theme's colours (`color_*`), kept while a preset is chosen;
     /// `None` until it has any.
     pub custom_colors: Option<Palette>,
+    /// The account cards' names on the device (`account_labels`, a comma
+    /// list), in [`Settings::accounts`] order; an account past the list's
+    /// end keeps its folder's name.
+    pub account_labels: Vec<String>,
+    /// Whether the device shows every account as a card (`all`, sent as the
+    /// account list to firmware that takes it) or one at a time (`one`).
+    pub device_layout: DeviceLayout,
+}
+
+/// `device_layout`: every account on the device at once, or one at a time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DeviceLayout {
+    /// One card per account (default).
+    #[default]
+    All,
+    /// Today's single-account screen.
+    One,
+}
+
+impl DeviceLayout {
+    /// `one` (any case) is One; anything else, All.
+    pub fn parse(v: &str) -> Self {
+        if v.trim().eq_ignore_ascii_case("one") {
+            Self::One
+        } else {
+            Self::All
+        }
+    }
+
+    /// The value as the config file spells it.
+    pub fn as_config(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::One => "one",
+        }
+    }
 }
 
 /// `alert_on`: the alert kinds that show, as a comma list of `permission`,
@@ -970,6 +1006,11 @@ impl Settings {
                 }
                 p
             },
+            account_labels: cfg
+                .get("account_labels")
+                .map(|v| v.split(',').map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
+                .unwrap_or_default(),
+            device_layout: cfg.get("device_layout").map(DeviceLayout::parse).unwrap_or_default(),
         }
     }
 
@@ -1101,6 +1142,16 @@ impl Settings {
         if current.update_check != self.update_check {
             cfg.set("update_check", oo(self.update_check));
         }
+        if current.account_labels != self.account_labels {
+            if self.account_labels.is_empty() {
+                cfg.remove("account_labels");
+            } else {
+                cfg.set("account_labels", &self.account_labels.join(", "));
+            }
+        }
+        if current.device_layout != self.device_layout {
+            cfg.set("device_layout", self.device_layout.as_config());
+        }
         if current.skipped_update != self.skipped_update {
             match &self.skipped_update {
                 Some(tag) => cfg.set("skipped_update", tag),
@@ -1231,6 +1282,43 @@ mod tests {
         s.alert_on.idle = true;
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("alert_on"), Some("permission, question, idle, elicitation"));
+    }
+
+    #[test]
+    fn account_labels_parse_and_round_trip() {
+        assert_eq!(settings("").account_labels, Vec::<String>::new());
+        let s = settings("account_labels = Personal, Work ,Dev,Codex\n");
+        assert_eq!(s.account_labels, vec!["Personal", "Work", "Dev", "Codex"]);
+        assert_eq!(settings("account_labels =\n").account_labels, Vec::<String>::new());
+
+        // Saving writes the key only when it differs from the file.
+        let mut cfg = ConfigFile::parse("# keep\n");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("account_labels").is_none(), "defaults stay out of the file");
+        s.account_labels = vec!["Personal".into(), "Work".into()];
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("account_labels"), Some("Personal, Work"));
+        assert_eq!(settings(&cfg.render()).account_labels, vec!["Personal", "Work"]);
+        s.account_labels.clear();
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("account_labels").is_none());
+    }
+
+    #[test]
+    fn device_layout_defaults_to_all() {
+        assert_eq!(settings("").device_layout, DeviceLayout::All);
+        assert_eq!(settings("device_layout = one\n").device_layout, DeviceLayout::One);
+        assert_eq!(settings("device_layout = ALL\n").device_layout, DeviceLayout::All);
+        assert_eq!(settings("device_layout = junk\n").device_layout, DeviceLayout::All);
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("device_layout").is_none(), "defaults stay out of the file");
+        s.device_layout = DeviceLayout::One;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("device_layout"), Some("one"));
     }
 
     // Ported from the legacy daemon test test_bash_heartbeat.sh (interval parsing).
