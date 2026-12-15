@@ -132,7 +132,7 @@ static void test_chats_parse_worst_case_fixture(void) {
     TEST_ASSERT_EQUAL_STRING("Long title with \"quotes\" ok", l.c[2].title);
     TEST_ASSERT_EQUAL_STRING("\"\\\"\\", l.c[0].title + 20);   // the escapes come through
     const int trimmed[] = { 0, 1, 3 };
-    for (int i : trimmed) TEST_ASSERT_EQUAL_size_t(24, strlen(l.c[i].title));   // trimmed to fit
+    for (int i : trimmed) TEST_ASSERT_EQUAL_size_t(24, strlen(l.c[i].title));   // cut by the app's 480-byte budget (the fixture's own length)
     TEST_ASSERT_EQUAL_STRING("workspace_01", l.c[0].ws);
     TEST_ASSERT_EQUAL_STRING("", l.c[2].ws);
     TEST_ASSERT_EQUAL_STRING("Project_Delta_04", l.c[3].proj);
@@ -414,8 +414,10 @@ static void test_icon_stream_failures(void) {
     // Too few bytes: completes nothing.
     TEST_ASSERT_FALSE(chunk("eeeeee", 0, 1, 270, 5));
     TEST_ASSERT_NULL(icon_get("eeeeee"));
-    // A key that isn't 6 hex is refused.
+    // A key that isn't 6 hex is refused, even as a whole, well-formed stream.
     TEST_ASSERT_FALSE(chunk("zz", 0, 1, 270, 5));
+    TEST_ASSERT_FALSE(send_icon("zzzzzz", 6));
+    TEST_ASSERT_NULL(icon_get("zzzzzz"));
 }
 
 static void test_icon_reset_tells_the_ui(void) {
