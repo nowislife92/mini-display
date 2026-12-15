@@ -13,6 +13,11 @@ pub struct TextFieldState {
     allowed: fn(char) -> bool,
 }
 
+/// A URL's characters: printable ASCII, no spaces.
+pub fn url_char(c: char) -> bool {
+    ('!'..='~').contains(&c)
+}
+
 /// A board name's characters: printable ASCII but the config's separators.
 pub fn board_name_char(c: char) -> bool {
     (' '..='~').contains(&c) && c != ',' && c != ':'

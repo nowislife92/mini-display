@@ -15,8 +15,8 @@ use std::time::Duration;
 use clawdmeter_core::autostart::{self, LaunchMode};
 use clawdmeter_core::buttons::{KeyChord, LabelStyle, MediaKey, Unmappable, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use clawdmeter_core::config::{
-    parse_rgb, AlertOn, AttentionAnim, Button, ButtonAction, ClockMode, ColorToken, ConfigFile, DeviceTheme,
-    DisplaySleep, Palette, QuietHours, ResetTime, ScreensaverAfter, TimeOfDay, LIVELINESS_MAX,
+    parse_rgb, AlertOn, AttentionAnim, Button, ButtonAction, ClockMode, ColorToken, ConfigFile, DeviceLayout,
+    DeviceTheme, Palette, QuietHours, ScreensaverAfter, TimeOfDay, LIVELINESS_MAX,
 };
 use clawdmeter_core::platform::{Appearance, AppearanceWatch};
 use clawdmeter_core::themes::{FollowTheme, FOLLOWING, PRESETS};
@@ -27,7 +27,7 @@ use gpui::{
     KeyDownEvent, Modifiers, ModifiersChangedEvent, PathBuilder, PathPromptOptions, Pixels, SharedString, Window,
 };
 
-use super::text_field::{board_name_char, TextFieldState};
+use super::text_field::{board_name_char, url_char, TextFieldState};
 use super::theme::{Theme, FONT_DISPLAY, FONT_MONO, R_ITEM, R_M, R_S};
 use super::update::UpdateView;
 use super::widgets::{
@@ -128,6 +128,9 @@ pub struct SettingsView {
     name_focus: Vec<FocusHandle>,
     /// The name being edited: its account's folder and the field's state.
     name_edit: Option<(PathBuf, TextFieldState)>,
+    /// The Device page's Desk Status address field.
+    url_focus: FocusHandle,
+    url_edit: Option<TextFieldState>,
     /// The quiet hours' four number fields, by [`TimeField::index`].
     time_focus: [FocusHandle; 4],
     /// The digits typed into the focused one.
@@ -214,6 +217,8 @@ impl SettingsView {
             hex_focused: false,
             name_focus: (0..16).map(|_| cx.focus_handle()).collect(),
             name_edit: None,
+            url_focus: cx.focus_handle(),
+            url_edit: None,
             time_focus: std::array::from_fn(|_| cx.focus_handle()),
             time_draft: String::new(),
             time_focused: None,
@@ -685,21 +690,39 @@ impl SettingsView {
             .child(heading(t, "Device"))
             .child(div().pt(px(8.)).pb(px(10.)).child(card));
 
+        // ---- Screen ----
+        pane = pane.child(group(t, "Screen"));
         let me = cx.entity().downgrade();
         pane = pane.child(field(
             t,
+            "Accounts on the board",
+            "All of them as rows, or one at a time.",
+            segmented(
+                t,
+                "device-layout",
+                &[(DeviceLayout::All, "All"), (DeviceLayout::One, "One at a time")],
+                &self.settings.device_layout,
+                true,
+                move |l, _, cx| {
+                    let _ = me.update(cx, |v, cx| {
+                        v.save(|s, _| s.device_layout = l);
+                        cx.notify();
+                    });
+                },
+            ),
+        ));
+        let me = cx.entity().downgrade();
+        // Off is gone from the page: a config with it reads as Auto here.
+        let clock = if self.settings.clock == ClockMode::Off { ClockMode::Auto } else { self.settings.clock };
+        pane = pane.child(field(
+            t,
             "Clock",
-            "Replaces the Usage title with a clock. Auto follows this computer's time format.",
+            "In the top bar. Auto follows this computer's time format.",
             segmented(
                 t,
                 "clock",
-                &[
-                    (ClockMode::Off, "Off"),
-                    (ClockMode::Auto, "Auto"),
-                    (ClockMode::H12, "12 h"),
-                    (ClockMode::H24, "24 h"),
-                ],
-                &self.settings.clock,
+                &[(ClockMode::Auto, "Auto"), (ClockMode::H12, "12 h"), (ClockMode::H24, "24 h")],
+                &clock,
                 true,
                 move |m, _, cx| {
                     let _ = me.update(cx, |v, cx| {
@@ -709,26 +732,150 @@ impl SettingsView {
                 },
             ),
         ));
-        let me = cx.entity().downgrade();
+        let (me1, me3) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let (night, signals) = (self.settings.night_clock, self.settings.night_signals);
         pane = pane.child(field(
             t,
-            "Reset time",
-            "How the meters say when usage resets: in 4h 16m, at 4:40pm, or both. On a narrow board \
-             a line shows the time alone, or the countdown where even that doesn't fit.",
-            segmented(
-                t,
-                "reset-time",
-                &ResetTime::ALL.map(|r| (r, reset_time_label(r))),
-                &self.settings.reset_time,
-                true,
-                move |r, _, cx| {
-                    let _ = me.update(cx, |v, cx| {
-                        v.save(|s, _| s.reset_time = r);
+            "Night clock",
+            "When your Mac is locked or its screen is off: just the time and date, at the night brightness. \
+             Fades back when you unlock.",
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(8.))
+                .child(toggle(t, "night-clock", night, true, move |_, _, cx| {
+                    let _ = me1.update(cx, |v, cx| {
+                        v.save(|s, _| s.night_clock = !night);
                         cx.notify();
                     });
-                },
-            ),
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(12.5))
+                        .text_color(t.dim)
+                        .child("Quiet signals")
+                        .child(toggle(t, "night-signals", signals, night, move |_, _, cx| {
+                            let _ = me3.update(cx, |v, cx| {
+                                v.save(|s, _| s.night_signals = !signals);
+                                cx.notify();
+                            });
+                        })),
+                ),
         ));
+        let (me1, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        pane = pane.child(field_stacked(
+            t,
+            "Brightness",
+            "The PWR button changes the screen you're on; each keeps its own level.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(div().w(px(44.)).text_size(px(12.5)).text_color(t.dim).child("Day"))
+                        .child(stepped_slider(
+                            t,
+                            "brightness-day",
+                            4,
+                            self.settings.brightness_day + 1,
+                            &[(1, "Dim"), (4, "Bright")],
+                            true,
+                            move |l, _, cx| {
+                                let _ = me1.update(cx, |v, cx| {
+                                    v.save(|s, _| s.brightness_day = l - 1);
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(div().w(px(44.)).text_size(px(12.5)).text_color(t.dim).child("Night"))
+                        .child(stepped_slider(
+                            t,
+                            "brightness-night",
+                            4,
+                            self.settings.brightness_night + 1,
+                            &[(1, "Dimmest"), (4, "Dim")],
+                            true,
+                            move |l, _, cx| {
+                                let _ = me2.update(cx, |v, cx| {
+                                    v.save(|s, _| s.brightness_night = l - 1);
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                ),
+        ));
+
+        // ---- Orca & Desk Status ----
+        pane = pane.child(group(t, "Orca & Desk Status"));
+        let me = cx.entity().downgrade();
+        let chats = self.settings.orca_chats;
+        pane = pane.child(field(
+            t,
+            "Waiting Orca chats",
+            "Each chat that needs you, by project and name. Checks Orca when Claude asks, and every 15 s.",
+            toggle(t, "orca-chats", chats, true, move |_, _, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.save(|s, _| s.orca_chats = !chats);
+                    cx.notify();
+                });
+            }),
+        ));
+        let me = cx.entity().downgrade();
+        let desk = self.settings.desk_status;
+        let live = self.snap.as_ref().and_then(|s| s.desk.clone());
+        pane = pane.child(field(
+            t,
+            "Desk Status",
+            "Here / Phone / Away in the corner. Switching also tells your PM chat.",
+            toggle(t, "desk-status", desk, true, move |_, _, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.save(|s, _| s.desk_status = !desk);
+                    cx.notify();
+                });
+            }),
+        ));
+        if desk {
+            pane = pane.child(div().flex().items_center().gap(px(10.)).pb(px(10.)).child(self.url_field(t, cx)).child(
+                match live {
+                    Some(w) => {
+                        let (fill, ink) = super::overview::desk_colors(&w);
+                        div()
+                            .px(px(10.))
+                            .py(px(3.))
+                            .rounded(px(5.))
+                            .bg(rgb(fill))
+                            .text_color(rgb(ink))
+                            .font_family(FONT_MONO)
+                            .text_size(px(13.))
+                            .child(w.to_uppercase())
+                    }
+                    None => div().text_size(px(12.5)).text_color(t.mute).child("Not answering"),
+                },
+            ));
+        }
+
+        // ---- Buttons ----
+        if let Some(buttons) = self.buttons_field(t, board, cx) {
+            pane = pane.child(group(t, "Buttons")).child(buttons);
+        }
+
+        // ---- Clawd ----
+        pane = pane.child(group(t, "Clawd"));
         let me = cx.entity().downgrade();
         let level = self.settings.liveliness;
         pane = pane.child(field_stacked(
@@ -768,7 +915,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Attention animation",
-            "How long Clawd points and waves when Claude needs you. The alert stays up either way.",
+            "How long Clawd points and waves when Claude needs you (from his corner while chats show).",
             segmented(
                 t,
                 "attention-anim",
@@ -784,10 +931,23 @@ impl SettingsView {
             ),
         ));
         let me = cx.entity().downgrade();
+        let tap = self.settings.tap_face;
+        pane = pane.child(field(
+            t,
+            "Face on tap",
+            "A tap brings his face up (when no chats are waiting; then a tap hides them).",
+            toggle(t, "tap-face", tap, true, move |_, _, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.save(|s, _| s.tap_face = !tap);
+                    cx.notify();
+                });
+            }),
+        ));
+        let me = cx.entity().downgrade();
         pane = pane.child(field(
             t,
             "Screensaver",
-            "How long the device sits quiet before Clawd's face covers the meters. Off keeps the meters up.",
+            "His face covers the board after a quiet stretch.",
             segmented(
                 t,
                 "screensaver",
@@ -802,79 +962,16 @@ impl SettingsView {
                 },
             ),
         ));
-        let me = cx.entity().downgrade();
-        let tap = self.settings.tap_face;
-        pane = pane.child(field(
-            t,
-            "Face on tap",
-            "Tapping the meters brings Clawd's face up for a few minutes. Off, a tap leaves the meters as they are.",
-            toggle(t, "tap-face", tap, true, move |_, _, cx| {
-                let _ = me.update(cx, |v, cx| {
-                    v.save(|s, _| s.tap_face = !tap);
-                    cx.notify();
-                });
-            }),
-        ));
-        let me = cx.entity().downgrade();
-        pane = pane.child(field(
-            t,
-            "Display sleep",
-            "Darkens the panel while plugged in: through quiet hours, or while the Bluetooth link to the computer \
-             is down. A touch or a button lights it for a moment.",
-            segmented(
-                t,
-                "display-sleep",
-                &DisplaySleep::ALL.map(|d| (d, display_sleep_label(d))),
-                &self.settings.display_sleep,
-                true,
-                move |d, _, cx| {
-                    let _ = me.update(cx, |v, cx| {
-                        v.save(|s, _| s.display_sleep = d);
-                        cx.notify();
-                    });
-                },
-            ),
-        ));
-        if self.settings.display_sleep == DisplaySleep::QuietHours {
-            pane = pane
-                .child(field(
-                    t,
-                    "Quiet from",
-                    "The panel goes dark and the chimes silent at this time every day, whatever the computer is doing. \
-                     Type the hour and the minute, or step them with the arrows.",
-                    self.time_field(t, QuietEnd::From, cx),
-                ))
-                .child(field(
-                    t,
-                    "Quiet until",
-                    "When it lights up again. The same time as above means never quiet.",
-                    self.time_field(t, QuietEnd::To, cx),
-                ));
-        }
-        let me = cx.entity().downgrade();
-        let pace = self.settings.pace_marker;
-        pane = pane.child(field(
-            t,
-            "Pace marker",
-            "Marks how far into the session and the week you are. Bars turn amber when usage is ahead of it.",
-            toggle(t, "pace-marker", pace, true, move |_, _, cx| {
-                let _ = me.update(cx, |v, cx| {
-                    v.save(|s, _| s.pace_marker = !pace);
-                    cx.notify();
-                });
-            }),
-        ));
-        if let Some(buttons) = self.buttons_field(t, board, cx) {
-            pane = pane.child(buttons);
-        }
-        pane = pane.child(self.colors_field(t, cx));
-        let (me1, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let (alert, reset) = (self.settings.alert_chime, self.settings.reset_chime);
+
+        // ---- Sound ----
+        pane = pane.child(group(t, "Sound"));
+        let (me1, me2, me3) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
+        let (alert, reset, quiet) = (self.settings.alert_chime, self.settings.reset_chime, self.settings.quiet_sound);
         pane = pane
             .child(field(
                 t,
-                "Alert chime",
-                "Chimes when Claude needs you, on boards with a speaker or buzzer.",
+                "Ding",
+                "Once per new waiting chat or question, on the board. Not at night or in quiet hours.",
                 toggle(t, "alert-chime", alert, true, move |_, _, cx| {
                     let _ = me1.update(cx, |v, cx| {
                         v.save(|s, _| s.alert_chime = !alert);
@@ -884,16 +981,43 @@ impl SettingsView {
             ))
             .child(field(
                 t,
-                "Session reset chime",
-                "Chimes when your session usage resets, on boards with a speaker or buzzer. \
-                 On accounts with no 5-hour limit, that's the weekly usage.",
-                toggle(t, "reset-chime", reset, true, move |_, _, cx| {
-                    let _ = me2.update(cx, |v, cx| {
-                        v.save(|s, _| s.reset_chime = !reset);
+                "Quiet hours",
+                "No ding between these times, every day.",
+                toggle(t, "quiet-sound", quiet, true, move |_, _, cx| {
+                    let _ = me3.update(cx, |v, cx| {
+                        v.save(|s, _| s.quiet_sound = !quiet);
                         cx.notify();
                     });
                 }),
             ));
+        if quiet {
+            pane = pane
+                .child(field(
+                    t,
+                    "Quiet from",
+                    "Type the hour and the minute, or step them with the arrows.",
+                    self.time_field(t, QuietEnd::From, cx),
+                ))
+                .child(field(
+                    t,
+                    "Quiet until",
+                    "The same time as above means never quiet.",
+                    self.time_field(t, QuietEnd::To, cx),
+                ));
+        }
+        pane = pane.child(field(
+            t,
+            "Usage-reset ding",
+            "When your session usage resets (the weekly usage, on accounts with no 5-hour limit).",
+            toggle(t, "reset-chime", reset, true, move |_, _, cx| {
+                let _ = me2.update(cx, |v, cx| {
+                    v.save(|s, _| s.reset_chime = !reset);
+                    cx.notify();
+                });
+            }),
+        ));
+
+        pane = pane.child(group(t, "Updates and pairing"));
         let me = cx.entity().downgrade();
         let on = self.settings.update_check;
         pane = pane.child(field(
@@ -1259,6 +1383,95 @@ impl SettingsView {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    /// Desk Status's address: `http(s)://host:port`, saved on Return or
+    /// when the field loses focus; anything that isn't a URL is left as was.
+    fn url_field(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let editing = self.url_edit.clone();
+        let text = editing.as_ref().map_or_else(|| self.settings.desk_url.clone(), TextFieldState::text);
+        let mut body = div().flex().items_center().min_w_0().overflow_hidden();
+        match editing.as_ref().map(|f| (f.caret(), f.all_selected())) {
+            Some((c, false)) => {
+                let chars: Vec<char> = text.chars().collect();
+                let (a, b): (String, String) = (chars[..c].iter().collect(), chars[c..].iter().collect());
+                body = body.child(a).child(div().w(px(1.)).h(px(15.)).bg(t.text)).child(b);
+            }
+            Some((_, true)) => body = body.child(div().bg(t.selected).child(text)),
+            None => body = body.child(text),
+        }
+        let focus = self.url_focus.clone();
+        div()
+            .id("desk-url")
+            .debug_selector(|| "desk-url".to_owned())
+            .track_focus(&self.url_focus)
+            .flex()
+            .items_center()
+            .w(px(260.))
+            .h(px(30.))
+            .px(px(9.))
+            .rounded(px(R_ITEM))
+            .bg(t.surface)
+            .border_1()
+            .border_color(if editing.is_some() { t.focus } else { t.line })
+            .cursor_text()
+            .font_family(FONT_MONO)
+            .text_size(px(13.))
+            .text_color(if editing.is_some() { t.text } else { t.dim })
+            .child(body)
+            .on_click(cx.listener(move |v, _, window, cx| {
+                if v.url_edit.is_none() {
+                    v.url_edit = Some(TextFieldState::new(&v.settings.desk_url, 64, url_char));
+                }
+                window.focus(&focus);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, window, cx| {
+                let k = &ev.keystroke;
+                let Some(f) = v.url_edit.as_mut() else { return };
+                if k.modifiers.secondary() && k.key == "v" {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                        f.insert(text.trim());
+                    }
+                } else if k.modifiers.secondary() && k.key == "a" {
+                    f.select_all();
+                } else {
+                    match k.key.as_str() {
+                        "backspace" => f.backspace(),
+                        "delete" => f.delete(),
+                        "left" => f.left(),
+                        "right" => f.right(),
+                        "home" => f.home(),
+                        "end" => f.end(),
+                        "enter" | "tab" => {
+                            v.commit_url();
+                            window.blur();
+                        }
+                        "escape" => {
+                            v.url_edit = None;
+                            window.blur();
+                        }
+                        _ if k.modifiers.control || k.modifiers.platform => {}
+                        key => {
+                            let typed = k.key_char.as_deref().unwrap_or(key);
+                            if typed.chars().count() == 1 {
+                                f.insert(typed);
+                            }
+                        }
+                    }
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+    }
+
+    fn commit_url(&mut self) {
+        let Some(f) = self.url_edit.take() else { return };
+        let url = f.text().trim().trim_end_matches('/').to_owned();
+        if url == self.settings.desk_url || !(url.starts_with("http://") || url.starts_with("https://")) {
+            return;
+        }
+        self.save(move |s, _| s.desk_url = url);
     }
 
     /// Save the name being edited (empty: the folder's name again).
@@ -1639,6 +1852,8 @@ impl SettingsView {
         let next_account = self.settings.accounts().nth(1).is_some() || action == ButtonAction::NextAccount;
         let other = chips()
             .child(choice(format!("{id}-brightness"), ButtonAction::Brightness, "Brightness".into()))
+            .child(choice(format!("{id}-desk-status"), ButtonAction::DeskCycle, "Desk Status".into()))
+            .child(choice(format!("{id}-hide-or-night"), ButtonAction::HideOrNight, "Hide chats / night".into()))
             .when(next_account, |d| {
                 d.child(choice(format!("{id}-next-account"), ButtonAction::NextAccount, "Next account".into()))
             })
@@ -2525,6 +2740,8 @@ impl SettingsView {
         );
         if open {
             let mut advanced = div().flex().flex_col();
+            // The board's colours: board v2 has a fixed design, so they live here.
+            advanced = advanced.child(self.colors_field(t, cx));
             let claude = self.snap.as_ref().and_then(|s| s.claude.clone());
             advanced = advanced.child(field(
                 t,
@@ -2586,6 +2803,11 @@ fn open_config(path: &std::path::Path, cx: &mut gpui::App) {
     cx.open_with_system(path);
 }
 
+/// A small caps heading over a group of the Device page's rows.
+fn group(t: &Theme, label: &'static str) -> impl IntoElement {
+    div().pt(px(18.)).pb(px(2.)).text_size(px(12.)).text_color(t.mute).child(label.to_uppercase())
+}
+
 /// An Accounts row being dragged by its handle: where it came from, and
 /// what the ghost under the pointer says.
 #[derive(Clone)]
@@ -2622,6 +2844,9 @@ impl Render for SettingsView {
         // A name field that lost its focus keeps what was typed.
         if self.name_edit.is_some() && !self.name_focus.iter().any(|f| f.is_focused(window)) {
             self.commit_name();
+        }
+        if self.url_edit.is_some() && !self.url_focus.is_focused(window) {
+            self.commit_url();
         }
         self.time_focused = TimeField::ALL.into_iter().find(|f| self.time_focus[f.index()].is_focused(window));
         // The recorder stops when it loses focus (e.g. the hex field takes it).
@@ -2956,24 +3181,6 @@ fn screensaver_label(a: ScreensaverAfter) -> &'static str {
     }
 }
 
-fn reset_time_label(r: ResetTime) -> &'static str {
-    match r {
-        ResetTime::Countdown => "Countdown",
-        // Not "Clock": that's the title clock's setting just above, which
-        // this doesn't need.
-        ResetTime::Time => "Time",
-        ResetTime::Both => "Both",
-    }
-}
-
-fn display_sleep_label(d: DisplaySleep) -> &'static str {
-    match d {
-        DisplaySleep::Off => "Off",
-        DisplaySleep::QuietHours => "Quiet hours",
-        DisplaySleep::WithComputer => "With computer",
-    }
-}
-
 /// How far an arrow moves the minute of a time; the hour moves by one.
 const MINUTE_STEP: u16 = 5;
 
@@ -3105,7 +3312,7 @@ mod tests {
             std::fs::write(&paths.config_file, &config).unwrap();
             let p = paths.clone();
             let (_, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
-            cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+            cx.simulate_resize(gpui::size(px(2400.), px(3200.)));
             click(cx, "button-pwr");
             assert_eq!(cx.debug_bounds("button-pwr-next-account").is_some(), offered, "{config}");
             if offered {
@@ -3125,7 +3332,7 @@ mod tests {
         // Big enough for the whole Device page, Custom's editor included. On
         // its own (no app column around it) the page doesn't wrap the theme
         // cards, so it's wider than the app's.
-        cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+        cx.simulate_resize(gpui::size(px(2400.), px(3200.)));
         click(cx, "reset-chime");
         let text = std::fs::read_to_string(&paths.config_file).unwrap();
         assert!(text.starts_with("# mine\n"), "comments kept: {text}");
@@ -3140,10 +3347,12 @@ mod tests {
         assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("attention_anim = off"));
         click(cx, "attention-anim-2"); // 30 s
         assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("attention_anim = 30s"));
-        click(cx, "pace-marker");
-        assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("pace_marker = on"));
-        click(cx, "reset-time-2"); // Both
-        assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("reset_time = both"));
+        click(cx, "orca-chats");
+        assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("orca_chats = off"));
+        click(cx, "device-layout-1"); // One at a time
+        assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("device_layout = one"));
+        click(cx, "night-clock");
+        assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("night_clock = off"));
         // A keycap opens its editor; a choice saves and closes it.
         click(cx, "button-primary");
         click(cx, "button-primary-key-3"); // Enter
@@ -3169,6 +3378,12 @@ mod tests {
         click(cx, "button-secondary");
         assert_eq!(open(cx), Some(Button::Secondary));
         click(cx, "button-secondary");
+        // The board's colours are under the Settings page's Advanced.
+        view.update(cx, |v, cx| {
+            v.show(Page::Settings, false, cx);
+            v.show_advanced(true, cx);
+        });
+        cx.run_until_parked();
         // A preset is one click; Custom opens the per-colour editor, starting
         // from the theme on screen. System theme comes first; Solarized sits
         // just before Solarized Dark and Light.
@@ -3233,16 +3448,16 @@ mod tests {
         let text = config();
         assert!(text.contains("color_bg = 000000") && !text.contains("21222c"), "{text}");
 
+        view.update(cx, |v, cx| v.show(Page::Device, false, cx));
+        cx.run_until_parked();
         click(cx, "screensaver-0"); // Off
         assert!(config().contains("screensaver = off"));
         click(cx, "screensaver-4"); // 30 min
         assert!(config().contains("screensaver = 30m"));
         click(cx, "tap-face");
         assert!(config().contains("tap_face = off"));
-        click(cx, "display-sleep-2"); // With computer
-        assert!(config().contains("display_sleep = computer"));
-        click(cx, "display-sleep-1"); // Quiet hours, which shows their two ends
-        assert!(config().contains("display_sleep = quiet"));
+        click(cx, "quiet-sound"); // Quiet hours, which shows their two ends
+        assert!(config().contains("quiet_sound = on"));
         click(cx, "quiet-from-hour");
         cx.simulate_keystrokes("2");
         assert!(!config().contains("quiet_from"), "one digit waits for a second, or for Enter");
@@ -3353,7 +3568,7 @@ mod tests {
             ipc::save_firmware_record(&paths, &FirmwareRecord { env: env.into(), ver: "2.3.3".into() }).unwrap();
             let p = paths.clone();
             let (_, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
-            cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+            cx.simulate_resize(gpui::size(px(2400.), px(3200.)));
             cx.run_until_parked();
             for (b, shown) in Button::ALL.into_iter().zip(shown) {
                 assert_eq!(cx.debug_bounds(button_id(b)).is_some(), shown, "{env} {b:?}");
@@ -3373,7 +3588,7 @@ mod tests {
         let paths = home("record");
         let p = paths.clone();
         let (view, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
-        cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+        cx.simulate_resize(gpui::size(px(2400.), px(3200.)));
         let config = || std::fs::read_to_string(&paths.config_file).unwrap();
         // Which editor is open and which button listens (test frames keep
         // every debug bound ever drawn, so gone elements still have one).
@@ -3424,7 +3639,7 @@ mod tests {
         // So does another setting, or another keycap.
         click(cx, "button-primary");
         click(cx, "button-primary-record");
-        click(cx, "pace-marker");
+        click(cx, "orca-chats");
         assert_eq!(state(cx), (Some(Button::Primary), None));
         cx.simulate_keystrokes("b");
         assert!(config().contains("button_primary = play-pause"), "{}", config());
