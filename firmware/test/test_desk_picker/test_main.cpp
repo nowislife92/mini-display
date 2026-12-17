@@ -16,9 +16,9 @@ static void test_a_lone_tap_shows_and_sends_nothing(void) {
     DeskPicker p = fresh();
     TEST_ASSERT_EQUAL(PickTap::OPENED, desk_pick_tap(&p, DESK_PHONE, 1000));
     TEST_ASSERT_EQUAL(DESK_PHONE, p.shown);
-    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_PHONE, 3999));
+    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_PHONE, 5999));
     TEST_ASSERT_TRUE(p.open);
-    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_PHONE, 4000));
+    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_PHONE, 6000));
     TEST_ASSERT_FALSE(p.open);
 }
 
@@ -30,8 +30,8 @@ static void test_taps_cycle_and_only_the_final_choice_is_sent(void) {
     TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_HERE, 1000));   // nothing in between
     desk_pick_tap(&p, DESK_HERE, 800);
     TEST_ASSERT_EQUAL(DESK_AWAY, p.shown);
-    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_HERE, 3799));
-    TEST_ASSERT_EQUAL(DESK_AWAY, desk_pick_tick(&p, DESK_HERE, 3800));
+    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_HERE, 5799));
+    TEST_ASSERT_EQUAL(DESK_AWAY, desk_pick_tick(&p, DESK_HERE, 5800));
     TEST_ASSERT_FALSE(p.open);
     TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_HERE, 9000));    // once
 }
@@ -58,11 +58,11 @@ static void test_every_tap_restarts_the_countdown(void) {
     desk_pick_tap(&p, DESK_HERE, 2500);
     TEST_ASSERT_EQUAL(DESK_PICK_MS, desk_pick_left(&p, 2500));
     desk_pick_tap(&p, DESK_HERE, 5000);
-    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_HERE, 7000));
+    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_HERE, 9000));
     TEST_ASSERT_TRUE(p.open);
-    TEST_ASSERT_EQUAL(1000, desk_pick_left(&p, 7000));
+    TEST_ASSERT_EQUAL(1000, desk_pick_left(&p, 9000));
     TEST_ASSERT_EQUAL(DESK_AWAY, p.shown);          // here → phone → away
-    TEST_ASSERT_EQUAL(DESK_AWAY, desk_pick_tick(&p, DESK_HERE, 8000));
+    TEST_ASSERT_EQUAL(DESK_AWAY, desk_pick_tick(&p, DESK_HERE, 10000));
     TEST_ASSERT_FALSE(p.open);
 }
 
@@ -94,7 +94,7 @@ static void test_a_choice_someone_else_already_made_is_not_sent(void) {
     DeskPicker p = fresh();
     desk_pick_tap(&p, DESK_HERE, 0);
     desk_pick_tap(&p, DESK_HERE, 300);                 // phone
-    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_PHONE, 3300));   // the app set phone meanwhile
+    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_PHONE, 5300));   // the app set phone meanwhile
 }
 
 static void test_words_round_trip(void) {
@@ -114,6 +114,23 @@ static void test_millis_wrap(void) {
     TEST_ASSERT_EQUAL(DESK_PHONE, desk_pick_tick(&p, DESK_HERE, (uint32_t)(0xFFFFFF80u + (uint32_t)DESK_PICK_MS)));
 }
 
+static void test_five_seconds_from_last_touch(void) {
+    DeskPicker p = fresh();
+    desk_pick_tap(&p, DESK_HERE, 100);
+    TEST_ASSERT_TRUE(desk_pick_touch(&p, 190, 195, 4800));
+    TEST_ASSERT_EQUAL(5000, desk_pick_left(&p, 4800));
+    int last = 400;
+    for (unsigned i = 0; i < 5000; ++i) {
+        const int px = desk_bar_pixels(desk_pick_left(&p, 4800 + i));
+        TEST_ASSERT_TRUE(px > 0 && px <= last && last - px <= 1);
+        last = px;
+    }
+    TEST_ASSERT_EQUAL(0, desk_bar_pixels(desk_pick_left(&p, 9800)));
+    TEST_ASSERT_EQUAL(DESK_PHONE, desk_pick_tick(&p, DESK_HERE, 9800));
+    TEST_ASSERT_FALSE(p.open);
+    TEST_ASSERT_EQUAL(DESK_NONE, desk_pick_tick(&p, DESK_HERE, 9801));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_a_lone_tap_shows_and_sends_nothing);
@@ -126,6 +143,7 @@ int main(int, char**) {
     RUN_TEST(test_link_drop_cancels);
     RUN_TEST(test_a_choice_someone_else_already_made_is_not_sent);
     RUN_TEST(test_words_round_trip);
+    RUN_TEST(test_five_seconds_from_last_touch);
     RUN_TEST(test_millis_wrap);
     return UNITY_END();
 }

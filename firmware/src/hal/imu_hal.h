@@ -18,3 +18,8 @@ uint8_t imu_hal_take_taps(void);
 void    imu_hal_tap_log(bool on);
 // Print the accelerometer's state (serial `imu`).
 void    imu_hal_print(void);
+
+// Lower the threshold only during deliberate selection.
+void imu_hal_sensitivity(uint8_t level);
+void imu_hal_picking(bool open);
+void imu_hal_trace(bool on);

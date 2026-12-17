@@ -1,0 +1,184 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mini Display · pace and metrics</title><style>
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:13px/1.4 var(--font);background:#101012;color:#ddd;padding:36px 44px 80px}
+h1{font-size:24px;color:#fff;font-weight:650}
+h2{font-size:17px;color:#fff;font-weight:650;margin:44px 0 4px}
+.lead{color:#9a9a9a;max-width:1100px;margin-top:6px}
+.ctl{display:flex;gap:10px;align-items:center;margin-top:18px;flex-wrap:wrap}
+.ctl span{color:#888;margin-right:4px}
+.ctl button{background:#232326;color:#bbb;border:0;border-radius:8px;padding:7px 14px;font:600 13px var(--font);cursor:pointer}
+.ctl button.on{background:#eee;color:#111}
+.stage{display:flex;gap:34px;margin-top:18px;align-items:flex-start;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:10px}
+.lab{color:#fff;font-weight:650;font-size:15px}.lab em{font-style:normal;color:#E0A458;font-size:12px;margin-left:6px}
+.note{color:#9a9a9a;max-width:350px;font-size:12.5px}
+.note b{color:#ddd}
+/* themes */
+.dark{--bg:#1E1E21;--fg:#F2F2F3;--dim:#9B9BA1;--faint:#6E6E75;--card:#2A2A2E;--track:#39393E;--seg:#2B2B2F;--segon:#F2F2F3;--segonk:#111;--spent:#7A3428;--amb:#E0A458;--red:#E07060;--grn:#7FBF6A;--grid:#2C2C31;--win:#18181B;--side:#1B1B1E;--tile:#222226}
+.light{--bg:#FAFAFB;--fg:#141416;--dim:#66666C;--faint:#9A9AA1;--card:#EFEFF2;--track:#DDDDE2;--seg:#ECECEF;--segon:#141416;--segonk:#fff;--spent:#E4A193;--amb:#B76E00;--red:#C2452F;--grn:#3E8E3A;--grid:#E6E6EA;--win:#FFFFFF;--side:#F3F3F5;--tile:#F5F5F7}
+.mbar{height:26px;display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;border-radius:8px 8px 0 0;font:500 12.5px var(--font);font-variant-numeric:tabular-nums}
+.dark .mbar,.mbar.dark{background:#2a2a30;color:#fff}.light .mbar,.mbar.light{background:#d9dbe2;color:#111}
+.mbar .it{display:flex;align-items:center;gap:4px}.mbar svg{width:13px;height:13px}
+.mbar .pd{font-size:11px;opacity:.75}
+.mbar .dot{width:6px;height:6px;border-radius:50%;display:inline-block;margin-left:2px}
+.panel{width:330px;border-radius:12px;padding:12px 10px 10px;background:var(--bg);color:var(--fg);box-shadow:0 18px 44px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.4)}
+.ph{display:flex;align-items:center;gap:8px;padding:2px 6px 10px;font-weight:650;font-size:14px}
+.ph .sp{flex:1}.ph .st{font-weight:500;font-size:12px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.ph .st i{width:7px;height:7px;border-radius:50%;background:var(--grn)}
+.row{padding:10px 10px 11px;margin:0 -2px;border-radius:10px}.row+.row{margin-top:2px}.row.sel{background:var(--card)}
+.rh{display:flex;align-items:center;gap:7px}.rh svg{width:14px;height:14px;flex:none}
+.rh b{font-weight:650;font-size:13.5px}.rh .iu{color:var(--dim);font-size:11.5px}.rh .sp{flex:1}
+.plan{font-size:10.5px;font-weight:600;color:var(--dim);background:var(--seg);border-radius:5px;padding:1px 5px}
+.pct{font-weight:650;font-size:15px;font-variant-numeric:tabular-nums}.pct small{font-weight:500;font-size:11.5px;color:var(--dim);margin-left:3px}
+.bar{position:relative;height:6px;border-radius:3px;background:var(--track);margin:8px 0 7px}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#D97757}.bar i.spent{background:var(--spent);width:100%}
+.bar b{position:absolute;top:-2px;bottom:-2px;width:2px;border-radius:1px;background:var(--fg)}
+.sub{display:flex;align-items:center;gap:8px;margin:-1px 0 7px;font-size:11px;color:var(--dim)}
+.sub .bar{flex:1;height:3px;margin:0}.sub .bar i{background:#9775C7}.sub .bar b{top:-2px;bottom:-2px;width:2px}
+.rl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.amb{color:var(--amb)}.red{color:var(--red)}.grn{color:var(--grn)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:9px}
+.stats div{background:var(--bg);border-radius:7px;padding:5px 7px}
+.stats span{display:block;font-size:10.5px;color:var(--dim)}.stats b{font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
+.spark{display:block;width:100%;height:46px;margin-top:8px}
+.sep{height:10px}
+.ft{display:flex;align-items:center;gap:8px;padding:2px 4px}
+.seg{display:flex;background:var(--seg);border-radius:8px;padding:2px;flex:1}
+.seg span{flex:1;text-align:center;padding:5px 0;border-radius:6px;font-weight:550;font-size:12.5px;color:var(--dim)}.seg span.on{background:var(--segon);color:var(--segonk)}
+.ib{width:28px;height:28px;display:flex;align-items:center;justify-content:center;color:var(--dim)}.ib svg{width:15px;height:15px}
+.bt{display:flex;justify-content:space-between;align-items:center;padding:9px 6px 2px;font-size:12.5px}.bt b{font-weight:650}.bt span{color:var(--dim)}
+/* app window */
+.win{width:1060px;border-radius:12px;overflow:hidden;background:var(--win);color:var(--fg);display:flex;box-shadow:0 20px 50px rgba(0,0,0,.5),0 0 0 .5px rgba(0,0,0,.5)}
+.side{width:200px;background:var(--side);padding:44px 10px 16px;font-size:13px}
+.side div{padding:6px 10px;border-radius:7px;color:var(--dim);display:flex;gap:8px;align-items:center}.side div.on{background:var(--card);color:var(--fg);font-weight:600}
+.main{flex:1;padding:26px 30px 30px}
+.top{display:flex;align-items:baseline;gap:12px}.top h3{font-size:22px;font-weight:700}.top .sp{flex:1}
+.tabs{display:flex;gap:6px;margin:16px 0 18px}.tabs span{padding:5px 12px;border-radius:7px;background:var(--seg);color:var(--dim);font-weight:600;font-size:12.5px;cursor:pointer}.tabs span.on{background:var(--segon);color:var(--segonk)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tile{background:var(--tile);border-radius:10px;padding:12px 14px}
+.tile span{display:block;color:var(--dim);font-size:12px}.tile b{display:block;font-size:22px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}.tile i{font-style:normal;color:var(--dim);font-size:12px}
+.card{background:var(--tile);border-radius:10px;padding:14px 16px;margin-top:12px}
+.card h4{font-size:13px;font-weight:650;display:flex;align-items:center;gap:10px}.card h4 .sp{flex:1}.card h4 small{color:var(--dim);font-weight:500;font-size:12px}
+.leg{display:flex;gap:14px;font-size:11.5px;color:var(--dim)}.leg i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.two{display:grid;grid-template-columns:1.25fr 1fr;gap:12px}
+.hist{display:flex;align-items:flex-end;gap:8px;height:120px;margin-top:12px}
+.hist div{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;height:100%;justify-content:flex-end;font-size:10.5px;color:var(--dim)}
+.hist div i{width:100%;border-radius:4px 4px 2px 2px;background:#D97757}.hist div i.cap{background:var(--spent)}
+.mrow{display:flex;align-items:center;gap:10px;margin-top:9px;font-size:12.5px}.mrow span:first-child{width:118px}.mrow .bar{flex:1;margin:0}.mrow b{width:62px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.acc{display:grid;grid-template-columns:1.2fr 80px 1.4fr 110px 120px;gap:10px;align-items:center;padding:10px 4px;border-top:1px solid var(--grid);font-size:12.5px;font-variant-numeric:tabular-nums}
+.acc.h{color:var(--dim);font-size:11.5px;border-top:0}
+.acc .bar{margin:0}
+.pill{display:inline-block;padding:1px 7px;border-radius:9px;font-size:11.5px;font-weight:600;background:var(--seg)}
+</style></head><body>
+<h1>Pace and metrics, CodexBar-style</h1>
+<p class="lead">Bringing CodexBar's numbers into Mini Display: <b>pace</b> (how far over or under an even burn you are), <b>runs out in</b>, <b>burn rate</b>, the <b>Fable</b> sub-limit, a <b>burn-down chart</b> and <b>history</b>. Everything here comes from data the app already has (each account's used %, expected %, reset time, plan, local spend logs and the saved reading history). Numbers below are your real readings from this morning.</p>
+<p class="lead" style="color:#E0A458"><b>Owner chose (Dec 16):</b> M1 (menu bar unchanged), P3 (panel), and from the Usage page only the four headline numbers (A1 top row). The chart, past weeks, today and all-accounts parts of A1 are not being built.</p>
+<div class="ctl"><span>Theme:</span><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+
+<h2>1 · Menu bar</h2>
+<p class="lead">Today the item shows just the %. CodexBar can add the pace next to it.</p>
+<div class="stage" id="mb"></div>
+
+<h2>2 · Menu panel</h2>
+<p class="lead">Three levels of detail. All keep §33–§42: solid panel, same bars, board colours, "Updated" footer.</p>
+<div class="stage" id="pn"></div>
+
+<h2>3 · In the app: Usage page</h2>
+<p class="lead">A full metrics view. Pick an account on the tabs; the chart is that account's current window.</p>
+<div class="stage" id="ap"></div>
+
+<script>
+const I={claude:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.3 6.2L18 4.5l-3.1 5.4 6.2-.6-5.6 2.7 5.6 2.7-6.2-.6L18 19.5l-4.7-3.7L12 22l-1.3-6.2L6 19.5l3.1-5.4-6.2.6 5.6-2.7-5.6-2.7 6.2.6L6 4.5l4.7 3.7z"/></svg>',
+codex:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M8 9.5l3 2.5-3 2.5M12.5 15h3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+mark:'<svg viewBox="14 14 72 72" width="16" height="16"><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="currentColor" stroke-width="8"/><circle cx="69" cy="31" r="15" fill="BG"/><circle cx="69" cy="31" r="9" fill="currentColor"/></svg>'};
+// real readings, Dec 16 morning
+const A=[
+ {k:'claude',n:'Personal',plan:'Max 20x',iu:1,used:4,exp:1,r:'Resets in 6d 23h',out:null,early:1,rate:null,fable:{used:2,exp:1}},
+ {k:'claude',n:'Side project',plan:'Max 20x',used:100,exp:61,r:'Back in 2d 17h',lim:1,fable:{used:87,exp:61,out:'15h 23m'}},
+ {k:'claude',n:'Client',plan:'Max 20x',used:100,exp:75,r:'Back in 1d 16h',lim:1,fable:{used:96,exp:75}},
+ {k:'codex',n:'Codex',plan:'Pro',iu:1,used:29,exp:22,r:'Resets in 5d 9h',out:'3d 16h',rate:'0.8%/h'}];
+let T='light';
+const d=a=>a.used-a.exp;
+function paceTxt(a,short){if(a.lim)return'<span class="red">Limit reached</span>';const x=d(a);
+ if(Math.abs(x)<=1)return'On pace';
+ const t=x>0?`${x}% over pace`:`${-x}% under pace`;
+ return a.out?`<span class="amb">${t}${short?'':' · out in '+a.out}</span>`:t}
+function row(a,opt,sel){
+ const pc=a.lim?'red':a.out?'amb':'';
+ let h=`<div class="row ${sel?'sel':''}"><div class="rh">${I[a.k]}<b>${a.n}</b>${opt!='P1'?`<span class="plan">${a.plan}</span>`:''}${a.iu?'<span class="iu">in use</span>':''}<span class="sp"></span><span class="pct ${pc}">${a.used}%<small>used</small></span></div>
+ <div class="bar">${a.lim?'<i class="spent"></i>':`<i style="width:${a.used}%"></i><b style="left:${a.exp}%"></b>`}</div>`;
+ if(opt!='P1'&&a.fable){const f=a.fable;h+=`<div class="sub"><span style="width:38px">Fable</span><div class="bar"><i style="width:${f.used}%"></i><b style="left:${f.exp}%"></b></div><span style="width:74px;text-align:right" class="${f.out?'amb':''}">${f.used}%${f.out?' · out '+f.out.split(' ')[0]:''}</span></div>`}
+ if(opt=='P1')h+=`<div class="rl"><span>${a.r}</span><span>${a.lim?'<span class="red">Limit reached</span>':a.out?'<span class="amb">Out in '+a.out+'</span>':'On pace'}</span></div>`;
+ else h+=`<div class="rl"><span>${a.r}</span><span>${paceTxt(a,opt=='P3'&&sel)}</span></div>`;
+ if(opt=='P3'&&sel){h+=spark(a)+`<div class="stats"><div><span>Pace</span><b class="${a.out?'amb':''}">${d(a)>0?'+':''}${d(a)}%</b></div><div><span>Runs out</span><b class="${a.out?'amb':''}">${a.early?'Too early':a.out||'After reset'}</b></div><div><span>Burn rate</span><b>${a.rate||'—'}</b></div></div>`}
+ return h+'</div>'}
+function spark(a){// burn-down sparkline: used so far vs even pace, dashed projection
+ const W=290,H=46;const el=a.exp/100; // fraction of window elapsed ≈ expected
+ const pts=[];let u=0;for(let i=0;i<=20;i++){const t=i/20*el;u=a.used*Math.pow(i/20,1.25);pts.push([t*W,H-u/100*H])}
+ const proj=a.out?[[el*W,H-a.used/100*H],[Math.min(W,(el+(100-a.used)/((a.used/el)||1))*W),0]]:[[el*W,H-a.used/100*H],[W,H-Math.min(100,a.used/el)/100*H]];
+ return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><line x1="0" y1="${H}" x2="${W}" y2="0" stroke="var(--faint)" stroke-width="1" stroke-dasharray="3 3"/>
+ <polyline fill="none" stroke="#D97757" stroke-width="2" points="${pts.map(p=>p.join(',')).join(' ')}"/>
+ <line x1="${proj[0][0]}" y1="${proj[0][1]}" x2="${proj[1][0]}" y2="${proj[1][1]}" stroke="#D97757" stroke-width="1.5" stroke-dasharray="4 3" opacity=".7"/>
+ <circle cx="${el*W}" cy="${H-a.used/100*H}" r="3" fill="#D97757"/></svg>`}
+function panel(opt,selIdx){const bg=T=='dark'?'#1E1E21':'#FAFAFB';const sel=A[selIdx];const rows=[sel,...A.filter(x=>x!==sel)];
+ return `<div class="panel ${T}"><div class="ph">${I.mark.replace('BG',bg)}Mini Display<span class="sp"></span><span class="st"><i style="background:var(--faint)"></i>Board disconnected</span></div>
+ ${rows.map(a=>row(a,opt,a===sel)).join('')}
+ <div class="sep"></div><div class="ft"><div class="seg"><span>Here</span><span>Phone</span><span class="on">Away</span></div>
+ <div class="ib"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></div>
+ <div class="ib"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></div>
+ <div class="ib"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v9M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></div></div>
+ <div class="bt"><b>Open Mini Display</b><span>Updated just now</span></div></div>`}
+function menubars(){const c=A[0],x=A[3];
+ const M=[['M1','Today','Just the %. Unchanged.',`<span class="it">${I.claude}${c.used}%</span><span class="it">${I.codex}${x.used}%</span>`],
+ ['M2','% · pace','CodexBar\'s "45% · +5%". The second number is how far over (+) or under (−) an even pace you are. Plain text, no colour, so the menu bar stays monochrome (§23).',`<span class="it">${I.claude}${c.used}%<span class="pd">· +${d(c)}</span></span><span class="it">${I.codex}${x.used}%<span class="pd">· +${d(x)}</span></span>`],
+ ['M3','% + warning mark','Only the %, plus a small "!" when an account is set to run out before it resets. Quietest way to get the warning without numbers.',`<span class="it">${I.claude}${c.used}%</span><span class="it">${I.codex}${x.used}%<span class="pd" style="opacity:1;font-weight:700">!</span></span>`]];
+ return M.map(([k,t,n,inner])=>`<div class="col" style="width:330px"><div class="lab">${k} · ${t}${k=='M1'?'<em>Recommended</em>':''}</div><div class="mbar ${T}">${inner}<span>Wed 10:42 AM</span></div><p class="note">${n}</p></div>`).join('')}
+function panels(){const P=[['P1','Today','Unchanged, for comparison: reset on the left, "Out in…" or "On pace" on the right.'],
+ ['P2','Pace on every row','Adds CodexBar\'s pace wording ("3% over pace", amber with "· out in…" only when it runs out before reset), the plan chip, and a thin <b>Fable</b> sub-bar under each Claude account with its own pace tick. Same height per row +11 px.'],
+ ['P3','P2 + detail on the clicked account','Recommended. The account you clicked also gets a small burn-down (solid = used so far, dotted = even pace, dashed = where it\'s heading) and three numbers: pace, runs out, burn rate. Other rows stay as P2.']];
+ return P.map(([k,t,n])=>`<div class="col"><div class="lab">${k} · ${t}${k=='P3'?'<em>Recommended</em>':''}</div>${panel(k,k=='P3'?3:0)}<p class="note">${n}</p></div>`).join('')}
+function chart(a){const W=640,H=210,L=34,B=22,w=W-L-8,h=H-B-10;
+ const el=a.lim?0.39:a.exp/100;const X=t=>L+t*w,Y=p=>10+h-p/100*h;
+ let pts=[];for(let i=0;i<=40;i++){const t=i/40*el;const p=a.lim?Math.min(100,100*Math.pow(i/40,0.7)*1.0):a.used*Math.pow(i/40,1.2)+Math.sin(i*1.3)*0.6*(i/40);pts.push([X(t),Y(Math.max(0,p))])}
+ const rate=a.used/el;const runT=a.lim?el*0.62:(a.out?el+(100-a.used)/rate:null);
+ let grid='';for(const p of [0,25,50,75,100])grid+=`<line x1="${L}" x2="${W-8}" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--grid)"/><text x="${L-6}" y="${Y(p)+4}" text-anchor="end" font-size="10" fill="var(--dim)">${p}%</text>`;
+ const days=['Wed','Thu','Fri','Sat','Sun','Mon','Tue','Wed'];days.forEach((dd,i)=>grid+=`<text x="${X(i/7)}" y="${H-4}" text-anchor="middle" font-size="10" fill="var(--dim)">${dd}</text>`);
+ const proj=a.lim?'':`<line x1="${X(el)}" y1="${Y(a.used)}" x2="${X(a.out?Math.min(1,runT):1)}" y2="${Y(a.out?100:Math.min(100,rate))}" stroke="#D97757" stroke-width="2" stroke-dasharray="6 4" opacity=".75"/>`;
+ const runMark=a.out?`<line x1="${X(runT)}" x2="${X(runT)}" y1="${Y(100)}" y2="${Y(0)}" stroke="var(--amb)" stroke-dasharray="2 3"/><text x="${X(runT)+5}" y="${Y(92)}" font-size="11" fill="var(--amb)">Runs out ${a.out}</text>`:'';
+ const limMark=a.lim?`<rect x="${X(el*0.62)}" y="${Y(100)}" width="${X(el)-X(el*0.62)}" height="${h}" fill="var(--red)" opacity=".08"/><text x="${X(el*0.62)+6}" y="${Y(92)}" font-size="11" fill="var(--red)">Limit reached</text>`:'';
+ return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin-top:10px">${grid}
+ <line x1="${X(0)}" y1="${Y(0)}" x2="${X(1)}" y2="${Y(100)}" stroke="var(--faint)" stroke-width="1.2" stroke-dasharray="3 4"/>${limMark}
+ <polyline fill="none" stroke="#D97757" stroke-width="2.5" stroke-linejoin="round" points="${pts.map(p=>p.join(',')).join(' ')}"/>${proj}${runMark}
+ <line x1="${X(el)}" x2="${X(el)}" y1="${Y(100)}" y2="${Y(0)}" stroke="var(--dim)" stroke-width="1"/><text x="${X(el)}" y="${Y(100)-0}" dy="-1" text-anchor="middle" font-size="10" fill="var(--dim)">now</text>
+ <circle cx="${X(el)}" cy="${Y(a.used)}" r="4" fill="#D97757"/></svg>`}
+let TAB=3;
+function app(){const a=A[TAB];const x=d(a);
+ const hist=a.k=='codex'?[34,52,41,66,58,47,72,29]:a.lim?[100,88,100,100,93,100,79,100]:[62,48,71,100,55,84,90,4];
+ return `<div class="win ${T}"><div class="side"><div class="on">Usage</div><div>Accounts</div><div>Board</div><div>Settings</div></div><div class="main">
+ <div class="top"><h3>Usage</h3><span class="sp"></span><span style="color:var(--dim);font-size:12.5px">Updated just now</span></div>
+ <div class="tabs">${A.map((b,i)=>`<span data-tab="${i}" class="${i==TAB?'on':''}">${b.n}</span>`).join('')}</div>
+ <div class="tiles">
+  <div class="tile"><span>Used this week</span><b class="${a.lim?'red':a.out?'amb':''}">${a.used}%</b><i>${a.r}</i></div>
+  <div class="tile"><span>Pace</span><b class="${a.out?'amb':a.lim?'red':''}">${a.lim?'Hit limit':(x>0?'+':'')+x+'%'}</b><i>${a.lim?'with 2d 17h to go':x>0?'over an even burn':'under an even burn'}</i></div>
+  <div class="tile"><span>Runs out</span><b class="${a.out?'amb':''}">${a.lim?'—':a.early?'Too early':a.out||'After reset'}</b><i>${a.lim?'back '+a.r.replace('Back in ','in '):a.early?'needs a few hours of use':a.out?'before the reset':'at this pace'}</i></div>
+  <div class="tile"><span>Burn rate</span><b>${a.rate||'—'}</b><i>${a.lim?'limit reached':a.early?'window just started':'average this window'}</i></div></div>
+ <div class="card"><h4>This week<span class="sp"></span><span class="leg"><span><i style="background:#D97757"></i>Used</span><span><i style="background:var(--faint)"></i>Even pace</span><span><i style="background:#D97757;opacity:.6"></i>Heading</span></span></h4>${chart(a)}</div>
+ <div class="two">
+  <div class="card"><h4>Past weeks<span class="sp"></span><small>% of the weekly limit used</small></h4><div class="hist">${hist.map((p,i)=>`<div><span>${p==100?'<span class="red">max</span>':p+'%'}</span><i class="${p==100?'cap':''}" style="height:${Math.max(3,p*0.8)}%"></i>${i==7?'Now':'W'+(i-7)}</div>`).join('')}</div></div>
+  <div class="card"><h4>Today<span class="sp"></span><small>from local logs</small></h4>
+   <div class="tiles" style="grid-template-columns:repeat(3,1fr);margin-top:10px"><div class="tile" style="background:var(--win)"><span>Spend</span><b style="font-size:18px">$33</b></div><div class="tile" style="background:var(--win)"><span>Tokens</span><b style="font-size:18px">41.2M</b></div><div class="tile" style="background:var(--win)"><span>Sessions</span><b style="font-size:18px">7</b></div></div>
+   <div class="mrow"><span>Fable</span><div class="bar"><i style="width:68%;background:#9775C7"></i></div><b>$22.40</b></div>
+   <div class="mrow"><span>Opus</span><div class="bar"><i style="width:27%"></i></div><b>$8.90</b></div>
+   <div class="mrow"><span>Haiku</span><div class="bar"><i style="width:6%;background:var(--faint)"></i></div><b>$1.90</b></div>
+   <div class="mrow" style="color:var(--dim)"><span>30 days</span><span style="flex:1"></span><b style="color:var(--fg)">$26,944</b></div></div></div>
+ <div class="card"><h4>All accounts</h4>
+  <div class="acc h"><span>Account</span><span>Used</span><span>Week</span><span>Pace</span><span>Runs out</span></div>
+  ${A.map(b=>`<div class="acc"><span style="display:flex;gap:7px;align-items:center">${I[b.k].replace('<svg','<svg width="13" height="13"')}<b style="font-weight:600">${b.n}</b><span class="plan">${b.plan}</span></span><span class="${b.lim?'red':b.out?'amb':''}" style="font-weight:650">${b.used}%</span><div class="bar">${b.lim?'<i class="spent"></i>':`<i style="width:${b.used}%"></i><b style="left:${b.exp}%"></b>`}</div><span>${b.lim?'<span class="pill red">Limit</span>':`<span class="pill ${b.out?'amb':''}">${d(b)>0?'+':''}${d(b)}%</span>`}</span><span class="${b.out?'amb':''}">${b.lim?b.r:b.early?'Too early':b.out||'After reset'}</span></div>`).join('')}
+ </div></div></div>`}
+function draw(){document.getElementById('mb').innerHTML=menubars();document.getElementById('pn').innerHTML=panels();
+ document.getElementById('ap').innerHTML=`<div class="col"><div class="lab">A1 · Usage page with pace, forecast and history</div>${app()}<p class="note" style="max-width:1060px">Four headline numbers for the chosen account (used, <b>pace</b>, <b>runs out</b>, <b>burn rate</b>); a <b>burn-down chart</b> of this week (solid = used, dotted = even pace, dashed = where it's heading, with the run-out time marked); <b>past weeks</b> so you can see which weeks hit the limit; <b>today</b>'s spend, tokens and sessions with a per-model split; and an <b>all accounts</b> table with pace and run-out side by side. Account detail gets the same chart.</p></div>`;
+ document.querySelectorAll('[data-t]').forEach(b=>{b.classList.toggle('on',b.dataset.t==T);b.onclick=()=>{T=b.dataset.t;draw()}});
+ document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{TAB=+b.dataset.tab;draw()})}
+draw();
+</script></body></html>

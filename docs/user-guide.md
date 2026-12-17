@@ -11,10 +11,10 @@ The macOS and Windows packages are not signed with a publisher certificate.
 
 | OS | File | Install |
 | --- | --- | --- |
-| macOS | `clawdmeter-<version>-macos-universal.dmg` | Open it and drag **Clawdmeter** to **Applications**. The first launch is blocked: open **System Settings → Privacy & Security**, click **Open Anyway**, then allow Bluetooth access. |
+| macOS | `clawdmeter-<version>-macos-universal.dmg` | Open it and drag **Mini Display** to **Applications**. The first launch is blocked: open **System Settings → Privacy & Security**, click **Open Anyway**, then allow Bluetooth access. |
 | Windows | `clawdmeter-<version>-windows-x86_64.msi` | Run it. If SmartScreen stops it, click **More info → Run anyway**. Installs for your user only (no admin) with a Start Menu entry; newer versions upgrade in place. |
 | Debian, Ubuntu | `clawdmeter_<version>_amd64.deb` | `sudo apt install ./clawdmeter_<version>_amd64.deb` |
-| Other Linux | `clawdmeter-<version>-x86_64.AppImage` | `chmod +x clawdmeter-*.AppImage` and run it. Keep it in one place: Start at login opens the file. The Claude Code hooks run a copy of its binary in `~/.config/clawdmeter/appimage/`, renewed when the AppImage changes. |
+| Other Linux | `clawdmeter-<version>-x86_64.AppImage` | `chmod +x clawdmeter-*.AppImage` and run it. Keep it in one place: Start at login opens the file. The Claude Code hooks run a copy of its binary in `~/.config/mini-display/appimage/`, renewed when the AppImage changes. |
 | NixOS, Nix | — | `nix run github:HermannBjorgvin/Clawdmeter`, or see [Nix](#nix). |
 
 Portable archives (`.tar.gz` for Linux and macOS, `.zip` for Windows) are on
@@ -47,7 +47,7 @@ reinstall the hooks from the **Hooks** page and toggle **Start at login** after
 an upgrade. `nix develop` gives a shell with Rust, PlatformIO and the Linux
 libraries.
 
-Launch Clawdmeter to open setup. It stays in the tray or macOS menu bar.
+Launch Mini Display to open setup. It stays in the tray or macOS menu bar.
 Its menu shows what the device shows: the link, the account, and each usage
 meter with its reset countdown (one **Spend** meter on a spend-capped
 account). On macOS the top of the menu draws them as on
@@ -56,7 +56,7 @@ the device, with Clawd and the bars (and the pace marker when it's on), and
 and weekly percentages beside the icon. The reload button in the corner of
 the macOS menu checks usage now and keeps the menu open while it does; it's
 dimmed while a check can't run yet (its tooltip says when it can). The
-bottom row has **Open Clawdmeter** and, on the right, an update icon with an
+bottom row has **Open Mini Display** and, on the right, an update icon with an
 orange dot while a newer release is out (it opens **Update** to install the
 new app first, then **Flash** for the board's firmware; skip the app's
 release and it stays hidden until the next one), a speaker
@@ -66,9 +66,9 @@ The board's own alert chime isn't in the tray menu: switch it with **Alert
 chime** on the Device page. On Linux and Windows the menu lists **Refresh
 usage** (greyed out, saying when it can check again, until a check can run),
 **Chime on this computer** (checked while the Overview's switch is on;
-clicking it flips that switch), **Open Clawdmeter**, **Settings…**,
-**Update Clawdmeter to v…** or **Update firmware to v…** and **Quit
-Clawdmeter** instead, with the same conditions. Every platform's menu also
+clicking it flips that switch), **Open Mini Display**, **Settings…**,
+**Update Mini Display to v…** or **Update firmware to v…** and **Quit
+Mini Display** instead, with the same conditions. Every platform's menu also
 has the **Keep awake with the lid closed** submenu
 ([below](#keep-awake-with-the-lid-closed)). With the pace marker on,
 their usage rows end with the marker's verdict: *on pace*, *ahead of pace*
@@ -136,15 +136,15 @@ on the computer's Bluetooth. Pairing and settings are kept.
 
 ## Pair over Bluetooth
 
-Pair **Clawdmeter** in your computer's Bluetooth settings. It appears as a
-keyboard because its buttons send key presses.
+Pair **Mini Display** in your computer's Bluetooth settings. It appears as a
+keyboard during pairing.
 
 - Linux: use the desktop Bluetooth settings, or run `bluetoothctl`, then
   `scan on`, `pair <MAC>`, and `trust <MAC>`.
-- macOS: System Settings → Bluetooth → **Connect** next to Clawdmeter.
-- Windows: Settings → Bluetooth & devices → Add device → Bluetooth → Clawdmeter.
+- macOS: System Settings → Bluetooth → **Connect** next to Mini Display.
+- Windows: Settings → Bluetooth & devices → Add device → Bluetooth → Mini Display.
 
-For normal operation, the app looks for an OS-known Clawdmeter rather than
+For normal operation, the app looks for an OS-known Mini Display rather than
 connecting to arbitrary nearby devices. On boards with a software-controlled
 PWR button, hold it for about 3 seconds, then release to clear the device's
 Bluetooth bonds. The LCD-4's PWR key resets the board; it does not clear pairing.
@@ -155,7 +155,7 @@ Open **Hooks**, select the accounts to update, and review the changes to
 `settings.json` before saving. Changes Claude Code makes to the file while
 the review is open are kept. The first time a file is changed, the original
 is saved as `settings.json.bak`; later changes keep that backup. Other hooks
-remain in place. On macOS, move Clawdmeter to Applications before setting up
+remain in place. On macOS, move Mini Display to Applications before setting up
 hooks or Start at login; on Windows, extract it from the zip first.
 
 Hooks let Clawd react to activity and show alerts. The local event log
@@ -251,9 +251,9 @@ shutting down all put the computer back as it was. What that means differs by sy
 | macOS | Sets a flag in the kernel that stops the lid from sleeping the Mac. No admin rights are needed and no setting is written to disk. | The same guard clears the flag. |
 
 If the guard dies with the app (a power cut, or both ended at once), the
-change stays until Clawdmeter next starts: on Windows the laptop then
+change stays until Mini Display next starts: on Windows the laptop then
 doesn't sleep on battery, lid open or shut, and on macOS the lid doesn't
-sleep the Mac until it restarts. Start Clawdmeter once to put it right.
+sleep the Mac until it restarts. Start Mini Display once to put it right.
 
 Things to know:
 
@@ -265,7 +265,7 @@ Things to know:
   not a documented part of macOS: on some Macs it is reported to have no
   effect, and macOS may clear it when the power source changes, so a Mac
   can still go to sleep when you plug or unplug it with the lid shut.
-  Another keep-awake app that uses the same flag and Clawdmeter will clear
+  Another keep-awake app that uses the same flag and Mini Display will clear
   each other's.
 - **Windows:** if your organisation's policy sets the lid action, the title
   reads *(unavailable)* and nothing is changed. If you switch power plans
@@ -319,22 +319,14 @@ It follows the **Clock**'s 12 or 24 hours, or this computer's while the
 clock is off. On a board whose cards are too narrow for a line with both, it
 shows the time alone, and the countdown where even the time doesn't fit.
 
-**Colors** sets the board's palette. **System theme**, the default, follows
-this computer's light or dark mode: the board shows **Dark** (its own
-palette) or **Light** and switches within a couple of seconds when the mode
-changes, while usage is current (with stale numbers it waits for the next
-reading). **Solarized** does the same between **Solarized Dark** and
-**Solarized Light**.
-Pick Dark, Light or another theme to keep one palette, or **Custom +** to
-choose each colour. The e-paper board stays black on white whatever is
-chosen. A setup that makes things dark only through `GTK_THEME` (common on
-tiling window managers) and leaves the desktop's colour scheme at its
-default gets the Light board with System theme or Solarized: pick Dark or
-Solarized Dark there.
+**Appearance** on the Board page sets a light or dark display. Its default
+is Dark. Use **Number on the board** to choose remaining or used capacity.
+The Mac has its own Appearance control in Settings. Choose Follow Mac,
+Light or Dark. Night mode keeps its dim clock in either palette.
 
 Accounts with no 5-hour limit, such as Ultra (formerly Max 20x) once
 Anthropic has verified the account, show only the **Weekly** meter on the
-device, the Overview page and the tray. Clawdmeter goes by what the usage
+device, the Overview page and the tray. Mini Display goes by what the usage
 server reports, not by the plan's name: an Ultra account that isn't verified
 yet still has a temporary 5-hour limit and keeps the Session meter until the
 limit goes. For these accounts the reset chime and Clawd's fresh-window jump
@@ -343,10 +335,7 @@ session as not started; update it from the Flash page.
 
 Accounts with a Fable weekly limit get a purple strip at the left end of
 the **Weekly** bar, on the device, the Overview page and the macOS tray
-menu. The device draws it in the chosen theme's own purple (**Fable** under
-**Custom +**); the Overview and the tray, like their other meters, use the
-Dark or Light theme's, whichever matches your computer's light or dark
-appearance. Fable's limit is half the weekly limit, so the strip grows to the middle of the
+menu. Fable's limit is half the weekly limit, so the strip grows to the middle of the
 bar as Fable is used: when it reaches the middle, Fable is used up for the
 week, while the rest of the bar still shows the overall weekly usage. Its
 right end is straight; it never runs past the weekly fill, and it fills
@@ -428,7 +417,7 @@ boards keep their picture and ignore the setting.
 
 The device names what the session is waiting for in one short line:
 **Question for you**, **Permission needed!**, **Waiting for you!** (an idle
-prompt) or **MCP request!**. The test alert says **Clawdmeter test alert**.
+prompt) or **MCP request!**. The test alert says **Mini Display test alert**.
 
 A tap or the device's two-minute timeout dismisses the alert on the device
 and tells the app to clear it from the tray too. Answering also clears the
@@ -451,26 +440,24 @@ the status line says **Stale**). The last reading is retained rather than
 replaced with zero. See [Clawd's director](clawd-director.md) for timing
 and character rules.
 
-### Board v2: chats, Desk Status and the night clock
+### Mini Display
 
-This fork's firmware (it reports `v2` to the app) has a screen of its own
-on panels with room for it. It shows while the app sends two or more
-accounts; with one account, or the official app, the board keeps the usual
-screen.
+The board can show four account tiles. Touch one for the reset time, the
+limits available for that account and its last seven days of local activity.
+Touch again to return or wait 15 seconds. With one configured account the
+same detail stays under the clock. After two minutes without an update,
+the offline clock replaces the account data.
 
 - **Header**: the time, and a Desk Status pill (Here, Phone or Away) from
   your Desk Status page (`desk_url`, by default `http://localhost:4777`).
   A change you make shows faded until the page confirms it.
-- **Account rows**: up to four, in the order set on the Accounts page (drag
-  a row by its handle, or Alt+Up/Down; click a name to rename it). Each row
-  is the weekly % with a red tick where even use would be by now; the
-  account the board follows has a dot (the account Orca launches Claude
-  with, when Orca is running). Under the name: when the week resets, and
-  "Out in ..." in orange when the pace runs out first ("Limit reached" in
-  red). An account not read yet shows `--`, never 0 %.
+- **Account tiles** follow the order on the Accounts page. Drag a handle
+  to reorder accounts. Click a name to rename it. A dot marks the account
+  in use. Amber indicates a projected run-out, and red shows a limit.
+  An unread account displays two dashes.
 - **Waiting chats**: Orca chats waiting on you take the whole screen until
   they're answered or hidden: one chat big in the middle (its icon, who's
-  asking, the chat's name), several as a list of up to four with "+N more"
+  asking, the chat's name), several as a list of up to three with "+N more"
   under them. Who's asking is the project and worktree (a folder context's
   own name). Names shrink to fit rather than being cut. A new
   one dings once (chats starting within 5 seconds of each other, or of a
@@ -497,80 +484,59 @@ screen.
 - **A Claude Code question** with no chat card for it (Orca off or down, or
   another session) shows as a banner over the header; tap it to dismiss.
 
-On macOS the menu bar icon is a plain screen: it fades while the board is
-away and gets a dot while a chat waits. Its menu has the same Desk Status
-buttons, up to two waiting chats with Hide, and a row per account. On
-Linux and Windows, a **Desk Status** submenu switches it.
+On macOS the menu bar follows the account in use in Orca, even when you
+pin a different one to the board. Choose **Settings → Menu bar** to add
+accounts, drag them into order or switch between the percentage remaining
+and the percentage used. A short label appears only when two visible
+accounts share a provider. Clear a custom label to restore the initials
+or X for Codex. An exhausted account shows when it comes back. A dash
+means there is no current reading.
+
+Click any item to open the same panel with Desk Status, waiting chats and
+usage. When there are no items, the Mini Display icon keeps the menu
+available. Linux and Windows have a **Desk Status** submenu.
+
+### Connecting the 2.16 board
+
+The logo draws once at power on. **Ready to pair** means the board has
+no saved owner. A paired board shows the connection it is trying and,
+after two minutes without the Mac, the offline clock if enabled.
+**Reading your usage** shows placeholders until the first reading arrives.
+The update confirmation shows the version currently installed. Tap to
+install or let the countdown expire to skip.
 
 ### Buttons
 
-| Button | Action |
-| --- | --- |
-| BOOT | By default, hold to send Space to the focused window, for Claude Code voice input. GPIO 0 on S3; GPIO 9 on C6. |
-| Secondary, where fitted | By default, send Shift+Tab to the focused window. S3 2.16: GPIO 18; C6 2.16: GPIO 10; LCD-1.54: GPIO 5. |
-| PWR, where software-controlled | Short press: by default, brightness. Hold about 3 seconds and release: clear pairing. |
+Choose Brightness, Next account, Desk Status, Hide chats / night or Nothing.
+Old key and media shortcuts become Nothing. The Desk Status button and a
+knock on the casing open the same picker. Knock again to cycle Here, Phone
+and Away. Wait three seconds to save. A single knock leaves the status alone.
 
-Each button can do something else. **Controls** on the app's Device page
-shows your board's buttons as keys, in the order they sit on it and under
-their names there (on the 2.16: Left, PWR, Right), each with what it does.
-Click one to change it:
+### Sounds
 
-- **Keys**: send Space, Shift+Tab, Tab, Enter or Esc. Space is held while you
-  hold the button; the others are tapped once per press.
-- **Media**: Play/Pause, Previous, Next, Volume down, Volume up or Mute.
-  Volume repeats while you hold the button.
-- **Other**: **Brightness** cycles the screen brightness, so a board without
-  a PWR button can have one; **Next account** picks the next choice in the
-  Overview's drop-down (offered once you have two or more accounts; the
-  board names it for a moment); **Nothing** leaves the button to wake the
-  screen. Next account needs firmware with it: older firmware ignores it and
-  the button keeps what it did before. With board v2 firmware there are two
-  more: **Desk Status** cycles Here, Phone and Away, and **Hide chats /
-  night** hides the chats showing or, with none, switches the night clock.
-  The app's defaults for this fork are Desk Status on Left and Hide chats /
-  night on Right.
-- **Shortcut**: a keyboard shortcut of your own. Click the shortcut field
-  (or Record) and press the keys, such as Ctrl+Shift+M or Cmd+Shift+M for
-  Teams mute, Alt+A for Zoom, or Win+Alt+K for the Windows 11 microphone.
-  Escape is recorded like any other key; Cancel stops listening. Turn the
-  Ctrl, Shift, Alt and Cmd/Win/Super switches on or off afterwards for
-  shortcuts your system keeps to itself while recording. **Hold while
-  pressed** keeps the keys down while you hold the button, for push to talk
-  such as Teams' Ctrl+Space; otherwise they are tapped.
+Choose sound numbers in the config file. Run the app executable with
+the arguments preview-sound and a number from 1 through 8 to hear a
+sample on the Mac and the connected board. Night and quiet hours silence
+previews too.
 
-PWR can only tap: a short press registers when you let go, so it has no
-Hold switch, and volume doesn't repeat on it. Holding PWR to clear the
-pairing works whatever its action. On boards without a touchscreen, the
-first press of BOOT (or of PWR, if it's the only button) during an alert
-dismisses the alert instead.
+### Wi-Fi
 
-The board sends key positions as on a US keyboard, and your computer reads
-them with its own layout. The app records the character a key types and
-sends the US key that types it, so recording is reliable on US-like layouts
-(QWERTY with US punctuation). On others, such as AZERTY or QWERTZ, some
-letters, digits and punctuation land on a different key: check the shortcut
-after recording it. The app says so when a key can't be sent, such as a
-letter that isn't on a US keyboard. Keypad digits are recorded as the digits
-above the letters.
+Pair over Bluetooth first. With the tray app connected, run the bundled
+executable with the arguments shown below. Supply the password through
+standard input. The example uses a US Eastern time zone.
 
-Media keys and F13–F24 came with a change to the board's Bluetooth keyboard
-description. After updating from older firmware, the board tells your
-computer when they next connect, so it reads the description again. If
-media keys or F13–F24 still do nothing, your computer kept the old
-description: forget Clawdmeter in your Bluetooth settings, clear the
-board's pairing (hold PWR about 3 seconds and release, or **Clear the
-board's pairing** on the Device page over USB) and pair it again. You only
-need to do this once. After going back to older firmware and updating again,
-re-pair the same way if the keys misbehave.
+    "/Applications/Mini Display.app/Contents/MacOS/clawdmeter" wifi-setup "Network name" "EST5EDT,M3.2.0,M11.1.0"
 
-The LCD-4 has one user button, BOOT. Its PWR key is a hardware reset.
+Use the same executable with the single argument wifi-forget to remove
+the network. Mini Display prefers Wi-Fi while authenticated. Bluetooth
+stays available if Wi-Fi drops.
 
 ## Settings and files
 
-On Linux and macOS, config and state live in `~/.config/clawdmeter/`.
-On Windows, they live in `%LOCALAPPDATA%\Clawdmeter\`.
-The config file is `~/.config/clawdmeter/config` on Linux and macOS, or
-`%LOCALAPPDATA%\Clawdmeter\config` on Windows. It uses `key = value` lines. The app reloads it every few
+On Linux and macOS, config and state live in `~/.config/mini-display/`.
+On Windows, they live in `%LOCALAPPDATA%\Mini Display\`.
+The config file is `~/.config/mini-display/config` on Linux and macOS, or
+`%LOCALAPPDATA%\Mini Display\config` on Windows. It uses `key = value` lines. The app reloads it every few
 seconds and preserves comments and unknown keys when saving.
 
 | Key | Default | Effect |
@@ -590,9 +556,16 @@ seconds and preserves comments and unknown keys when saving.
 | `tap_face` | `on` | `off` stops a tap on the meters from bringing Clawd's face up. Set with **Face on tap** on the Device page. |
 | `display_sleep` | `off` | When the device's panel goes dark on its own while plugged in: `quiet` through the quiet hours, `computer` while the Bluetooth link to the computer is down (it is asleep, off or out of range). Not on the Device page any more; set it here. |
 | `quiet_from`, `quiet_to` | `23:00`, `07:00` | The quiet hours of `display_sleep = quiet`, 24-hour `HH:MM` in this computer's time; they run past midnight when `quiet_to` is the earlier, and the same time for both means never. Also the ding's quiet hours (`quiet_sound`), set with **Quiet hours** under Sound on the Device page. |
-| `menu_bar_usage` | `off` | macOS: `on` shows the higher of the session and weekly percentages beside the menu bar icon (spend, on a spend-capped account), so the limit closest to stopping you. Set with **Show usage in the menu bar** on the Settings page. |
-| `theme` | `system` | The device's colours, Clawd's included: `system` (Dark or Light, following this computer's light or dark mode, and switching when it does; `clawd`, the old default, means the same), `dark` (the board's own palette), `light`, `catppuccin_mocha`, `dracula`, `gruvbox`, `monokai`, `nord`, `one_dark`, `solarized` (Solarized Dark or Light, following the mode like `system`), `solarized_dark`, `solarized_light`, `tokyo_night`, or `custom` for the `color_*` keys below. Set with **Colors** under Advanced on the Settings page. |
-| `color_<name>` | the default palette | The custom theme's colours as `rrggbb` (no `#`, which starts a comment): `color_bg`, `color_panel`, `color_text`, `color_dim`, `color_accent`, `color_green`, `color_amber`, `color_red`, `color_bar_bg`, `color_clawd`, `color_eye`, `color_fable` (the Fable strip in the weekly bar). Used only with `theme = custom` and kept while a preset is chosen. Set with **Custom +** under **Colors** (Settings, Advanced) (a swatch or a typed hex code). The first time, Custom starts from the theme you're on and writes all twelve keys; from then on it keeps its own colours. A custom theme saved before `color_fable` existed starts it at the Dark theme's violet. |
+| menu_in_use | on | Include the active account once, even if it is also selected below. |
+| menu_also | empty | Additional profile folders, separated by commas. |
+| menu_order | account order | Folders in menu bar order. |
+| menu_labels | initials | Short labels in the same format as account_labels. |
+| menu_used | off | Show percent used in the menu bar. |
+| theme | dark | Board appearance. Choose dark or light. |
+| app_appearance | system | Follow the Mac, or choose light or dark. |
+| percent_used | off | Display used capacity instead of remaining capacity. |
+| offline_clock | on | Show the offline clock after two minutes. |
+| sound_chat, sound_back, sound_warning | 1, 2, 3 | Use 0 for silence or 1–8 for Strike, Rise, Fall, Pluck, Glass, Double tap, Knock and Chord. |
 | `codex_dirs` | `~/.codex` when signed in | Comma-separated Codex folders (a trial). Absent: the Codex CLI's folder (`$CODEX_HOME`, else `~/.codex`) when it has an `auth.json`; empty: none. |
 | `device_account` | `auto` | The account the device shows: one of the `config_dirs` or `codex_dirs` folders, or `auto` (the same as no key) for the account whose usage increased most recently. A folder that isn't listed is ignored, and while the chosen account can't be read (not checked yet, its last three checks failed, or a Codex account's sign-in has ended) the device shows the automatic choice. Set with the drop-down at the top of the Overview or the tray's **Show on device** menu; removing the account from the Accounts page clears it. |
 | `poll_interval` | automatic | Override working and no-hooks polling intervals, in seconds. The scheduler enforces at least 120 seconds per account. Quiet and other-account schedules still apply. |
@@ -624,14 +597,14 @@ run as `daemon.log.1`. **Settings** links to the log and config file.
 
 Two sources are used per account:
 
-- **While the account's 5-hour session is running**, Clawdmeter has Claude
+- **While the account's 5-hour session is running**, Mini Display has Claude
   Code send one short Haiku message (no tools, hooks, MCP servers or saved
   session) and reads the usage from its rate-limit headers.
 - **Otherwise**, it asks Claude's usage endpoint
   (`api.anthropic.com/api/oauth/usage`) with the sign-in Claude Code already
   stored (the macOS Keychain, or `.credentials.json` in the account folder).
-  Clawdmeter only reads that token; it never refreshes it. When it has
-  expired or is refused, Clawdmeter runs `claude -p /usage` instead, which
+  Mini Display only reads that token; it never refreshes it. When it has
+  expired or is refused, Mini Display runs `claude -p /usage` instead, which
   renews it and sends no message. A rate-limited answer pauses that
   account's checks until exactly when the server says, across restarts and
   whatever asks (Refresh now included), because asking during the pause
@@ -663,7 +636,7 @@ Claude Code, usage still updates every 12 minutes from the usage endpoint.
 
 A Codex account is read from the endpoint the Codex CLI uses
 (`chatgpt.com/backend-api/wham/usage`) with the sign-in in its `auth.json`,
-which Clawdmeter only reads and never refreshes: an expired or refused one is
+which Mini Display only reads and never refreshes: an expired or refused one is
 no data until Codex renews it (the account drops off the device meanwhile). The reset credits' expiry dates come
 from one more read-only call the CLI makes, at most hourly. When the
 endpoint doesn't answer (it is slow, so the wait is 30 seconds), the newest
@@ -702,7 +675,7 @@ device address to try first.
 - **Cannot write firmware:** check the USB data cable and follow the Flash
   page's serial-port permission instructions.
 - **A Bluetooth update stops or doesn't start:** keep the board close to the
-  computer and check that Clawdmeter is running in the menu bar or tray (the
+  computer and check that Mini Display is running in the menu bar or tray (the
   update goes over its link), then retry. A USB flash always works.
 - **Cannot reconnect:** check pairing in your OS's Bluetooth settings.
   On the LCD-4, hold the pairing hint on the touchscreen for five seconds

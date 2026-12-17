@@ -1,6 +1,7 @@
 // Board v2 writes: chats, Desk Status, night clock, brightness, icons.
 //   pio test -d firmware -e native -f test_board_v2
 #include <unity.h>
+#include <initializer_list>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,9 @@ void tearDown(void) {}
 // ---- classify ---------------------------------------------------------------
 
 static void test_classify_each_kind(void) {
+    TEST_ASSERT_EQUAL(W_MINI, v2_classify(R"({"md":{"used":true,"sounds":[0,2,7]}})"));
+    TEST_ASSERT_EQUAL(W_WIFI, v2_classify(R"({"wifi" : {"forget":true}})"));
+    TEST_ASSERT_EQUAL(W_NONE, v2_classify(R"({"mdx":"md","w":54,"other":{"wifi":1}})"));
     TEST_ASSERT_EQUAL(W_CHATS, v2_classify("{\"wc\":{\"r\":1,\"n\":0,\"c\":[]}}"));
     TEST_ASSERT_EQUAL(W_DESK,  v2_classify("{\"dk\":\"here\"}"));
     TEST_ASSERT_EQUAL(W_ICON,  v2_classify("{\"ic\":\"3f9a1c\",\"n\":0,\"of\":1,\"d\":\"AA==\"}"));
@@ -202,20 +206,20 @@ static void test_night_parse(void) {
 static void test_night_seeds_clock(void) {
     NightCmd n = {};
     TEST_ASSERT_TRUE(night_parse("{\"nc\":{\"on\":1,\"t\":1765747440,\"z\":-300,\"f\":12}}", &n));
-    char hm[6], ap[3], date[12];
+    char hm[6], ap[3], date[NIGHT_DATE_SIZE];
     // 2025-12-14 21:24:00 UTC is 16:24 at UTC-5.
     night_format(n.epoch, n.utc_off_min, n.fmt, hm, ap, date);
     TEST_ASSERT_EQUAL_STRING("4:24", hm);
     TEST_ASSERT_EQUAL_STRING("PM", ap);
-    TEST_ASSERT_EQUAL_STRING("SUN DEC 14", date);
+    TEST_ASSERT_EQUAL_STRING("Sunday, December 14", date);
 }
 
 static void test_night_format_12_and_24(void) {
-    char hm[6], ap[3], date[12];
+    char hm[6], ap[3], date[NIGHT_DATE_SIZE];
     night_format(0, 0, 24, hm, ap, date);              // 1970-01-01 00:00 UTC, a Thursday
     TEST_ASSERT_EQUAL_STRING("00:00", hm);
     TEST_ASSERT_EQUAL_STRING("", ap);
-    TEST_ASSERT_EQUAL_STRING("THU JAN 1", date);
+    TEST_ASSERT_EQUAL_STRING("Thursday, January 1", date);
     night_format(0, 0, 12, hm, ap, date);
     TEST_ASSERT_EQUAL_STRING("12:00", hm);
     TEST_ASSERT_EQUAL_STRING("AM", ap);
@@ -224,11 +228,36 @@ static void test_night_format_12_and_24(void) {
     TEST_ASSERT_EQUAL_STRING("PM", ap);
     night_format(-60, 0, 24, hm, ap, date);            // a minute before the epoch
     TEST_ASSERT_EQUAL_STRING("23:59", hm);
-    TEST_ASSERT_EQUAL_STRING("WED DEC 31", date);
+    TEST_ASSERT_EQUAL_STRING("Wednesday, December 31", date);
     night_format(1709164800LL, 0, 24, hm, ap, date);   // 2024-02-29, a leap day
-    TEST_ASSERT_EQUAL_STRING("THU FEB 29", date);
+    TEST_ASSERT_EQUAL_STRING("Thursday, February 29", date);
+    night_format(1790773080LL, 0, 12, hm, ap, date);
+    TEST_ASSERT_EQUAL_STRING("Wednesday, September 30", date);
+    TEST_ASSERT_EQUAL_STRING("12:58", hm);
+    TEST_ASSERT_EQUAL_STRING("PM", ap);
 }
 
+#include "auto_brightness.h"
+static void test_follow_mac_override() {
+    AutoBrightness b;
+    int8_t d,n,m,s;
+    TEST_ASSERT_TRUE(bright_parse(R"({"br":{"d":6,"n":1,"mode":0,"mac":4}})",&d,&n,&m,&s));
+    b.update(m,s,true);
+    TEST_ASSERT_EQUAL(4,b.resolve(d,n,false));
+    b.press(8);
+    b.update(m,6,true);
+    TEST_ASSERT_EQUAL(8,b.resolve(d,n,false));
+    TEST_ASSERT_EQUAL(1,b.resolve(d,n,true));
+    b.update(m,7,true);
+    TEST_ASSERT_EQUAL(7,b.resolve(d,n,false));
+    b.press(5);
+    b.update(m,-1,false);
+    TEST_ASSERT_EQUAL(1,b.resolve(d,n,false));
+    b.update(2,-1,false);
+    TEST_ASSERT_EQUAL(6,b.resolve(d,n,false));
+    TEST_ASSERT_TRUE(daylight_at(80,360));
+    TEST_ASSERT_FALSE(daylight_at(80,1080));
+}
 static void test_bright_parse_partial(void) {
     int8_t d = 9, n = 9;
     TEST_ASSERT_TRUE(bright_parse("{\"br\":{\"d\":2,\"n\":0}}", &d, &n));
@@ -274,15 +303,6 @@ static void test_night_manual_holds_until_transition(void) {
     TEST_ASSERT_FALSE(s.manual);
     s = night_from_app(s, false);                      // unlock: off
     TEST_ASSERT_FALSE(s.on);
-}
-
-// The rule the panel goes by (idle.cpp feeds sleep_rule_dark from display
-// sleep: the link gone, quiet hours, the idle timeout).
-static void test_night_overrides_link_sleep(void) {
-    TEST_ASSERT_TRUE(night_display_awake(true, true));
-    TEST_ASSERT_TRUE(night_display_awake(true, false));
-    TEST_ASSERT_FALSE(night_display_awake(false, true));
-    TEST_ASSERT_TRUE(night_display_awake(false, false));
 }
 
 static void test_night_drift_bounded_and_slow(void) {
@@ -524,8 +544,62 @@ static void test_ma_expected_pct(void) {
     TEST_ASSERT_EQUAL_INT16(-1, l.e[1].expected_pct);
 }
 
+#include "factory_gate.h"
+static void test_factory_gate() {
+    FactoryGate g;
+    uint32_t t = UINT32_MAX - 5000;
+    TEST_ASSERT_FALSE(g.chord(t,true,true,false,false));
+    TEST_ASSERT_FALSE(g.chord(t+9999,true,true,false,false));
+    TEST_ASSERT_TRUE(g.chord(t+10000,true,true,false,true));
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(t+10001,true,false));
+    TEST_ASSERT_FALSE(g.ask(t+20000,false,false));
+    TEST_ASSERT_EQUAL(FactoryGate::Cancel,g.tick(t+40000,true,false));
+    TEST_ASSERT_FALSE(g.chord(t+50000,true,true,false,false));
+    TEST_ASSERT_FALSE(g.ask(10,true,false));
+    TEST_ASSERT_TRUE(g.ask(11,false,false));
+    TEST_ASSERT_EQUAL(FactoryGate::Cancel,g.tick(20,true,true));
+    TEST_ASSERT_TRUE(g.ask(50,false,false));
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(51,true,false));
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(450,false,false));
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(451,true,false));
+    g.shown = true;
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(452,true,false));
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(453,false,false));
+    TEST_ASSERT_EQUAL(FactoryGate::Erase,g.tick(454,true,false));
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(455,true,false));
+    TEST_ASSERT_TRUE(g.ask(500,false,false));
+    g.shown = true;
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(516,false,false));
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(530,true,false));
+    TEST_ASSERT_EQUAL(FactoryGate::None,g.tick(920,true,false));
+    TEST_ASSERT_EQUAL(FactoryGate::Cancel,g.tick(921,true,true));
+    TEST_ASSERT_EQUAL(W_FACTORY,v2_classify("{\"factory\":\"aa:bb:cc:dd:ee:ff\"}"));
+    TEST_ASSERT_EQUAL(W_NONE,v2_classify("{\"payload\":{\"factory\":1}}"));
+    TEST_ASSERT_FALSE(FactoryGate::matches("",""));
+    TEST_ASSERT_FALSE(FactoryGate::matches("aa:bb:cc:dd:ee:ff","aa:bb:cc:dd:ee:aa"));
+}
+
+static void test_display_choices_survive_reboot() {
+    for (uint8_t level=0; level<3; ++level) for (int i=0; i<8; ++i) {
+        const DisplayChoices saved{bool(i&1), bool(i&2), bool(i&4), level};
+        TEST_ASSERT_EQUAL(1, DisplayChoices::decode(0xa0 | i).sensitivity);
+        const auto next = DisplayChoices::decode(saved.encode());
+        TEST_ASSERT_EQUAL(level, next.sensitivity);
+        TEST_ASSERT_EQUAL(saved.used, next.used);
+        TEST_ASSERT_EQUAL(saved.knock, next.knock);
+        TEST_ASSERT_EQUAL(saved.offline_clock, next.offline_clock);
+    }
+    for (int bad : {0, 0xff, 0x11}) {
+        auto first = DisplayChoices::decode(bad);
+        TEST_ASSERT_FALSE(first.used);
+        TEST_ASSERT_TRUE(first.knock);
+        TEST_ASSERT_TRUE(first.offline_clock);
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_factory_gate);
     RUN_TEST(test_classify_each_kind);
     RUN_TEST(test_classify_ignores_key_inside_string);
     RUN_TEST(test_chats_parse_four_and_clear);
@@ -536,13 +610,14 @@ int main(int, char**) {
     RUN_TEST(test_chats_expire_after_90s);
     RUN_TEST(test_desk_parse_values);
     RUN_TEST(test_desk_pending_and_failed);
+    RUN_TEST(test_display_choices_survive_reboot);
     RUN_TEST(test_night_parse);
     RUN_TEST(test_night_seeds_clock);
     RUN_TEST(test_night_format_12_and_24);
+    RUN_TEST(test_follow_mac_override);
     RUN_TEST(test_bright_parse_partial);
     RUN_TEST(test_bright_levels);
     RUN_TEST(test_night_manual_holds_until_transition);
-    RUN_TEST(test_night_overrides_link_sleep);
     RUN_TEST(test_night_drift_bounded_and_slow);
     RUN_TEST(test_b64_roundtrip_and_bad_input);
     RUN_TEST(test_icon_assembles_15_chunks);

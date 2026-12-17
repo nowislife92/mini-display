@@ -1,0 +1,559 @@
+//! The process's handle on the Bluetooth stack: one btleplug `Manager` and
+//! one `Adapter`, shared by the reconnect loop, the wakeup watcher and every
+//! link.
+//!
+//! btleplug's stacks never give back what creating these takes. On Linux a
+//! `Manager` is a D-Bus system-bus connection whose I/O task btleplug spawns
+//! detached, so dropping the manager never closes it; a manager per connect
+//! attempt leaked one connection per attempt until the per-user limit (256)
+//! starved the whole session. On macOS every `adapters()` call starts a
+//! CoreBluetooth thread with its own `CBCentralManager` that never exits, and
+//! on Windows every listing builds a new radio watcher. So both are made
+//! once and kept, and replaced only when they stop working:
+//!
+//! * the manager, once its D-Bus connection is proven dead: a listing fails,
+//!   a throwaway connection shows that a new one would fare better, and a
+//!   retry on the old one fails too (bluetoothd may just have come back);
+//! * the adapter, on Linux and Windows, when it reads as off: BlueZ reports
+//!   an unplugged adapter (and any failed read) as off, so the adapters are
+//!   listed again, and a different first one replaces it. On macOS off just
+//!   means off, and listing is what leaks.
+//!
+//! [`Bluetooth::replaced`] counts both, so the wakeup watcher reopens its
+//! stream on the new ones, and [`Bluetooth::release`] decides whether a
+//! finished BlueZ stream may be dropped.
+
+use std::sync::Arc;
+
+use btleplug::api::{BDAddr, Central, CentralState, Manager as _};
+use btleplug::platform::{Adapter, Manager};
+use tokio::sync::{watch, Mutex};
+
+use crate::LinkError;
+
+/// The shared stack handle; clones share one manager and adapter. On Linux
+/// the manager's I/O task runs on the runtime of the
+/// [`adapter`](Self::adapter) call that made it, so keep a handle to one
+/// runtime and pass clones around.
+#[derive(Clone)]
+pub struct Bluetooth {
+    shared: Arc<Shared<Btleplug>>,
+}
+
+/// A handle with nothing created yet; the first lookup creates the manager
+/// and adapter.
+impl Default for Bluetooth {
+    fn default() -> Self {
+        Bluetooth { shared: Arc::new(Shared::new(Btleplug { opening: Mutex::new(None) })) }
+    }
+}
+
+impl Bluetooth {
+    /// The adapter, if it is powered.
+    pub async fn adapter(&self) -> Result<Adapter, LinkError> {
+        self.adapter_at().await.map(|(a, _)| a)
+    }
+
+    /// The adapter and the [`Replacements`] count it belongs to.
+    pub(crate) async fn adapter_at(&self) -> Result<(Adapter, Replacements), LinkError> {
+        super::callback("adapter", std::time::Duration::from_secs(5), self.shared.adapter_at()).await?
+    }
+
+    /// Changes whenever the manager or the adapter is replaced.
+    pub(crate) fn replaced(&self) -> watch::Receiver<Replacements> {
+        self.shared.replaced.subscribe()
+    }
+
+    pub(crate) async fn release<T>(&self, stream: T, _lost_at: u64) {
+        drop(stream)
+    }
+}
+
+/// How often the manager and the adapter have been replaced.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct Replacements {
+    /// Managers dropped because their D-Bus connection was dead.
+    pub(crate) lost_connections: u64,
+    /// Adapters listed and kept.
+    pub(crate) adapters: u64,
+}
+
+/// What [`Shared`] needs from a Bluetooth stack (btleplug, or a fake in
+/// tests).
+trait Stack {
+    type Manager: Send + Sync;
+    type Adapter: Clone + Send + Sync;
+    /// Tells adapters apart.
+    type Identity: PartialEq;
+    /// Listing adapters costs nothing lasting, so an adapter that reads as
+    /// off is listed again in case it was unplugged.
+    fn relist_when_off(&self) -> bool;
+    async fn manager(&self) -> Result<Self::Manager, String>;
+    async fn adapters(&self, manager: &Self::Manager) -> Result<Vec<Self::Adapter>, String>;
+    /// After a failed listing: would a new connection fare better?
+    async fn connection_lost(&self) -> bool;
+    async fn state(&self, adapter: &Self::Adapter) -> CentralState;
+    async fn identity(&self, adapter: &Self::Adapter) -> Self::Identity;
+}
+
+type PendingOpen<T> = Mutex<Option<tokio::task::JoinHandle<T>>>;
+
+// The initial adapter callback waits for the Mac's Bluetooth permission
+// sheet. Keep that single request alive across caller timeouts and share
+// it with the watcher. Dropping and recreating it would prompt repeatedly
+// and keep spawning native CoreBluetooth threads.
+struct Btleplug {
+    opening: PendingOpen<Result<Vec<Adapter>, String>>,
+}
+
+async fn shared_open<T: Send + 'static>(
+    slot: &PendingOpen<T>,
+    start: impl std::future::Future<Output = T> + Send + 'static,
+) -> Result<T, String> {
+    let mut pending = slot.lock().await;
+    let job = pending.get_or_insert_with(|| tokio::spawn(start));
+    let outcome = job.await;
+    *pending = None;
+    outcome.map_err(|e| e.to_string())
+}
+
+impl Stack for Btleplug {
+    type Manager = Manager;
+    type Adapter = Adapter;
+    /// The id and modalias on BlueZ; the radio's address on WinRT.
+    type Identity = (Option<String>, Option<BDAddr>);
+
+    fn relist_when_off(&self) -> bool {
+        false
+    }
+
+    async fn manager(&self) -> Result<Manager, String> {
+        Manager::new().await.map_err(|e| e.to_string())
+    }
+
+    async fn adapters(&self, manager: &Manager) -> Result<Vec<Adapter>, String> {
+        let manager = manager.clone();
+        shared_open(&self.opening, async move { manager.adapters().await.map_err(|e| e.to_string()) }).await?
+    }
+
+    async fn connection_lost(&self) -> bool {
+        connection_lost().await
+    }
+
+    /// btleplug 0.13 can't fail this: BlueZ reports any error as off, WinRT
+    /// can't fail, and CoreBluetooth only if its thread died (the thread
+    /// never ends otherwise).
+    async fn state(&self, adapter: &Adapter) -> CentralState {
+        adapter.adapter_state().await.unwrap_or(CentralState::Unknown)
+    }
+
+    async fn identity(&self, adapter: &Adapter) -> Self::Identity {
+        (adapter.adapter_info().await.ok(), adapter.adapter_address().await.ok().flatten())
+    }
+}
+
+async fn connection_lost() -> bool {
+    false
+}
+
+struct Shared<S: Stack> {
+    stack: S,
+    slot: Mutex<Slot<S>>,
+    replaced: watch::Sender<Replacements>,
+}
+
+struct Slot<S: Stack> {
+    manager: Option<Arc<S::Manager>>,
+    adapter: Option<Arc<S::Adapter>>,
+}
+
+impl<S: Stack> Shared<S> {
+    fn new(stack: S) -> Self {
+        let slot = Slot { manager: None, adapter: None };
+        Shared { stack, slot: Mutex::new(slot), replaced: watch::Sender::new(Replacements::default()) }
+    }
+
+    /// The adapter, with the [`Replacements`] count read together with it
+    /// (under the lock), so the watcher can tell whether it is still current.
+    /// Only listing holds the lock while it waits on the stack.
+    async fn adapter_at(&self) -> Result<(S::Adapter, Replacements), LinkError> {
+        let (kept, current) = {
+            let slot = self.slot.lock().await;
+            (slot.adapter.clone(), *self.replaced.borrow())
+        };
+        if let Some(a) = &kept {
+            // WinRT reads a disabled or removed radio as unknown.
+            match self.stack.state(a).await {
+                CentralState::PoweredOn => return Ok((S::Adapter::clone(a), current)),
+                _ if self.stack.relist_when_off() => {}
+                CentralState::PoweredOff => return Err(powered_off()),
+                _ => return Ok((S::Adapter::clone(a), current)),
+            }
+        }
+        let (adapter, current) = self.relist(kept.as_ref()).await?;
+        if self.stack.state(&adapter).await == CentralState::PoweredOff {
+            return Err(powered_off());
+        }
+        Ok((S::Adapter::clone(&adapter), current))
+    }
+
+    /// List the adapters, and replace `stale` (the kept adapter the caller
+    /// found off, if any) if the first one listed is a different one. Holds
+    /// the lock throughout, so lookups that fail together list once between
+    /// them.
+    async fn relist(&self, stale: Option<&Arc<S::Adapter>>) -> Result<(Arc<S::Adapter>, Replacements), LinkError> {
+        let mut slot = self.slot.lock().await;
+        let kept = slot.adapter.clone();
+        if let Some(a) = &kept {
+            if !stale.is_some_and(|s| Arc::ptr_eq(s, a)) {
+                // Another lookup listed one while this one waited.
+                return Ok((Arc::clone(a), *self.replaced.borrow()));
+            }
+        }
+        let manager = match &slot.manager {
+            Some(m) => Arc::clone(m),
+            None => {
+                let m = Arc::new(self.stack.manager().await.map_err(LinkError::NoAdapter)?);
+                slot.manager = Some(Arc::clone(&m));
+                m
+            }
+        };
+        let list = match self.stack.adapters(&manager).await {
+            Ok(list) => list,
+            Err(e) => {
+                if !self.stack.connection_lost().await {
+                    return Err(LinkError::NoAdapter(e));
+                }
+                // The probe can find bluetoothd answering again just after
+                // this call hit it restarting, so ask this connection once
+                // more: a dead one fails again at once, a live one answers.
+                match self.stack.adapters(&manager).await {
+                    Ok(list) => list,
+                    Err(_) => {
+                        log::info!("Bluetooth: the system bus connection is dead ({e}); opening a new one");
+                        *slot = Slot { manager: None, adapter: None };
+                        self.replaced.send_modify(|r| r.lost_connections += 1);
+                        return Err(LinkError::NoAdapter(e));
+                    }
+                }
+            }
+        };
+        let Some(first) = list.into_iter().next() else {
+            slot.adapter = None;
+            return Err(LinkError::NoAdapter("none present".into()));
+        };
+        // The same adapter keeps the stream on it open, unless it is a
+        // stale object reading otherwise than a fresh one (WinRT's radio of
+        // a replugged dongle).
+        if let Some(a) = &kept {
+            if self.stack.identity(a).await == self.stack.identity(&first).await
+                && self.stack.state(a).await == self.stack.state(&first).await
+            {
+                return Ok((Arc::clone(a), *self.replaced.borrow()));
+            }
+        }
+        let a = Arc::new(first);
+        slot.adapter = Some(Arc::clone(&a));
+        self.replaced.send_modify(|r| r.adapters += 1);
+        Ok((a, *self.replaced.borrow()))
+    }
+}
+
+fn powered_off() -> LinkError {
+    LinkError::NoAdapter("adapter is off".into())
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn adapter_approval_survives_caller_timeouts_without_a_second_prompt() {
+    let pending = Mutex::new(None);
+    let (tx, rx) = tokio::sync::oneshot::channel::<u8>();
+    let poll = shared_open(&pending, async move { rx.await.unwrap() });
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(5), poll).await.is_err());
+    tx.send(42).unwrap();
+    assert_eq!(shared_open(&pending, async { panic!("second permission request") }).await.unwrap(), 42);
+    assert!(pending.lock().await.is_none());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Counts the managers and listings made. `adapters` lists the plugged-in
+    /// adapters as (id, powered); like btleplug on Linux and Windows, an
+    /// adapter that is gone reads as off. `manager_failures` makes the first
+    /// managers fail (no system bus yet); `failing` makes listings fail.
+    #[derive(Default)]
+    struct Fake {
+        relist_when_off: bool,
+        managers: AtomicUsize,
+        lists: AtomicUsize,
+        manager_failures: AtomicUsize,
+        adapters: std::sync::Mutex<Vec<(usize, bool)>>,
+        failing: std::sync::Mutex<Option<Failing>>,
+        /// The adapter that reads as unknown.
+        unknown: std::sync::Mutex<Option<usize>>,
+    }
+
+    /// Listings on managers up to `upto` fail, `left` more times; the probe
+    /// then says `lost`.
+    #[derive(Clone, Copy)]
+    struct Failing {
+        upto: usize,
+        left: usize,
+        lost: bool,
+    }
+
+    impl Fake {
+        /// Linux / Windows.
+        fn new(adapters: &[(usize, bool)]) -> Self {
+            Fake { relist_when_off: true, adapters: std::sync::Mutex::new(adapters.to_vec()), ..Fake::default() }
+        }
+
+        /// macOS: off is just off, and listing is what leaks.
+        fn mac(adapters: &[(usize, bool)]) -> Self {
+            Fake { relist_when_off: false, ..Fake::new(adapters) }
+        }
+
+        fn plug(&self, adapters: &[(usize, bool)]) {
+            *self.adapters.lock().unwrap() = adapters.to_vec();
+        }
+
+        /// bluetoothd stopped or hung: every listing fails over a live bus.
+        fn bluetoothd_down(&self) {
+            *self.failing.lock().unwrap() = Some(Failing { upto: usize::MAX, left: usize::MAX, lost: false });
+        }
+
+        /// The bus restarted: the managers made so far are dead.
+        fn bus_restarted(&self) {
+            let upto = self.managers.load(Ordering::SeqCst);
+            *self.failing.lock().unwrap() = Some(Failing { upto, left: usize::MAX, lost: true });
+        }
+
+        /// bluetoothd restarting: one listing fails, then it answers.
+        fn bluetoothd_restarting(&self) {
+            *self.failing.lock().unwrap() = Some(Failing { upto: usize::MAX, left: 1, lost: true });
+        }
+
+        fn recover(&self) {
+            *self.failing.lock().unwrap() = None;
+        }
+    }
+
+    impl Stack for Fake {
+        /// The manager's generation (1 = the first made).
+        type Manager = usize;
+        type Adapter = usize;
+        type Identity = usize;
+
+        fn relist_when_off(&self) -> bool {
+            self.relist_when_off
+        }
+
+        async fn manager(&self) -> Result<usize, String> {
+            if self.manager_failures.load(Ordering::SeqCst) > 0 {
+                self.manager_failures.fetch_sub(1, Ordering::SeqCst);
+                return Err("no system bus".into());
+            }
+            Ok(self.managers.fetch_add(1, Ordering::SeqCst) + 1)
+        }
+
+        async fn adapters(&self, manager: &usize) -> Result<Vec<usize>, String> {
+            // Let a concurrent lookup reach the lock before this one returns.
+            tokio::task::yield_now().await;
+            self.lists.fetch_add(1, Ordering::SeqCst);
+            let mut failing = self.failing.lock().unwrap();
+            if let Some(f) = failing.as_mut().filter(|f| *manager <= f.upto && f.left > 0) {
+                f.left -= 1;
+                return Err("listing failed".into());
+            }
+            Ok(self.adapters.lock().unwrap().iter().map(|a| a.0).collect())
+        }
+
+        async fn connection_lost(&self) -> bool {
+            self.failing.lock().unwrap().is_some_and(|f| f.lost)
+        }
+
+        async fn state(&self, adapter: &usize) -> CentralState {
+            tokio::task::yield_now().await;
+            if *self.unknown.lock().unwrap() == Some(*adapter) {
+                return CentralState::Unknown;
+            }
+            let powered = self.adapters.lock().unwrap().iter().any(|a| a == &(*adapter, true));
+            if powered {
+                CentralState::PoweredOn
+            } else {
+                CentralState::PoweredOff
+            }
+        }
+
+        /// Adapters 10 and 11 are one dongle, replugged; the rest are
+        /// distinct.
+        async fn identity(&self, adapter: &usize) -> usize {
+            if *adapter >= 10 {
+                10
+            } else {
+                *adapter
+            }
+        }
+    }
+
+    async fn lookup(s: &Shared<Fake>) -> Result<usize, LinkError> {
+        s.adapter_at().await.map(|(a, _)| a)
+    }
+
+    fn is_off(r: Result<usize, LinkError>) -> bool {
+        matches!(r, Err(LinkError::NoAdapter(s)) if s == "adapter is off")
+    }
+
+    fn managers(s: &Shared<Fake>) -> usize {
+        s.stack.managers.load(Ordering::SeqCst)
+    }
+
+    fn lists(s: &Shared<Fake>) -> usize {
+        s.stack.lists.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn reconnects_reuse_one_manager_and_adapter() {
+        for s in [Shared::new(Fake::new(&[(0, true)])), Shared::new(Fake::mac(&[(0, true)]))] {
+            for _ in 0..50 {
+                assert_eq!(lookup(&s).await.ok(), Some(0));
+            }
+            assert_eq!((managers(&s), lists(&s)), (1, 1));
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_first_lookups_list_once() {
+        let s = Shared::new(Fake::mac(&[(0, true)]));
+        let (a, b) = tokio::join!(lookup(&s), lookup(&s));
+        assert_eq!((a.ok(), b.ok()), (Some(0), Some(0)));
+        assert_eq!((managers(&s), lists(&s)), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn bluetooth_off_on_macos_keeps_the_adapter() {
+        let s = Shared::new(Fake::mac(&[(0, false)]));
+        for _ in 0..50 {
+            assert!(is_off(lookup(&s).await));
+        }
+        s.stack.plug(&[(0, true)]);
+        assert_eq!(lookup(&s).await.ok(), Some(0));
+        assert_eq!((managers(&s), lists(&s)), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn no_adapter_asks_the_same_manager_again() {
+        let s = Shared::new(Fake::new(&[]));
+        for _ in 0..50 {
+            assert!(matches!(lookup(&s).await, Err(LinkError::NoAdapter(_))));
+        }
+        s.stack.plug(&[(7, true)]);
+        assert_eq!(lookup(&s).await.ok(), Some(7));
+        assert_eq!(managers(&s), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_manager_is_retried_until_one_exists() {
+        let s = Shared::new(Fake::new(&[(0, true)]));
+        s.stack.manager_failures.store(3, Ordering::SeqCst);
+        for _ in 0..3 {
+            assert!(matches!(lookup(&s).await, Err(LinkError::NoAdapter(_))));
+        }
+        for _ in 0..10 {
+            assert_eq!(lookup(&s).await.ok(), Some(0));
+        }
+        assert_eq!(managers(&s), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unplugged_adapter_gives_way_to_the_next() {
+        let s = Shared::new(Fake::new(&[(0, true), (1, true)]));
+        let (a, at) = s.adapter_at().await.unwrap();
+        assert_eq!((a, at), (0, *s.replaced.borrow()));
+        s.stack.plug(&[(1, true)]);
+        let (a, at) = s.adapter_at().await.unwrap();
+        assert_eq!((a, at), (1, Replacements { lost_connections: 0, adapters: 2 }));
+        assert_eq!(s.adapter_at().await.ok(), Some((1, at)));
+        assert_eq!((managers(&s), lists(&s)), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn a_different_adapter_replaces_an_unplugged_one_even_when_off() {
+        let s = Shared::new(Fake::new(&[(0, true)]));
+        lookup(&s).await.unwrap();
+        s.stack.plug(&[(1, false)]);
+        assert!(is_off(lookup(&s).await));
+        // Replaced, so the watcher reopens on adapter 1.
+        assert_eq!(s.replaced.borrow().adapters, 2);
+        s.stack.plug(&[(1, true)]);
+        assert_eq!(lookup(&s).await.ok(), Some(1));
+        assert_eq!(s.replaced.borrow().adapters, 2);
+    }
+
+    #[tokio::test]
+    async fn errors_over_a_live_bus_keep_the_manager() {
+        let s = Shared::new(Fake::new(&[]));
+        s.stack.bluetoothd_down();
+        for _ in 0..50 {
+            assert!(matches!(lookup(&s).await, Err(LinkError::NoAdapter(_))));
+        }
+        s.stack.recover();
+        s.stack.plug(&[(0, true)]);
+        assert_eq!(lookup(&s).await.ok(), Some(0));
+        assert_eq!(managers(&s), 1);
+    }
+
+    #[tokio::test]
+    async fn bluetoothd_answering_again_keeps_the_manager() {
+        let s = Shared::new(Fake::new(&[(0, false)]));
+        assert!(is_off(lookup(&s).await));
+        s.stack.bluetoothd_restarting();
+        s.stack.plug(&[(0, true)]);
+        assert_eq!(lookup(&s).await.ok(), Some(0));
+        assert_eq!((managers(&s), s.replaced.borrow().lost_connections), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn a_dead_connection_replaces_the_manager_once() {
+        // The bus went away while the adapter was off (on Linux a dead
+        // connection also reads as off), so lookups list again and fail.
+        let s = Shared::new(Fake::new(&[(0, false)]));
+        assert!(is_off(lookup(&s).await));
+        s.stack.bus_restarted();
+        // The watcher and the reconnect loop both hit the dead connection.
+        let (a, b) = tokio::join!(lookup(&s), lookup(&s));
+        assert!(a.is_err() && b.is_err());
+        assert_eq!(s.replaced.borrow().lost_connections, 1);
+        s.stack.plug(&[(0, true)]);
+        for _ in 0..50 {
+            assert_eq!(lookup(&s).await.ok(), Some(0));
+        }
+        assert_eq!(managers(&s), 2);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_state_lists_again_except_on_macos() {
+        // WinRT reads a disabled or removed radio as unknown.
+        let s = Shared::new(Fake::new(&[(0, true)]));
+        lookup(&s).await.unwrap();
+        s.stack.plug(&[(1, true)]);
+        *s.stack.unknown.lock().unwrap() = Some(0);
+        assert_eq!(lookup(&s).await.ok(), Some(1));
+        // A replugged dongle: the stale object reads unknown, the fresh one
+        // on.
+        let s = Shared::new(Fake::new(&[(10, true)]));
+        lookup(&s).await.unwrap();
+        s.stack.plug(&[(11, true)]);
+        *s.stack.unknown.lock().unwrap() = Some(10);
+        assert_eq!(lookup(&s).await.ok(), Some(11));
+        // CoreBluetooth reads unknown until it has settled.
+        let s = Shared::new(Fake::mac(&[(0, true)]));
+        lookup(&s).await.unwrap();
+        *s.stack.unknown.lock().unwrap() = Some(0);
+        assert_eq!(lookup(&s).await.ok(), Some(0));
+        assert_eq!(lists(&s), 1);
+    }
+}

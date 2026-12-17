@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture a connected Clawdmeter board's screen as a PNG.
+"""Capture a connected Mini Display board's screen as a PNG.
 
     screenshot.py [out.png] [--port PORT] [--timeout 15]
 
@@ -58,8 +58,30 @@ def read_frame(port, timeout):
     while len(data) < size:
         if time.monotonic() > deadline:
             sys.exit(f"timed out after {len(data)} of {size} bytes")
-        data += port.read(min(4096, size - len(data)))
+        chunk = port.read(min(4096, size - len(data)))
+        if not chunk:
+            raise InterruptedError(f"USB transfer stopped after {len(data)} of {size} bytes")
+        data += chunk
     return w, h, bytes(data)
+
+
+def capture(port, timeout):
+    """Retry a truncated transfer once, within the original time budget."""
+    deadline = time.monotonic() + timeout
+    for attempt in range(2):
+        port.reset_input_buffer()
+        port.write(b"screenshot\n")
+        port.flush()
+        try:
+            frame = read_frame(port, deadline - time.monotonic())
+            # A log line mixed into the pixels can also fill the byte count.
+            if port.readline() not in (b"\r\n", b"\n") or port.readline().strip() != b"SCREENSHOT_END":
+                raise InterruptedError("USB frame ended unexpectedly")
+            return frame
+        except InterruptedError as error:
+            if attempt or time.monotonic() >= deadline:
+                sys.exit(str(error))
+            print(f"{error}. Retrying the screenshot.", file=sys.stderr)
 
 
 def to_png(w, h, rgb565):
@@ -98,11 +120,8 @@ def main():
         port = serial.Serial(port_path, BAUD, timeout=1)
     except serial.SerialException as e:
         sys.exit(f"cannot open {port_path}: {e} (is a serial monitor holding it?)")
-    port.reset_input_buffer()
-    port.write(b"screenshot\n")
-    port.flush()
-    w, h, raw = read_frame(port, args.timeout)
-    port.close()
+    with port:
+        w, h, raw = capture(port, args.timeout)
 
     with open(args.out, "wb") as f:
         f.write(to_png(w, h, raw))

@@ -118,12 +118,12 @@ SDL_VIDEODRIVER=dummy SIM_FAST=1 SIM_SCENARIO=sim/director.jsonl \
 | `SIM_TAPS` | `ms@x,y;ms@x,y`; a 120 ms press at each time. |
 | `SIM_CMDS` | `ms:command;ms:command`; serial commands, including `clawd peek <x>`, `liveliness <1-5>`, `attention_anim <seconds>`, `pace_marker <0|1>`, `reset_time <0-2>`, `screensaver <minutes>`, `tap_face <0|1>`, `display_sleep <0-2>`, `quiet_hours <begin> <end>` (the minutes of `qs`/`qe`) and `ota_ui <0-100|confirm|off>` (the firmware-update screen and its question). `pwr`, `prompt`, `stop`, `alert`, and `link` inject their corresponding input. |
 | `SIM_MINIMAL=1` | Set the simulator's `BoardCaps.minimal_ui` at startup to preview a minimal-display board. |
-| `SIM_MONO=1` | Set `BoardCaps.mono_panel` to preview a 1-bit panel (the e-paper): the window and screenshots show each pixel as the panel prints it (`hal/mono_panel.h`), black ink on white paper, and brightness doesn't dim it. The ePaper-1.54 is a 200×200 build with `SIM_MINIMAL=1 SIM_MONO=1 SIM_NO_TOUCH=1 SIM_BUTTONS=1` (the sim grid's `epaper` cell). |
 | `SIM_BUTTONS=1` | Play a board with BOOT only (`BoardCaps.button_count = 1`); `N` does nothing. |
 | `SIM_CIRCLE=1` | Set `BoardCaps.round_panel` to preview a round panel; the corners outside the circle are drawn as a grey bezel. |
 | `SIM_TRACE=1` | Log director transitions and steps. |
 | `SIM_NO_TOUCH=1` | Play a board without a touchscreen: `B` (BOOT) dismisses an active alert before it does anything else. |
-| `SIM_NO_PWR=1` | Play a board without a PWR button (like the LCD-4): `P` does nothing and the pairing hint offers the touch-hold gesture. |
+| `SIM_WIFI_NAME=Studio` | Simulate a Wi-Fi link for the startup footer and header. Toggle the simulated Bluetooth link off with `link` to see Wi-Fi. No network connection is made. |
+| `SIM_NO_PWR=1` | Disable the simulated PWR key. |
 | `SIM_NO_BATTERY=1` | Start on USB power with no battery fitted (same as pressing `U`). |
 | `SIM_EDGE_WATCH=1` | Log non-black pixel counts in the bottom 16 rows and right 16 columns to expose stray edge rendering. |
 | `SIM_ROUND_EVEN=1` | Apply CO5300-style even-aligned flush rounding. |

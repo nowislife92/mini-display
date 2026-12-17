@@ -153,7 +153,7 @@ jobs:
               # Info.plist, or macOS kills the process when it runs under the
               # LaunchAgent. LSUIElement keeps the tray app out of the Dock.
               # Ad-hoc signed only (no Developer ID), so Gatekeeper asks once.
-              app=stage/Clawdmeter.app
+              app="stage/Mini Display.app"
               mkdir -p "$app/Contents/MacOS"
               lipo -create -output "$app/Contents/MacOS/clawdmeter" \
                 desktop/target/aarch64-apple-darwin/release/clawdmeter \
@@ -167,15 +167,19 @@ jobs:
                 echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
                 echo '<plist version="1.0"><dict>'
               echo '  <key>CFBundleIconFile</key><string>clawdmeter</string>'
-                echo '  <key>CFBundleIdentifier</key><string>com.clawdmeter.app</string>'
-                echo '  <key>CFBundleName</key><string>Clawdmeter</string>'
+                echo '  <key>CFBundleIdentifier</key><string>com.minidisplay.app</string>'
+                echo '  <key>CFBundleName</key><string>Mini Display</string>'
                 echo '  <key>CFBundleExecutable</key><string>clawdmeter</string>'
                 echo '  <key>CFBundlePackageType</key><string>APPL</string>'
                 echo "  <key>CFBundleShortVersionString</key><string>$ver</string>"
                 echo "  <key>CFBundleVersion</key><string>$ver</string>"
                 echo '  <key>LSMinimumSystemVersion</key><string>11.0</string>'
                 echo '  <key>LSUIElement</key><true/>'
-                echo '  <key>NSBluetoothAlwaysUsageDescription</key><string>Clawdmeter sends your Claude Code usage to your Clawdmeter over Bluetooth.</string>'
+                echo '  <key>NSLocationUsageDescription</key><string>Use this Mac’s approximate location for weather on your board.</string>'
+                echo '  <key>NSLocationWhenInUseUsageDescription</key><string>Use this Mac’s approximate location for weather on your board.</string>'
+                echo '  <key>NSLocalNetworkUsageDescription</key><string>Mini Display connects to your board over your Wi-Fi.</string>'
+                echo '  <key>NSBonjourServices</key><array><string>_minidisplay._tcp</string></array>'
+                echo '  <key>NSBluetoothAlwaysUsageDescription</key><string>Mini Display sends usage to your board over Bluetooth.</string>'
                 echo '</dict></plist>'
               } > "$app/Contents/Info.plist"
               plutil -lint "$app/Contents/Info.plist"

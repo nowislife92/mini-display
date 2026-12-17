@@ -1,0 +1,4 @@
+{"name":"Week","hold_ms":400,"s":47,"sr":196,"w":83,"wr":1700,"st":"allowed","acct":"week","t":1797342500,"tf":12,"ok":true,"an":"Work","al":1}
+{"name":"Desk","hold_ms":350,"dk":"here"}
+{"name":"One account","hold_ms":300,"ma":[{"n":"Side project","w":72,"s":42,"wf":22,"wr":1460,"e":70,"u":1}]}
+{"name":"Details","hold_ms":10000,"md":{"used":false,"clock":true,"sounds":[1,2,3],"rows":[["Side project",1797428900,[10,34,32,64,51,90,80]]]}}

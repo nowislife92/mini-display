@@ -54,13 +54,16 @@ static bool parse_object(const char* json, JsonDocument& parsed) {
 WriteKind v2_classify(const char* json) {
     if (!json) return W_NONE;
     // Most writes are usage payloads: turn them away before decoding.
-    static const char* const KEYS[] = { "\"wc\"", "\"dk\"", "\"ic\"", "\"nc\"", "\"br\"", "\"ma\"" };
+    static const char* const KEYS[] = { "\"wc\"", "\"dk\"", "\"ic\"", "\"nc\"", "\"br\"", "\"ma\"", "\"md\"", "\"wifi\"", "\"factory\"" };
     bool any = false;
     for (const char* k : KEYS) any = any || strstr(json, k);
     if (!any) return W_NONE;
     JsonDocument parsed;
     if (!parse_object(json, parsed)) return W_NONE;
     JsonObjectConst o = parsed.as<JsonObjectConst>();
+    if (!o["factory"].isNull()) return W_FACTORY;
+    if (!o["wifi"].isNull()) return W_WIFI;
+    if (!o["md"].isNull()) return W_MINI;
     if (o["wc"].is<JsonObjectConst>()) return W_CHATS;
     if (o["dk"].is<const char*>())     return W_DESK;
     if (o["ic"].is<const char*>())     return W_ICON;
@@ -154,12 +157,17 @@ static int8_t level_or_absent(JsonVariantConst v) {
     return (int8_t)(n >= 0 && n < BRIGHT_LEVELS ? n : -1);
 }
 
-bool bright_parse(const char* json, int8_t* day, int8_t* night) {
+bool bright_parse(const char* json, int8_t* day, int8_t* night, int8_t* mode, int8_t* mac) {
     if (!json || !strstr(json, "\"br\"")) return false;
     JsonDocument parsed;
     if (!parse_object(json, parsed)) return false;
     JsonObjectConst br = parsed["br"];
     if (br.isNull()) return false;
+    if (mode) {
+        int m = br["mode"] | 2;
+        *mode = m >= 0 && m <= 2 ? m : 2;
+    }
+    if (mac) *mac = level_or_absent(br["mac"]);
     *day = level_or_absent(br["d"]);
     *night = level_or_absent(br["n"]);
     return true;

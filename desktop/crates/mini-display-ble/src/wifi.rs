@@ -1,0 +1,1226 @@
+//! Owner-provisioned board transport. Discovery, handshakes and WebSocket IO
+//! stay on a worker thread. Only the daemon decides which writer gets a frame.
+use crate::{device_event, DeviceEvent, MAX_WRITE, TX_UUID};
+use mdns_sd::{ServiceDaemon, ServiceEvent};
+use ring::{
+    aead, hkdf,
+    rand::{SecureRandom, SystemRandom},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{self, Write as _},
+    net::{IpAddr, SocketAddr, TcpStream},
+    path::{Path, PathBuf},
+    sync::{
+        mpsc::{self, Receiver, SyncSender},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+use tokio::sync::Notify;
+use tungstenite::{Message, WebSocket};
+
+type Result<T> = std::result::Result<T, ()>;
+const PORT: u16 = 4280;
+const SERVICE: &str = "_minidisplay._tcp.local.";
+// The first SYN may land during a reboot. On a LAN a fresh attempt
+// should not sit behind multi-second TCP retransmission backoff. Keep the
+// longer read timeout for the challenge and the main-loop receipt.
+const DIAL_TIMEOUT: Duration = Duration::from_millis(700);
+const DIAL_PAUSE: Duration = Duration::from_millis(200);
+const TIMEOUT: Duration = Duration::from_secs(2);
+// Busy home networks can take over three seconds to return a board
+// reply. Leave one second of the five-second handover budget for fallback.
+const WRITE_ACK_TIMEOUT: Duration = Duration::from_secs(4);
+const ACK_LIMIT: Duration = Duration::from_secs(20);
+// A rebooted board cannot close the previous TCP session. Give its new
+// listener a chance to reject that stale connection within one second.
+// A missing beat never changes routes. Only a failed socket or the 20 s
+// receipt deadline does. Recent payloads also count as heartbeats.
+const HEARTBEAT: Duration = Duration::from_secs(1);
+const BEAT: &[u8] = br#"{"beat":1}"#;
+const PROFILE: &str = "wifi.json";
+const REQUEST: &str = "wifi-request";
+const RESPONSE: &str = "wifi-result";
+
+/// One SSID as received from the board, with signal in dBm and privacy flag.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Network(pub String, pub i32, pub bool);
+
+fn rank(networks: &mut Vec<Network>, current: Option<&str>) {
+    networks.retain(|Network(name, _, _)| !name.is_empty() && name.len() <= 32 && !name.chars().any(char::is_control));
+    networks.sort_by_key(|Network(name, db, _)| (Some(name.as_str()) != current, std::cmp::Reverse(*db), name.clone()));
+    let mut seen = std::collections::HashSet::new();
+    networks.retain(|n| seen.insert(n.0.clone()));
+}
+
+/// Only return names detected by this board's radio.
+pub fn scan(root: &Path, current: Option<&str>) -> io::Result<Vec<Network>> {
+    let nonce = u32::from_le_bytes(random().map_err(|_| io::Error::other("Couldn't start scan"))?).max(1);
+    let frame = serde_json::json!({"wifi":{"scan":nonce}}).to_string().into_bytes();
+    let answer = exchange(root, frame)?;
+    let mut networks =
+        serde_json::from_str(answer.strip_prefix("OK ").ok_or_else(|| io::Error::other("No scan result"))?)?;
+    rank(&mut networks, current);
+    Ok(networks)
+}
+
+/// The daemon publishes this only after the setup write succeeds.
+pub fn joining(root: &Path) -> bool {
+    fs::read_to_string(root.join(RESPONSE)).is_ok_and(|r| r == "joining")
+}
+
+fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut bytes = [0; N];
+    SystemRandom::new().fill(&mut bytes).map_err(|_| ())?;
+    Ok(bytes)
+}
+fn private_file(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let tmp = root.join(format!(".{name}.{}", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.open(&tmp)?;
+    let r = f.write_all(bytes).and_then(|_| f.sync_all()).and_then(|_| fs::rename(&tmp, root.join(name)));
+    if r.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    r
+}
+fn setup(ssid: &str, pass: &str, tz: &str) -> Result<Vec<u8>> {
+    if ssid.is_empty()
+        || ssid.len() > 32
+        || tz.is_empty()
+        || tz.len() > 80
+        || pass.len() > 64
+        || [ssid, pass, tz].iter().any(|s| s.chars().any(char::is_control))
+    {
+        return Err(());
+    }
+    let key: String = random::<32>()?.iter().map(|b| format!("{b:02x}")).collect();
+    let frame = serde_json::json!({"wifi":{"ssid":ssid,"pass":pass,"tz":tz,"key":key}}).to_string().into_bytes();
+    (frame.len() <= MAX_WRITE).then_some(frame).ok_or(())
+}
+/// CLI bridge. Read the passphrase from stdin so it never appears in argv.
+/// A single private request is consumed by the already connected tray process.
+pub fn command(root: &Path, args: &[String]) -> io::Result<()> {
+    let frame = match args {
+        [cmd] if cmd == "wifi-scan" => {
+            let networks = scan(root, None)?;
+            println!("Board scan returned {} distinct networks", networks.len());
+            return Ok(());
+        }
+        [cmd] if cmd == "wifi-forget" => br#"{"wifi":{"forget":true}}"#.to_vec(),
+        [cmd, ssid, tz] if cmd == "wifi-setup" => {
+            let mut password = String::new();
+            io::stdin().read_line(&mut password)?;
+            setup(ssid, password.trim_end_matches(['\r', '\n']), tz)
+                .map_err(|_| io::Error::other("Check the SSID, password and POSIX time zone lengths"))?
+        }
+        _ => {
+            return Err(io::Error::other(
+                "Use wifi-scan, wifi-setup SSID POSIX_TZ with password on stdin, or wifi-forget",
+            ))
+        }
+    };
+    submit(root, frame)
+}
+/// Submit a network from the window without putting its password on a command line.
+pub fn provision(root: &Path, ssid: &str, password: &str, zone: &str) -> io::Result<()> {
+    let frame = setup(ssid, password, zone).map_err(|_| io::Error::other("Check the network name and password."))?;
+    submit(root, frame)
+}
+/// Only the network name is exposed to the window.
+pub fn known_network(root: &Path) -> Option<String> {
+    serde_json::from_slice::<Profile>(&fs::read(root.join(PROFILE)).ok()?).ok().map(|p| p.ssid)
+}
+fn submit(root: &Path, frame: Vec<u8>) -> io::Result<()> {
+    exchange(root, frame).map(|_| ())
+}
+
+fn exchange(root: &Path, frame: Vec<u8>) -> io::Result<String> {
+    fs::create_dir_all(root)?;
+    // One request slot shared by the CLI and sheet. A crashed client
+    // can't own the slot past the absolute deadline of the exchange.
+    struct Busy(PathBuf);
+    impl Drop for Busy {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+    let path = root.join("wifi-busy");
+    if fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|d| d.as_secs() > 40)
+    {
+        let _ = fs::remove_file(&path);
+    }
+    fs::File::create_new(&path).map_err(|e| {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            io::Error::other("Wi-Fi is busy. Try again in a moment.")
+        } else {
+            e
+        }
+    })?;
+    let _guard = Busy(path);
+    let _ = fs::remove_file(root.join(RESPONSE));
+    private_file(root, REQUEST, &frame)?;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(33) {
+        if let Ok(answer) = fs::read_to_string(root.join(RESPONSE)) {
+            if answer == "joining" {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            if answer.starts_with("OK") {
+                if answer.starts_with("OK ") {
+                    let _ = fs::remove_file(root.join(RESPONSE));
+                }
+                return Ok(answer);
+            }
+            return Err(io::Error::other(answer));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let _ = fs::remove_file(root.join(REQUEST));
+    Err(io::Error::other("No setup reply. Check the app and Bluetooth connection."))
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Profile {
+    ssid: String,
+    id: String,
+    ip: IpAddr,
+    key: [u8; 32],
+}
+impl Profile {
+    fn browse(&self) -> Option<IpAddr> {
+        let mdns = ServiceDaemon::new().ok()?;
+        let result = (|| {
+            let rx = mdns.browse(SERVICE).ok()?;
+            let start = Instant::now();
+            while let Ok(ev) = rx.recv_timeout(Duration::from_secs(3).checked_sub(start.elapsed())?) {
+                if let ServiceEvent::ServiceResolved(s) = ev {
+                    if s.get_port() == PORT && s.get_property_val_str("id") == Some(self.id.as_str()) {
+                        return s.get_addresses().iter().find(|a| a.is_ipv4()).copied();
+                    }
+                }
+            }
+            None
+        })();
+        let _ = mdns.shutdown();
+        result
+    }
+}
+
+struct Session {
+    key: aead::LessSafeKey,
+    send: u64,
+    receive: u64,
+}
+struct Size;
+impl hkdf::KeyType for Size {
+    fn len(&self) -> usize {
+        16
+    }
+}
+impl Session {
+    fn derive(key: &[u8; 32], mac: &[u8; 16], board: &[u8]) -> Result<Self> {
+        if board.len() != 16 {
+            return Err(());
+        }
+        let salt = [&mac[..], board].concat();
+        let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &salt).extract(key);
+        let mut enc = [0; 16];
+        prk.expand(&[b"Mini Display v1"], Size).map_err(|_| ())?.fill(&mut enc).map_err(|_| ())?;
+        Ok(Self {
+            key: aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_128_GCM, &enc).map_err(|_| ())?),
+            send: 0,
+            receive: 0,
+        })
+    }
+    fn nonce(tag: [u8; 4], counter: &mut u64) -> Result<aead::Nonce> {
+        let mut iv = [0; 12];
+        iv[..4].copy_from_slice(&tag);
+        iv[4..].copy_from_slice(&counter.to_be_bytes());
+        *counter = counter.checked_add(1).ok_or(())?;
+        Ok(aead::Nonce::assume_unique_for_key(iv))
+    }
+    fn seal(&mut self, bytes: &[u8], tag: [u8; 4]) -> Result<Message> {
+        if bytes.is_empty() || bytes.len() > MAX_WRITE {
+            return Err(());
+        }
+        let mut data = bytes.to_vec();
+        self.key
+            .seal_in_place_append_tag(Self::nonce(tag, &mut self.send)?, aead::Aad::empty(), &mut data)
+            .map_err(|_| ())?;
+        Ok(Message::binary(data))
+    }
+    fn open(&mut self, message: Message, tag: [u8; 4]) -> Result<Vec<u8>> {
+        let Message::Binary(data) = message else { return Err(()) };
+        if !(17..=MAX_WRITE + 16).contains(&data.len()) {
+            return Err(());
+        }
+        let mut raw = data.to_vec();
+        self.key
+            .open_in_place(Self::nonce(tag, &mut self.receive)?, aead::Aad::empty(), &mut raw)
+            .map(|s| s.to_vec())
+            .map_err(|_| ())
+    }
+}
+fn heartbeat(frame: &[u8]) -> Option<i32> {
+    if frame == BEAT {
+        return Some(0);
+    }
+    let v: serde_json::Value = serde_json::from_slice(frame).ok()?;
+    (v["beat"] == 1).then(|| v["rssi"].as_i64().unwrap_or_default().clamp(-120, 0) as i32)
+}
+/// New software includes diagnostics in the authenticated first beat.
+/// Older boards still send just the beat, optionally with RSSI and version.
+fn boot_sample(reply: &[u8]) -> Option<(u64, u64, Option<bool>)> {
+    let v: serde_json::Value = serde_json::from_slice(reply).ok()?;
+    if v["beat"] != 1 {
+        return None;
+    }
+    Some((v["ms"].as_u64()?, v["reset"].as_u64()?, v["vbus"].as_bool()))
+}
+
+struct Socket {
+    version: Option<String>,
+    ws: WebSocket<TcpStream>,
+    session: Session,
+}
+impl Socket {
+    fn connect(profile: &Profile, ip: IpAddr) -> Result<Self> {
+        Self::connect_at(profile, SocketAddr::new(ip, PORT))
+    }
+    fn connect_at(profile: &Profile, addr: SocketAddr) -> Result<Self> {
+        let dialed = Instant::now();
+        let stream = TcpStream::connect_timeout(&addr, DIAL_TIMEOUT)
+            .map_err(|e| log::debug!("Wi-Fi: TCP connection failed ({:?})", e.kind()))?;
+        log::info!("Wi-Fi: TCP connected in {} ms", dialed.elapsed().as_millis());
+        // The protocol exchanges small, independent frames.
+        stream.set_nodelay(true).map_err(|_| ())?;
+        stream.set_read_timeout(Some(TIMEOUT)).map_err(|_| ())?;
+        stream.set_write_timeout(Some(TIMEOUT)).map_err(|_| ())?;
+        let config =
+            tungstenite::protocol::WebSocketConfig::default().max_frame_size(Some(516)).max_message_size(Some(516));
+        let (mut ws, _) = tungstenite::client::client_with_config(format!("ws://{addr}/"), stream, Some(config))
+            .map_err(|_| log::warn!("Wi-Fi: WebSocket upgrade failed"))?;
+        let mac = random::<16>()?;
+        ws.send(Message::binary(mac.to_vec())).map_err(|_| ())?;
+        let Message::Binary(board) = ws.read().map_err(|_| log::warn!("Wi-Fi: missing board challenge"))? else {
+            return Err(());
+        };
+        let session = Session::derive(&profile.key, &mac, &board)?;
+        let mut sock = Self { ws, session, version: None };
+        sock.send(br#"{"hello":1}"#)?;
+        if sock.receive().ok().flatten().as_deref() != Some(br#"{"ready":1}"#) {
+            log::warn!("Wi-Fi: auth failed (no verified ready reply)");
+            return Err(());
+        }
+        log::info!("Wi-Fi: encrypted owner session authenticated");
+        // ready comes from the HTTP thread. Only the main loop can
+        // acknowledge a heartbeat. Keep BLE live until both succeed.
+        sock.send(BEAT)?;
+        let reply = sock.receive()?.ok_or(())?;
+        if heartbeat(&reply).is_none() {
+            log::warn!("Wi-Fi: board did not acknowledge the initial heartbeat");
+            return Err(());
+        }
+        if let Some((ms, reason, vbus)) = boot_sample(&reply) {
+            log::info!("Wi-Fi: board uptime {ms} ms, reset reason {reason}, VBUS {vbus:?}");
+        }
+        sock.version = serde_json::from_slice::<serde_json::Value>(&reply)
+            .ok()
+            .and_then(|v| v["ver"].as_str().filter(|x| x.starts_with("mini-")).map(str::to_owned));
+        log::info!("Wi-Fi: board acknowledged first heartbeat");
+        sock.ws.get_mut().set_read_timeout(Some(Duration::from_millis(65))).map_err(|_| ())?;
+        Ok(sock)
+    }
+    fn send(&mut self, bytes: &[u8]) -> Result<()> {
+        self.ws.send(self.session.seal(bytes, *b"MAC1")?).map_err(|_| ())
+    }
+    fn receive(&mut self) -> Result<Option<Vec<u8>>> {
+        match self.ws.read() {
+            Ok(m) => self.session.open(m, *b"BRD1").map(Some),
+            Err(tungstenite::Error::Io(e))
+                if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) =>
+            {
+                Ok(None)
+            }
+            _ => Err(()),
+        }
+    }
+}
+type Write = (Vec<u8>, tokio::sync::oneshot::Sender<bool>);
+enum State {
+    Ready(IpAddr, Instant, Option<String>),
+    Ack(Instant),
+    Signal(i32),
+    Event(DeviceEvent),
+}
+fn run(profile: Profile, queue: Receiver<Write>, tx: SyncSender<State>, transition: &Notify) -> Result<()> {
+    let epoch = Instant::now();
+    log::info!("Wi-Fi: starting saved address and Bonjour search together");
+    let (answer, lookup) = mpsc::sync_channel(1);
+    let discovery = profile.clone();
+    std::thread::spawn(move || {
+        let _ = answer.send(discovery.browse());
+    });
+    let mut ip = profile.ip;
+    // A reboot can leave the last IP briefly unreachable while the radio
+    // rejoins. Keep trying it while Bonjour searches for a different IP.
+    let mut sock = loop {
+        if !matches!(queue.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+            return Err(());
+        }
+        if let Ok(s) = Socket::connect(&profile, ip) {
+            break s;
+        }
+        if epoch.elapsed() >= Duration::from_secs(3) {
+            // A stale-address connect can run through the discovery deadline.
+            // Give a different address returned during that call one attempt.
+            if let Ok(Some(resolved)) = lookup.try_recv() {
+                if resolved != ip {
+                    ip = resolved;
+                    continue;
+                }
+            }
+            return Err(());
+        }
+        let pause = DIAL_PAUSE;
+        match lookup.recv_timeout(pause) {
+            Ok(Some(new_ip)) => ip = new_ip,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            _ => std::thread::sleep(pause),
+        }
+    };
+    log::info!("Wi-Fi: authenticated and acknowledged at {} ms", epoch.elapsed().as_millis());
+    tx.send(State::Ready(ip, Instant::now(), sock.version.take())).map_err(|_| ())?;
+    transition.notify_one();
+    serve_socket(sock, queue, tx)
+}
+
+fn serve_socket(mut sock: Socket, queue: Receiver<Write>, tx: SyncSender<State>) -> Result<()> {
+    let mut ack = Instant::now();
+    // TCP delivers in order. During a scan the board can be off channel
+    // for five seconds. Stacking a probe each second would overflow its
+    // three-message inbox when the radio returns and close a healthy socket.
+    let mut awaiting_probe = false;
+    let mut pending: Option<tokio::sync::oneshot::Sender<bool>> = None;
+    while ack.elapsed() < ACK_LIMIT {
+        if pending.is_none() {
+            match queue.try_recv() {
+                Ok((frame, done)) => {
+                    if done.is_closed() {
+                        return Err(());
+                    }
+                    sock.send(&frame)?;
+                    pending = Some(done);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        } else if pending.as_ref().is_some_and(|d| d.is_closed()) {
+            return Err(());
+        }
+        if !awaiting_probe && ack.elapsed() >= HEARTBEAT && pending.is_none() {
+            sock.send(BEAT)?;
+            awaiting_probe = true;
+        }
+        if let Some(frame) = sock.receive()? {
+            let payload_ack = matches!(frame.as_slice(), br#"{"ack":true}"# | br#"{"aux":true}"#);
+            let pulse = heartbeat(&frame);
+            if let Some(rssi) = pulse.filter(|s| *s < 0) {
+                let _ = tx.try_send(State::Signal(rssi));
+            }
+            if payload_ack || pulse.is_some() {
+                ack = Instant::now();
+                awaiting_probe = false;
+                tx.try_send(State::Ack(ack)).map_err(|_| ())?;
+                if payload_ack {
+                    if let Some(done) = pending.take() {
+                        let _ = done.send(true);
+                    }
+                }
+            } else if frame == br#"{"err":true}"# {
+                log::warn!("Wi-Fi: board rejected a payload");
+                return Err(());
+            }
+            let event = if frame == br#"{"refresh":true}"# {
+                Some(DeviceEvent::Refresh)
+            } else {
+                device_event(TX_UUID, &frame)
+            };
+            if let Some(e) = event {
+                tx.try_send(State::Event(e)).map_err(|_| ())?;
+            }
+        }
+    }
+    log::warn!("Wi-Fi: no board acknowledgement for 20 seconds, selecting a fallback");
+    Err(())
+}
+struct Worker {
+    version: Option<String>,
+    queue: SyncSender<Write>,
+    events: Receiver<State>,
+    acknowledged: Option<Instant>,
+}
+impl Worker {
+    fn start(profile: Profile, transition: Arc<Notify>) -> Option<Self> {
+        let (tx, events) = mpsc::sync_channel(32);
+        let (queue, rx) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("display-wifi".into())
+            .spawn(move || {
+                if run(profile, rx, tx, &transition).is_err() {
+                    log::debug!("Wi-Fi: session unavailable");
+                }
+                // The event sender has dropped. The daemon can now observe the
+                // disconnect without waiting for the next periodic tick.
+                transition.notify_one();
+            })
+            .ok()?;
+        Some(Self { queue, events, version: None, acknowledged: None })
+    }
+
+    fn live(&self) -> bool {
+        self.acknowledged.is_some_and(|t| t.elapsed() < ACK_LIMIT)
+    }
+}
+/// At most one live session, independent of the fallback BLE connection.
+pub struct Lan {
+    signal: Option<i32>,
+    root: PathBuf,
+    profile: Option<Profile>,
+    transition: Arc<Notify>,
+    worker: Option<Worker>,
+    // Standby searches can wait while another transport is carrying data.
+    standby: bool,
+    last_tick: i64,
+    settled: bool,
+    retried: bool,
+    retry: i64,
+    found: Vec<Network>,
+    pending: Option<(serde_json::Value, i64)>,
+}
+impl Lan {
+    /// Load the device-specific random key, never the network password.
+    pub fn new(root: &Path) -> Self {
+        let profile = fs::read(root.join(PROFILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        Self {
+            signal: None,
+            root: root.to_owned(),
+            profile,
+            transition: Arc::new(Notify::new()),
+            worker: None,
+            standby: false,
+            last_tick: 0,
+            settled: false,
+            retried: false,
+            retry: 0,
+            found: Vec::new(),
+            pending: None,
+        }
+    }
+    /// Wake the scheduler only for a newly verified connection or a closed
+    /// worker. Ordinary heartbeats never change the scheduler's cadence.
+    pub fn transitions(&self) -> Arc<Notify> {
+        self.transition.clone()
+    }
+
+    /// Firmware reported by the current authenticated main-loop heartbeat.
+    pub fn version(&self) -> Option<String> {
+        self.worker.as_ref().filter(|w| w.live())?.version.clone()
+    }
+
+    /// Signal strength from the last authenticated heartbeat.
+    pub fn signal(&self) -> Option<i32> {
+        self.network().and(self.signal)
+    }
+    /// A handshake is in progress. A profile alone is not connectivity.
+    pub fn connecting(&self) -> bool {
+        self.worker.is_some() && self.network().is_none()
+    }
+    /// Retry after a route change or resume. Discard pre-sleep receipts.
+    pub fn restart(&mut self) {
+        self.worker = None;
+        self.signal = None;
+        self.settled = false;
+        self.retried = false;
+        self.retry = 0;
+    }
+    /// Keep a live standby socket when USB disappears. The next actual
+    /// write must still be acknowledged. Only a verified board restart
+    /// invalidates all receipts. A disconnected worker retries at once.
+    pub fn retry_unavailable(&mut self) {
+        if self.worker.as_ref().is_some_and(|w| w.acknowledged.is_some() && !w.live()) {
+            self.restart();
+        } else if self.worker.is_none() {
+            self.retry = 0;
+        }
+    }
+    /// Match the board's BLE identity before discarding its LAN key.
+    pub fn forget_board(&mut self, id: &str) -> io::Result<()> {
+        if self.profile.as_ref().is_some_and(|p| p.id == id) {
+            self.worker = None;
+            self.pending = None;
+            self.profile = None;
+            self.persist()?;
+        }
+        Ok(())
+    }
+    /// Used only to prevent a different board from being selected over USB.
+    pub fn saved_id(&self) -> Option<&str> {
+        self.profile.as_ref().map(|p| p.id.as_str())
+    }
+
+    /// Only the authenticated board may be presented as the selected one.
+    pub fn active_id(&self) -> Option<&str> {
+        self.network()?;
+        Some(&self.profile.as_ref()?.id)
+    }
+    /// Authenticated network, for the status line.
+    pub fn network(&self) -> Option<&str> {
+        self.worker.as_ref().filter(|w| w.live())?;
+        self.profile.as_ref().map(|p| p.ssid.as_str())
+    }
+    /// A second, fresh board receipt is required to take over a healthy route.
+    pub fn settled(&self) -> bool {
+        self.settled
+            && self.worker.as_ref().is_some_and(|w| w.acknowledged.is_some_and(|at| at.elapsed() < HEARTBEAT * 2))
+    }
+
+    fn lost_session(&mut self, now: i64, was_live: bool) {
+        self.worker = None;
+        self.signal = None;
+        self.settled = false;
+        let immediate = was_live && !self.retried;
+        self.retried |= was_live;
+        self.retry = now
+            + if immediate {
+                0
+            } else if self.standby {
+                60
+            } else {
+                1
+            };
+    }
+
+    /// Write once. Failure drops this socket and lets the next tick use BLE.
+    pub async fn write(&mut self, bytes: &[u8]) -> bool {
+        let start = Instant::now();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let why = match self.worker.as_ref().filter(|w| w.live()) {
+            None => "no current receipt",
+            Some(w) if w.queue.try_send((bytes.to_vec(), tx)).is_err() => "session stopped before send",
+            Some(_) => match tokio::time::timeout(WRITE_ACK_TIMEOUT, rx).await {
+                Ok(Ok(true)) => {
+                    self.retried = false;
+                    return true;
+                }
+                Ok(Ok(false)) => "negative receipt",
+                Ok(Err(_)) => "connection closed",
+                Err(_) => "receipt timeout",
+            },
+        };
+        log::warn!(
+            "Wi-Fi: write not acknowledged after {} ms ({why}), selecting a fallback",
+            start.elapsed().as_millis()
+        );
+        self.lost_session(self.last_tick, true);
+        // The old socket may still be blocked. Re-evaluate immediately.
+        self.transition.notify_one();
+        false
+    }
+    fn persist(&self) -> io::Result<()> {
+        if let Some(p) = &self.profile {
+            private_file(&self.root, PROFILE, &serde_json::to_vec(p)?)
+        } else {
+            match fs::remove_file(self.root.join(PROFILE)) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                r => r,
+            }
+        }
+    }
+    fn reply(&self, message: &str) {
+        let _ = private_file(&self.root, RESPONSE, message.as_bytes());
+    }
+    /// Return a setup write only for the currently connected, capable board.
+    pub fn setup_frame(&mut self, now: i64, allowed: bool, usb_id: Option<&str>) -> Option<Vec<u8>> {
+        let path = self.root.join(REQUEST);
+        if self.pending.is_some() {
+            return None;
+        }
+        let bytes = fs::read(&path).ok()?;
+        let fresh = fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|d| d.as_secs() < 8);
+        let _ = fs::remove_file(path);
+        if !allowed || !fresh || bytes.len() > MAX_WRITE {
+            self.reply("Connect Mini Display by USB or Bluetooth");
+            return None;
+        }
+        let mut frame: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        let w = frame["wifi"].as_object_mut()?;
+        // Only the live cable reader supplies the destination, never the request file.
+        w.remove("id");
+        if let Some(id) = usb_id {
+            w.insert("id".into(), id.into());
+        }
+        let bytes = serde_json::to_vec(&frame).ok()?;
+        if bytes.len() > MAX_WRITE {
+            self.reply("Wi-Fi settings are too long");
+            return None;
+        }
+        let mut w = frame["wifi"].take();
+        w.as_object_mut()?.remove("pass");
+        self.found.clear();
+        if w["scan"].is_null() {
+            self.worker = None;
+        }
+        self.pending = Some((w, now));
+        Some(bytes)
+    }
+    /// The radio can leave the home channel for about five seconds during a
+    /// scan, longer than the ordinary four-second write timeout. Defer usage
+    /// without consuming the queue. Heartbeats and actual socket errors still
+    /// run, and a lost scan result cannot hold usage until setup times out.
+    pub fn scanning(&self, now: i64) -> bool {
+        self.pending.as_ref().is_some_and(|(w, at)| !w["scan"].is_null() && (0..9).contains(&(now - *at)))
+    }
+
+    /// Transition the sheet from sending to joining after the write.
+    pub fn setup_sent(&self) {
+        if self.pending.as_ref().is_some_and(|(w, _)| w["ssid"].is_string()) {
+            self.reply("joining");
+        }
+    }
+    /// A late scan or setup reply from a different link must not install a profile.
+    pub fn answer_from(&mut self, reply: &serde_json::Value, usb: bool) {
+        let Some((pending, _)) = &self.pending else { return };
+        if pending["id"].is_string() != usb {
+            return;
+        }
+        if usb && reply["ok"] == true && pending["ssid"].is_string() && reply["id"] != pending["id"] {
+            return;
+        }
+        self.answer(reply);
+    }
+    fn answer(&mut self, reply: &serde_json::Value) {
+        let Some((pending, _)) = self.pending.as_ref() else { return };
+        if !reply["scan"].is_null() && reply["scan"] != pending["scan"] {
+            return;
+        }
+        if !pending["scan"].is_null() {
+            if let Some(page) = reply["aps"].as_array().filter(|_| reply["scan"] == pending["scan"]) {
+                let available = 128usize.saturating_sub(self.found.len());
+                self.found.extend(
+                    page.iter().take(available).filter_map(|v| serde_json::from_value::<Network>(v.clone()).ok()),
+                );
+            }
+            if !reply["ap"].is_null() {
+                if self.found.len() < 128 {
+                    if let Ok(ap) = serde_json::from_value::<Network>(reply["ap"].clone()) {
+                        self.found.push(ap);
+                    }
+                }
+                return;
+            }
+            if reply["done"] == true && reply["ok"] == true && reply["scan"] == pending["scan"] {
+                self.reply(&format!("OK {}", serde_json::to_string(&self.found).unwrap_or_default()));
+            } else if reply["err"].is_string() || reply["done"] == true {
+                self.reply(reply["err"].as_str().unwrap_or("scan"));
+            } else {
+                return;
+            }
+            self.found.clear();
+            self.pending = None;
+            return;
+        }
+        let Some((w, _)) = self.pending.take() else { return };
+        if reply["ok"] != true {
+            self.reply(reply["err"].as_str().unwrap_or("Wi-Fi setup failed"));
+            return;
+        }
+        if w["forget"] == true && reply["forgotten"] == true {
+            self.profile = None;
+        } else {
+            let Some(ip) = reply["ip"].as_str().and_then(|s| s.parse().ok()) else { return };
+            let Some(id) = reply["id"].as_str().filter(|s| !s.is_empty()) else { return };
+            let Some(hex) = w["key"].as_str().filter(|s| s.len() == 64 && s.is_ascii()) else { return };
+            let mut key = [0; 32];
+            for (i, v) in key.iter_mut().enumerate() {
+                let Ok(n) = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16) else { return };
+                *v = n;
+            }
+            self.profile =
+                Some(Profile { ssid: w["ssid"].as_str().unwrap_or_default().into(), key, ip, id: id.into() });
+        }
+        self.restart();
+        if self.persist().is_ok() {
+            self.reply("OK")
+        } else {
+            self.reply("Could not save the board link")
+        }
+    }
+    /// Poll without blocking the daemon. Suspend Wi-Fi during OTA.
+    pub fn tick(&mut self, now: i64, paused: bool, standby: bool) -> Vec<DeviceEvent> {
+        self.tick_with(now, paused, standby, Worker::start)
+    }
+    fn tick_with(
+        &mut self,
+        now: i64,
+        paused: bool,
+        standby: bool,
+        start: impl FnOnce(Profile, Arc<Notify>) -> Option<Worker>,
+    ) -> Vec<DeviceEvent> {
+        self.last_tick = now;
+        if self.standby && !standby && self.worker.is_none() {
+            self.retry = 0;
+        }
+        self.standby = standby;
+        if self.pending.as_ref().is_some_and(|(_, at)| now - *at > 28) {
+            self.answer(&serde_json::json!({"err":"timeout"}));
+        }
+        if paused || self.pending.as_ref().is_some_and(|(w, _)| w["scan"].is_null()) {
+            self.restart();
+            return vec![];
+        }
+        let Some(p) = self.profile.as_mut() else { return vec![] };
+        let mut events = Vec::new();
+        let mut changed = false;
+        if let Some(w) = self.worker.as_mut() {
+            loop {
+                match w.events.try_recv() {
+                    Ok(State::Signal(v)) => self.signal = Some(v),
+                    Ok(State::Ack(at)) => {
+                        self.settled = w.acknowledged.is_some();
+                        w.acknowledged = Some(at);
+                    }
+                    Ok(State::Ready(ip, at, ver)) => {
+                        self.settled = false;
+                        w.version = ver;
+                        w.acknowledged = Some(at);
+                        changed = p.ip != ip;
+                        p.ip = ip;
+                    }
+                    Ok(State::Event(e)) => events.push(e),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        // Give a previously healthy session one immediate recovery
+                        // attempt. A failed search on a working fallback waits a minute.
+                        let had_link = w.acknowledged.is_some();
+                        self.lost_session(now, had_link);
+                        break;
+                    }
+                }
+            }
+        }
+        // Drain the old worker first. On a confirmed loss the one immediate
+        // recovery attempt must run alongside any fallback handshake.
+        if self.worker.is_none() && now >= self.retry {
+            self.worker = start(self.profile.as_ref().unwrap().clone(), self.transitions());
+            if self.worker.is_none() {
+                self.retry = now + if standby { 60 } else { 2 };
+            }
+        }
+        if changed {
+            let _ = self.persist();
+        }
+        events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn usb_reset_forgets_only_the_matching_network() {
+        let root = std::env::temp_dir().join(format!("mini-reset-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut lan = Lan::new(&root);
+        lan.profile =
+            Some(Profile { ssid: "sample".into(), ip: "192.0.2.1".parse().unwrap(), key: [1; 32], id: "A".into() });
+        lan.persist().unwrap();
+        lan.forget_board("B").unwrap();
+        assert!(Lan::new(&root).profile.is_some());
+        lan.forget_board("A").unwrap();
+        assert!(Lan::new(&root).profile.is_none() && lan.profile.is_none());
+        std::fs::remove_dir(root).unwrap();
+    }
+    #[test]
+    fn a_saved_network_and_an_unacknowledged_socket_are_not_live() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-link-test-empty"));
+        lan.profile = Some(Profile {
+            ssid: "Studio".into(),
+            key: [0; 32],
+            ip: "192.0.2.1".parse().unwrap(),
+            id: "fixture".into(),
+        });
+        assert!(lan.network().is_none());
+        let (queue, _rx) = mpsc::sync_channel(1);
+        let (tx, events) = mpsc::sync_channel(4);
+        lan.worker = Some(Worker { queue, events, version: None, acknowledged: None });
+        assert!(lan.network().is_none());
+        let start = Instant::now();
+        tx.send(State::Ready("192.0.2.1".parse().unwrap(), start, Some("mini-2.9.2".into()))).unwrap();
+        lan.tick(1, false, false);
+        assert_eq!(lan.network(), Some("Studio"));
+        assert!(!lan.settled(), "one receipt must not displace an active fallback");
+        assert_eq!(lan.version().as_deref(), Some("mini-2.9.2"));
+        lan.worker.as_mut().unwrap().acknowledged = Some(start - ACK_LIMIT);
+        tx.send(State::Event(DeviceEvent::Refresh)).unwrap();
+        lan.tick(2, false, false);
+        assert!(lan.network().is_none());
+        assert!(lan.version().is_none());
+        tx.send(State::Ack(Instant::now())).unwrap();
+        lan.tick(3, false, false);
+        assert!(lan.settled());
+        assert_eq!(lan.network(), Some("Studio"));
+    }
+    fn mock_worker(_: Profile, _: Arc<Notify>) -> Option<Worker> {
+        let (queue, _) = mpsc::sync_channel(1);
+        let (_, events) = mpsc::sync_channel(1);
+        Some(Worker { queue, events, version: None, acknowledged: None })
+    }
+
+    #[test]
+    fn verified_drop_starts_recovery_without_waiting_for_another_tick() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-wifi-immediate"));
+        lan.profile =
+            Some(Profile { ssid: "Test".into(), ip: "127.0.0.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
+        let (queue, _rx) = mpsc::sync_channel(1);
+        let (tx, events) = mpsc::sync_channel(1);
+        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        // A healthy connection suppresses all work. A lost one earns one immediate try.
+        lan.tick_with(99, false, true, |_, _| panic!("healthy session must not be restarted"));
+        assert!(lan.network().is_some());
+        drop(tx);
+        lan.tick_with(100, false, true, mock_worker);
+        assert!(lan.connecting(), "reconnect must start before a standby BLE write can block the daemon");
+        assert!(lan.network().is_none());
+    }
+
+    #[test]
+    fn established_wifi_reconnects_once_before_slow_standby_search() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-reconnect-test"));
+        lan.profile =
+            Some(Profile { ssid: "Test".into(), ip: "192.0.2.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
+        for confirmed in [true, false] {
+            let (queue, _rx) = mpsc::sync_channel::<Write>(1);
+            let (tx, events) = mpsc::sync_channel(1);
+            lan.worker = Some(Worker { queue, events, version: None, acknowledged: confirmed.then(Instant::now) });
+            drop(tx);
+            lan.tick_with(100, false, true, mock_worker);
+            assert_eq!(lan.retry, if confirmed { 100 } else { 160 });
+        }
+    }
+
+    #[test]
+    fn wifi_disconnect_backs_off_on_a_healthy_cable_only() {
+        for (standby, delay) in [(true, 60), (false, 1)] {
+            let mut lan = Lan::new(&std::env::temp_dir().join("mini-standby-test"));
+            lan.profile =
+                Some(Profile { ssid: "Test".into(), ip: "192.0.2.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
+            let (queue, _rx) = mpsc::sync_channel::<Write>(1);
+            let (tx, events) = mpsc::sync_channel(1);
+            lan.worker = Some(Worker { queue, events, version: None, acknowledged: None });
+            drop(tx);
+            lan.tick(100, false, standby);
+            assert_eq!(lan.retry, 100 + delay);
+        }
+    }
+    #[test]
+    fn a_second_failed_payload_waits_on_the_working_link() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-second-failure"));
+        lan.tick(100, false, true);
+        lan.lost_session(100, true);
+        assert_eq!(lan.retry, 100);
+        lan.lost_session(102, true);
+        assert_eq!(lan.retry, 162);
+        lan.tick(103, false, false);
+        assert!(lan.retry <= 103);
+    }
+
+    #[test]
+    fn loss_of_last_fallback_cancels_standby_cooldown_once() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-lost-standby"));
+        lan.tick(100, false, true);
+        lan.retry = 160;
+        lan.tick(101, false, false);
+        assert!(lan.retry <= 101);
+        lan.retry = 104;
+        lan.tick(102, false, false);
+        assert_eq!(lan.retry, 104);
+    }
+
+    #[test]
+    fn usb_loss_preserves_an_acknowledged_wifi_backup() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-usb-lost"));
+        let (queue, _rx) = mpsc::sync_channel::<Write>(1);
+        let (_tx, events) = mpsc::sync_channel(1);
+        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        lan.retry_unavailable();
+        assert!(lan.worker.is_some());
+        lan.worker.as_mut().unwrap().acknowledged = None;
+        lan.retry_unavailable();
+        assert!(lan.connecting(), "never abort a handshake in progress");
+        lan.worker.as_mut().unwrap().acknowledged = Some(Instant::now() - Duration::from_secs(2));
+        lan.retry_unavailable();
+        assert!(lan.worker.as_ref().unwrap().live(), "a 2 s old reply is still live");
+        lan.worker.as_mut().unwrap().acknowledged = Some(Instant::now() - Duration::from_secs(21));
+        lan.retry_unavailable();
+        assert!(lan.worker.is_none());
+        lan.retry = 60;
+        lan.retry_unavailable();
+        assert_eq!(lan.retry, 0);
+    }
+    #[test]
+    fn off_channel_scan_defers_usage_until_last_page_with_a_bound() {
+        let tmp = std::env::temp_dir().join(format!("mini-scan-gap-{}", std::process::id()));
+        fs::create_dir_all(&tmp).unwrap();
+        let mut lan = Lan::new(&tmp);
+        for id in [None, Some("board")] {
+            private_file(&tmp, REQUEST, br#"{"wifi":{"scan":23}}"#).unwrap();
+            lan.setup_frame(100, true, id).unwrap();
+            assert!(lan.scanning(105));
+            assert!(!lan.scanning(109));
+            lan.answer_from(&serde_json::json!({"scan":22,"ok":true,"done":true}), id.is_some());
+            assert!(lan.scanning(106));
+            lan.answer_from(&serde_json::json!({"scan":23,"ok":true,"done":true}), id.is_some());
+            assert!(!lan.scanning(106));
+        }
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn a_slow_board_ack_within_the_handover_budget_keeps_the_link() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-slow-ack-test"));
+        let (queue, rx) = mpsc::sync_channel::<Write>(1);
+        let (_tx, events) = mpsc::sync_channel(1);
+        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        let board = std::thread::spawn(move || {
+            let (_, done) = rx.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(2200));
+            let _ = done.send(true);
+        });
+        let delivered = lan.write(b"write").await;
+        board.join().unwrap();
+        assert!(delivered && lan.worker.is_some());
+    }
+    #[tokio::test]
+    async fn socket_write_only_succeeds_after_the_board_replies() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-ack-test-empty"));
+        let (queue, rx) = mpsc::sync_channel::<Write>(1);
+        let (_tx, events) = mpsc::sync_channel(1);
+        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        let board = std::thread::spawn(move || {
+            let (_, done) = rx.recv().unwrap();
+            done.send(true).unwrap();
+            let (_, dropped) = rx.recv().unwrap();
+            drop(dropped);
+        });
+        assert!(lan.write(b"write").await);
+        let edge = lan.transitions();
+        assert!(!lan.write(b"drop").await);
+        assert!(lan.worker.is_none());
+        // The worker may still be blocked in IO. Losing a write must
+        // wake the scheduler without waiting for it to exit.
+        assert!(tokio::time::timeout(Duration::from_millis(120), edge.notified()).await.is_ok());
+        board.join().unwrap();
+    }
+    #[test]
+    fn boot_diagnostics_need_a_complete_heartbeat() {
+        assert_eq!(boot_sample(BEAT), None);
+        assert_eq!(boot_sample(br#"{"beat":1,"ms":0}"#), None);
+        assert_eq!(boot_sample(br#"{"ms":450,"reset":1}"#), None);
+        assert_eq!(boot_sample(br#"{"beat":1,"ms":450,"reset":1,"vbus":false}"#), Some((450, 1, Some(false))));
+        assert_eq!(heartbeat(br#"{"beat":1,"rssi":-54,"ver":"mini-2.9.2"}"#), Some(-54));
+    }
+
+    #[test]
+    fn gcm_direction_replay_and_limit() {
+        let session = || Session::derive(&[4; 32], &[7; 16], &[9; 16]).unwrap();
+        let mut s = session();
+        let m = s.seal(&[3; 500], *b"MAC1").unwrap();
+        assert_eq!(m.len(), 516);
+        assert!(s.seal(&[0; 501], *b"MAC1").is_err());
+        let mut r = session();
+        assert_eq!(r.open(m.clone(), *b"MAC1").unwrap(), vec![3; 500]);
+        assert!(r.open(m.clone(), *b"MAC1").is_err());
+        assert!(session().open(m.clone(), *b"BRD1").is_err());
+        let mut bad = m.into_data().to_vec();
+        bad[3] ^= 1;
+        assert!(session().open(Message::binary(bad), *b"MAC1").is_err());
+    }
+    #[test]
+    fn websocket_challenge_then_both_directions() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let profile = Profile { ssid: "Demo".into(), key: [0xab; 32], ip: addr.ip(), id: "demo".into() };
+        let key = profile.key;
+        let board = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            let mac: [u8; 16] = ws.read().unwrap().into_data().as_ref().try_into().unwrap();
+            let mut session = Session::derive(&key, &mac, &[9; 16]).unwrap();
+            ws.send(Message::binary(vec![9; 16])).unwrap();
+            assert_eq!(session.open(ws.read().unwrap(), *b"MAC1").unwrap(), br#"{"hello":1}"#);
+            ws.send(session.seal(br#"{"ready":1}"#, *b"BRD1").unwrap()).unwrap();
+            assert_eq!(session.open(ws.read().unwrap(), *b"MAC1").unwrap(), BEAT);
+            ws.send(session.seal(BEAT, *b"BRD1").unwrap()).unwrap();
+            assert_eq!(session.open(ws.read().unwrap(), *b"MAC1").unwrap(), br#"{"ma":[]}"#);
+            ws.send(session.seal(br#"{"next":true}"#, *b"BRD1").unwrap()).unwrap();
+        });
+        let mut sock = Socket::connect_at(&profile, addr).unwrap();
+        sock.send(br#"{"ma":[]}"#).unwrap();
+        sock.ws.get_mut().set_read_timeout(Some(TIMEOUT)).unwrap();
+        assert_eq!(device_event(TX_UUID, &sock.receive().unwrap().unwrap()), Some(DeviceEvent::NextAccount));
+        board.join().unwrap();
+    }
+
+    #[test]
+    fn off_channel_probe_waits_for_the_previous_reply() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let profile = Profile { ssid: "Demo".into(), key: [0xab; 32], ip: addr.ip(), id: "demo".into() };
+        let key = profile.key;
+        let (queue, writes) = mpsc::sync_channel(1);
+        let (states, events) = mpsc::sync_channel(8);
+        let board = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            let mac: [u8; 16] = ws.read().unwrap().into_data().as_ref().try_into().unwrap();
+            let mut session = Session::derive(&key, &mac, &[9; 16]).unwrap();
+            ws.send(Message::binary(vec![9; 16])).unwrap();
+            assert_eq!(session.open(ws.read().unwrap(), *b"MAC1").unwrap(), br#"{"hello":1}"#);
+            ws.send(session.seal(br#"{"ready":1}"#, *b"BRD1").unwrap()).unwrap();
+            assert_eq!(session.open(ws.read().unwrap(), *b"MAC1").unwrap(), BEAT);
+            ws.send(session.seal(BEAT, *b"BRD1").unwrap()).unwrap();
+            assert_eq!(session.open(ws.read().unwrap(), *b"MAC1").unwrap(), BEAT);
+            // The radio is scanning. A second unacknowledged beat would
+            // queue behind the first and burst into the small board inbox.
+            ws.get_mut().set_read_timeout(Some(HEARTBEAT + Duration::from_millis(300))).unwrap();
+            assert!(
+                matches!(ws.read(), Err(tungstenite::Error::Io(e)) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
+            );
+            ws.send(session.seal(BEAT, *b"BRD1").unwrap()).unwrap();
+            assert!(matches!(events.recv_timeout(TIMEOUT), Ok(State::Ack(_))));
+            drop(queue);
+        });
+        let sock = Socket::connect_at(&profile, addr).unwrap();
+        let _ = serve_socket(sock, writes, states);
+        board.join().unwrap();
+    }
+
+    #[test]
+    fn scan_prefers_visible_current_and_keeps_strongest_per_name() {
+        let mut networks = vec![
+            Network("A".into(), -90, false),
+            Network("B".into(), -70, true),
+            Network("A".into(), -40, true),
+            Network("C".into(), -55, false),
+            Network("".into(), -20, false),
+        ];
+        rank(&mut networks, Some("B"));
+        assert_eq!(
+            networks,
+            vec![Network("B".into(), -70, true), Network("A".into(), -40, true), Network("C".into(), -55, false)]
+        );
+        rank(&mut networks, Some("not visible"));
+        assert_eq!(networks[0].0, "A");
+        assert_eq!(networks.len(), 3);
+    }
+    #[test]
+    fn scanning_on_either_setup_link_preserves_acknowledged_wifi() {
+        let root = std::env::temp_dir().join(format!("mini-live-scan-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut lan = Lan::new(&root);
+        lan.profile =
+            Some(Profile { ssid: "Live".into(), ip: "127.0.0.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
+        let (queue, _rx) = mpsc::sync_channel(1);
+        let (_tx, events) = mpsc::sync_channel(1);
+        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        for id in [None, Some("A")] {
+            private_file(&root, REQUEST, br#"{"wifi":{"scan":22}}"#).unwrap();
+            lan.retry_unavailable();
+            assert!(lan.setup_frame(1, true, id).is_some());
+            lan.tick_with(2, false, true, |_, _| panic!("a scan must not restart Wi-Fi"));
+            assert_eq!(lan.network(), Some("Live"));
+            lan.answer_from(&serde_json::json!({"scan":22,"done":true,"ok":true}), id.is_some());
+            assert!(lan.pending.is_none());
+            assert_eq!(lan.network(), Some("Live"));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_replies_cannot_complete_a_join_or_a_newer_scan() {
+        let root = std::env::temp_dir().join(format!("mini-scan-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut lan = Lan::new(&root);
+        private_file(&root, REQUEST, br#"{"wifi":{"scan":22}}"#).unwrap();
+        assert!(lan.setup_frame(1, true, None).is_some());
+        lan.answer(&serde_json::json!({"scan":21,"done":true,"ok":true}));
+        assert!(lan.pending.is_some());
+        lan.answer(&serde_json::json!({"scan":22,"ap":["Demo",-62,true]}));
+        lan.answer(&serde_json::json!({"scan":22,"done":true,"ok":true}));
+        assert!(lan.pending.is_none());
+        assert!(fs::read_to_string(root.join(RESPONSE)).unwrap().contains("Demo"));
+        private_file(&root, REQUEST, &setup("Example", "pass", "UTC0").unwrap()).unwrap();
+        lan.setup_frame(2, true, None).unwrap();
+        lan.setup_sent();
+        assert!(joining(&root));
+        lan.answer(&serde_json::json!({"scan":22,"done":true,"ok":false}));
+        assert!(lan.pending.is_some());
+        lan.answer(&serde_json::json!({"err":"server"}));
+        assert_eq!(fs::read_to_string(root.join(RESPONSE)).unwrap(), "server");
+        assert!(lan.profile.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn usb_setup_uses_board_id_and_accepts_only_its_own_replies() {
+        let root = std::env::temp_dir().join(format!("mini-usb-scan-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let id = "aa:bb:cc:dd:ee:ff";
+        let mut lan = Lan::new(&root);
+        private_file(&root, REQUEST, br#"{"wifi":{"scan":14}}"#).unwrap();
+        let raw = lan.setup_frame(1, true, Some(id)).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&raw).unwrap()["wifi"]["id"], id);
+        lan.answer_from(&serde_json::json!({"scan":14,"done":true,"ok":true}), false);
+        assert!(lan.pending.is_some());
+        lan.answer_from(&serde_json::json!({"scan":14,"aps":[["A",-32,true]],"done":false}), true);
+        lan.answer_from(&serde_json::json!({"scan":14,"aps":[["B",-43,false]],"done":true,"ok":true}), true);
+        let result = fs::read_to_string(root.join(RESPONSE)).unwrap();
+        assert!(result.contains(r#""A""#) && result.contains(r#""B""#));
+        let raw = setup(&"\"".repeat(32), &"\\".repeat(64), &"\"".repeat(80)).unwrap();
+        private_file(&root, REQUEST, &raw).unwrap();
+        assert!(lan.setup_frame(2, true, Some(id)).unwrap().len() <= MAX_WRITE);
+        assert!(lan.pending.as_ref().unwrap().0.get("pass").is_none());
+        lan.answer_from(&serde_json::json!({"ip":"192.0.2.4","ok":true,"id":"11:22:33:44:55:66"}), true);
+        assert!(lan.pending.is_some());
+        lan.answer_from(&serde_json::json!({"ip":"192.0.2.4","ok":true,"id":id}), true);
+        assert_eq!(lan.saved_id(), Some(id));
+        assert_eq!(fs::read_to_string(root.join(RESPONSE)).unwrap(), "OK");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn escaped_setup_fits_ble() {
+        let raw = setup(&"\"".repeat(32), &"\\".repeat(64), &"\"".repeat(80)).unwrap();
+        assert!(raw.len() <= 500);
+        assert!(setup("bad\nssid", "", "UTC0").is_err());
+    }
+}

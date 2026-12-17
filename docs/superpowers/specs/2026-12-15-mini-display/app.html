@@ -1,0 +1,174 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Mini Display · logo and app mockups</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0B0B0B;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 80px;-webkit-font-smoothing:antialiased}
+h1{font-size:26px;font-weight:600;color:#fff;margin-bottom:4px}
+h2{font-size:18px;font-weight:600;color:#fff;margin:48px 0 4px}
+p.lead{color:#9a9a9a;max-width:920px}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+.logos{display:flex;gap:28px;margin-top:22px;flex-wrap:wrap}
+.lg{width:250px;background:#161616;border:1px solid #232323;border-radius:16px;padding:20px}
+.lg .big{display:flex;gap:16px;align-items:flex-end;background:linear-gradient(135deg,#5b5f66,#3b3f46);padding:14px;border-radius:12px;margin:-4px -4px 0}
+.lg .cap{margin-top:14px;color:#aaa;font-size:13px}
+.lg .cap b{color:#fff}
+.bars{margin-top:14px;display:flex;flex-direction:column;gap:6px}
+.mb{height:26px;border-radius:6px;display:flex;align-items:center;justify-content:flex-end;gap:14px;padding:0 10px;font-size:12px}
+.mb.d{background:#1d1d1f;color:#eee}.mb.l{background:#ececec;color:#111}
+/* window */
+.win{width:1020px;height:660px;border-radius:12px;overflow:hidden;display:flex;background:#141414;border:1px solid #2a2a2a;box-shadow:0 30px 80px rgba(0,0,0,.6);margin-top:22px}
+.side{width:220px;background:#0E0E0E;border-right:1px solid #222;padding:14px 12px;display:flex;flex-direction:column}
+.lights{display:flex;gap:8px;margin:2px 4px 22px}.lights i{width:12px;height:12px;border-radius:50%;background:#3a3a3a}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 18px;font-weight:600;font-size:15px;color:#fff;letter-spacing:-.1px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav div{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:#A8A8A8;font-size:13.5px}
+.nav div.on{background:#222;color:#fff}
+.nav .sec{font-size:11px;color:#5d5d5d;padding:14px 10px 4px;letter-spacing:.3px}
+.badge{margin-left:auto;font-size:11px;background:#fff;color:#000;border-radius:9px;padding:0 6px;font-weight:600}
+.main{flex:1;padding:28px 36px;overflow:hidden;position:relative}
+.h{font-size:22px;font-weight:600;color:#fff;letter-spacing:-.3px}
+.sub{color:#8a8a8a;margin-top:2px;font-size:13px}
+.seg{display:inline-flex;background:#1E1E1E;border-radius:9px;padding:3px;gap:2px}
+.seg span{padding:5px 14px;border-radius:7px;font-size:13px;color:#A8A8A8}
+.seg span.on{background:#F2F2F2;color:#000;font-weight:600}
+.card{background:#191919;border:1px solid #242424;border-radius:12px}
+.acc{display:grid;grid-template-columns:230px 1fr 110px;align-items:center;gap:20px;padding:16px 20px;border-top:1px solid #222}
+.acc:first-child{border-top:none}
+.an{font-size:14.5px;color:#fff;font-weight:500;display:flex;align-items:center;gap:8px}
+.am{font-size:12.5px;color:#8a8a8a;margin-top:2px}
+.track{height:6px;border-radius:3px;background:#2A2A2A;position:relative}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#EDEDED}
+.track b{position:absolute;top:-3px;width:2px;height:12px;background:#777;border-radius:1px}
+.ap{text-align:right;font-size:22px;color:#fff;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
+.ap small{font-size:12px;color:#8a8a8a;font-weight:400;margin-left:3px}
+.pillk{font-size:11px;border-radius:9px;padding:1px 8px;font-weight:500}
+.ok{color:#9CC27A}.warn{color:#E3A857}.bad{color:#E57A6A}
+.dotg{width:8px;height:8px;border-radius:50%;background:#9CC27A;display:inline-block}
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 14px;border-radius:8px;font-size:13px;font-weight:500;background:#262626;color:#eee;border:1px solid #303030}
+.btn.p{background:#F2F2F2;color:#000;border-color:#F2F2F2}
+.row{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-top:1px solid #222}
+.row:first-child{border-top:none}
+.rl{font-size:14px;color:#fff}.rs{font-size:12.5px;color:#8a8a8a;margin-top:1px}
+.grp{font-size:12px;color:#7a7a7a;margin:22px 0 8px 2px;letter-spacing:.2px}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sheetwrap{position:absolute;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
+.sheet{width:420px;background:#1B1B1B;border:1px solid #2e2e2e;border-radius:14px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.field{margin-top:14px}.field label{font-size:12px;color:#8a8a8a}.field .in{margin-top:5px;height:34px;border-radius:7px;background:#111;border:1px solid #2f2f2f;display:flex;align-items:center;padding:0 11px;color:#fff;font-size:13.5px;justify-content:space-between}
+.menu{width:300px;background:rgba(30,30,30,.96);border:1px solid #333;border-radius:10px;padding:6px;font-size:13px;color:#eee;box-shadow:0 20px 50px rgba(0,0,0,.6)}
+.menu .mi{padding:5px 10px;border-radius:5px;display:flex;justify-content:space-between}
+.menu .sep{height:1px;background:#383838;margin:5px 8px}
+.flex{display:flex;gap:40px;align-items:flex-start;flex-wrap:wrap}
+.note{color:#aaa;margin-top:12px;max-width:1020px}.note b{color:#fff}
+</style></head><body>
+<h1>Mini Display · logo and app</h1>
+<p class="lead">Plain black-and-white versions of your mark, then the app rebuilt in dark only under the new name. Clawd stays on the board; the app uses your mark. System font (SF Pro) replaces Anthropic's typefaces in the app.</p>
+
+<h2>1 · Logo, plain</h2>
+<p class="lead">Each is shown as the app icon (128 and 32), then as the menu bar icon on a dark and a light menu bar.</p>
+<div class="logos" id="logos"></div>
+
+<h2>2 · The app, dark only</h2>
+<p class="lead">White is the only accent: selected controls and the main button. Green, amber and red appear only for status. Each account row matches the board: % left, then "Resets" and "Out in".</p>
+<div class="win">
+  <div class="side">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="brand"><span class="mk22"></span>Mini Display</div>
+    <div class="nav" id="nav1"></div>
+  </div>
+  <div class="main">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start">
+      <div><div class="h">Usage</div><div class="sub" style="display:flex;align-items:center;gap:7px"><span class="dotg"></span>Board connected over Wi-Fi · Home Network</div></div>
+      <div style="text-align:right"><div class="seg"><span>Here</span><span>Phone</span><span class="on">Away</span></div><div class="sub" style="font-size:11.5px;margin-top:6px">Desk status · also tells your PM chat</div></div>
+    </div>
+    <div class="card" style="margin-top:24px" id="accs"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;color:#8a8a8a;font-size:12.5px">
+      <span>Updated 10:15 · refreshes every minute</span><span class="btn">Refresh now</span></div>
+  </div>
+</div>
+<p class="note"><b>A1 · Overview.</b> The usage page. If usage can't be read (as after this morning's restart), the dot turns amber and the line says "Offline: retrying in 10 s" instead of blank rows that say "Waiting for usage".</p>
+
+<div class="win">
+  <div class="side">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="brand"><span class="mk22"></span>Mini Display</div>
+    <div class="nav" id="nav2"></div>
+  </div>
+  <div class="main">
+    <div class="h">Board</div><div class="sub">Waveshare AMOLED 2.16 · firmware mini-2.9.0</div>
+    <div class="grp">CONNECTION</div>
+    <div class="card">
+      <div class="row"><div style="display:flex;gap:14px;align-items:center"><span style="color:#fff">${wifi}</span><div><div class="rl">Wi-Fi</div><div class="rs">Home Network · connected · signal good</div></div></div><span class="btn">Change network</span></div>
+      <div class="row"><div style="display:flex;gap:14px;align-items:center"><span style="color:#8a8a8a">${bt}</span><div><div class="rl">Bluetooth</div><div class="rs">Backup · used when Wi-Fi is down or before Wi-Fi is set up</div></div></div><span class="pillk ok" style="background:#1f2a18">Paired</span></div>
+    </div>
+    <div class="grp">SCREEN</div>
+    <div class="card">
+      <div class="row"><div><div class="rl">Number on the board</div><div class="rs">What the big number shows</div></div><div class="seg"><span class="on">% left</span><span>% used</span></div></div>
+      <div class="row"><div><div class="rl">Brightness</div><div class="rs">Day and night, 10 steps</div></div><div style="display:flex;gap:4px">${steps(7)}</div></div>
+      <div class="row"><div><div class="rl">When the Mac is away</div><div class="rs">After 2 minutes with no link</div></div><div class="seg"><span class="on">Show the time</span><span>Keep last usage</span></div></div>
+    </div>
+    <div class="sheetwrap">
+      <div class="sheet">
+        <div style="font-size:17px;font-weight:600;color:#fff">Put the board on Wi-Fi</div>
+        <div class="sub" style="margin-top:4px">Sent to the board over Bluetooth, once. After that it joins on its own and the Mac finds it on your network.</div>
+        <div class="field"><label>Network</label><div class="in">Home Network <span style="color:#777">${chev}</span></div></div>
+        <div class="field"><label>Password</label><div class="in">••••••••••••</div></div>
+        <div style="font-size:12px;color:#777;margin-top:10px">2.4 GHz networks only. The board can't join 5 GHz.</div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:20px"><span class="btn">Cancel</span><span class="btn p">Send to board</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="note"><b>A2 · Board page + Wi-Fi setup.</b> "Device" becomes "Board". Connection is the first thing on it. The sheet fills in the network your Mac is on; you type the password once.</p>
+
+<h2>3 · Menu bar</h2>
+<div class="flex" style="margin-top:22px">
+  <div>
+    <div class="mb d" style="width:300px;margin-bottom:6px"><span style="opacity:.7">Tue 10:15</span><span class="mk16w"></span></div>
+    <div class="menu">
+      <div style="padding:8px 10px 10px;display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600">Mini Display</span><span style="font-size:12px;color:#9a9a9a;display:flex;gap:6px;align-items:center"><span class="dotg"></span>Wi-Fi</span></div>
+      <div id="mrows"></div>
+      <div class="sep"></div>
+      <div class="mi"><span>Desk status</span><span style="color:#9a9a9a">Away ›</span></div>
+      <div class="mi"><span>Open Mini Display…</span><span style="color:#777">⌘O</span></div>
+      <div class="mi"><span>Settings…</span><span style="color:#777">⌘,</span></div>
+      <div class="sep"></div>
+      <div class="mi"><span>Quit</span><span style="color:#777">⌘Q</span></div>
+    </div>
+  </div>
+  <p class="note" style="max-width:420px;margin-top:40px"><b>M1.</b> The menu bar icon is your mark alone (no tile), drawn as a template so macOS colours it for light and dark menu bars. The menu leads with % left and the next time for each account.</p>
+</div>
+
+<script>
+const P={wifi:'<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.86a10 10 0 0 1 14 0"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/>',bt:'<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',chev:'<path d="m6 9 6 6 6-6"/>',gauge:'<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',tablet:'<rect width="16" height="20" x="4" y="2" rx="2"/><path d="M12 18h.01"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',hook:'<path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2"/><path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06"/><path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8"/>',dl:'<path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/>',set:'<circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M1 12h3M20 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/>'};
+const s=(n,z=18)=>`<svg class="i" width="${z}" height="${z}" viewBox="0 0 24 24">${P[n]}</svg>`;
+const wifi=s('wifi',20),bt=s('bt',20),chev=s('chev',14);
+document.body.innerHTML=document.body.innerHTML.replaceAll('${wifi}',wifi).replaceAll('${bt}',bt).replaceAll('${chev}',chev).replace('${steps(7)}',[...Array(10)].map((_,i)=>`<i style="width:14px;height:8px;border-radius:4px;background:${i<7?'#EDEDED':'#2c2c2c'}"></i>`).join(''));
+// mark: tile, frame and dot colours, dot style
+function mark(z,{tile,fg,ring=false,gap=true,noTile=false,dot}={}){
+ dot=dot||fg;
+ const t=noTile?'':`<rect width="100" height="100" rx="23" fill="${tile}"/>`;
+ const knock=gap?`<circle cx="70" cy="31" r="14.5" fill="${noTile?'#0000':tile}"/>`:'';
+ const d=ring?`<circle cx="70" cy="31" r="8" fill="none" stroke="${dot}" stroke-width="5"/>`:`<circle cx="70" cy="31" r="10" fill="${dot}"/>`;
+ const mask=noTile?`<mask id="m${z}${fg.slice(1)}"><rect width="100" height="100" fill="#fff"/><circle cx="70" cy="31" r="14.5" fill="#000"/></mask>`:'';
+ const frame=`<rect x="29" y="36" width="44" height="40" rx="10" fill="none" stroke="${fg}" stroke-width="7" ${noTile?`mask="url(#m${z}${fg.slice(1)})"`:''}/>`;
+ return `<svg width="${z}" height="${z}" viewBox="0 0 100 100" style="display:block">${mask}${t}${noTile?frame:frame+knock}${d}</svg>`}
+const L=[
+ ['L1','Black on white','A white tile with a black mark. Reads as a plain object on a dark Dock.',{tile:'#F4F4F2',fg:'#111'}],
+ ['L2','White on black','The same, reversed. Closest to today, minus the orange.',{tile:'#111',fg:'#F4F4F2'}],
+ ['L3','White on black, ring','The dot becomes a ring, like a status light that\'s on.',{tile:'#111',fg:'#F4F4F2',ring:true}],
+ ['L4','Black on white, ring','L3 reversed.',{tile:'#F4F4F2',fg:'#111',ring:true}],
+ ['L5','Mark only','No tile at all: the frame and dot alone. This is what the menu bar uses with any of L1–L4.',{tile:'#0B0B0B',fg:'#F4F4F2',noTile:true}]];
+document.getElementById('logos').innerHTML=L.map(([k,n,c,o])=>`<div class="lg"><div class="big">${o.noTile?`<div style="width:128px;height:128px;border-radius:28px;border:1px dashed #333;display:flex;align-items:center;justify-content:center">${mark(110,o)}</div>`:mark(128,o)}${mark(32,o)}</div>
+ <div class="bars"><div class="mb d"><span style="opacity:.6">10:15</span>${mark(18,{fg:'#EEE',noTile:true,ring:o.ring})}</div><div class="mb l"><span style="opacity:.6">10:15</span>${mark(18,{fg:'#111',noTile:true,ring:o.ring})}</div></div>
+ <div class="cap"><span class="tag">${k}</span><b>${n}.</b> ${c}</div></div>`).join('');
+document.querySelectorAll('.mk22').forEach(e=>e.outerHTML=mark(22,{tile:'#F4F4F2',fg:'#111'}));
+document.querySelectorAll('.mk16w').forEach(e=>e.outerHTML=mark(16,{fg:'#EEE',noTile:true}));
+const nav=(on)=>[['gauge','Usage'],['tablet','Board'],['dl','Firmware']].map(([i,n])=>`<div class="${n==on?'on':''}">${s(i,16)}${n}</div>`).join('')+'<div class="sec">CLAUDE AND CODEX</div>'+[['users','Accounts'],['hook','Hooks']].map(([i,n])=>`<div class="${n==on?'on':''}">${s(i,16)}${n}${n=='Hooks'?'':''}</div>`).join('')+`<div style="flex:1"></div>`;
+document.getElementById('nav1').innerHTML=nav('Usage');document.getElementById('nav2').innerHTML=nav('Board');
+document.querySelectorAll('.side').forEach(e=>e.insertAdjacentHTML('beforeend',`<div style="flex:1"></div><div class="nav"><div>${s('set',16)}Settings</div></div>`));
+const A=[['Personal',8,'Resets in 1d 0h','<span class="warn">Out in 12h</span>',1,85],['Side project',0,'Back in 3d 18h','<span class="bad">Limit reached</span>',0,46],['Client',0,'Back in 2d 17h','<span class="bad">Limit reached</span>',0,61],['Codex',96,'Resets in 6d 9h','',0,8]];
+document.getElementById('accs').innerHTML=A.map(([n,l,r,o,u,p])=>`<div class="acc"><div><div class="an">${n}${u?'<span class="pillk" style="background:#262626;color:#ddd">In use</span>':''}</div><div class="am">${r}${o?' · '+o:''}</div></div>
+ <div class="track"><i style="width:${l}%"></i>${l?`<b style="left:${100-p}%"></b>`:''}</div><div class="ap">${l}%<small>left</small></div></div>`).join('');
+document.getElementById('mrows').innerHTML=A.map(([n,l,r,o])=>`<div class="mi" style="padding:6px 10px"><span>${n}</span><span style="color:#9a9a9a;font-variant-numeric:tabular-nums">${l}% left · ${l==0?r.toLowerCase():(o?o.replace(/<[^>]+>/g,''):r.replace('Resets in ','resets '))}</span></div>`).join('');
+</script>
+</body></html>

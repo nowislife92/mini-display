@@ -43,12 +43,8 @@ void director_tap(int x);
 void director_set_tap_hook(bool (*hook)(void));
 // Board v2's night clock covers the room: Clawd goes still (as in minimal
 // mode: no face, no full-size Clawd, no lurk trips) until it's off.
+void director_block_scene(bool on);
 void director_set_night(bool on);
-// While on, the panel is the pairing control (the touch-hold re-pair on
-// boards without a PWR button): a tap on the meters still counts as you
-// being here and dismisses an alert, but Clawd doesn't peek, so the hint
-// stays in view for the hold.
-void director_set_pairing_touch(bool on);
 // A physical button press: you're here. `main_button` is BOOT, or the PWR
 // key on a board whose only button it is. On a board without a touchscreen
 // that press first dismisses an active alert and returns true (the caller

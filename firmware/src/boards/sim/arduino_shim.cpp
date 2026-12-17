@@ -96,6 +96,10 @@ bool Preferences::isKey(const char* key) {
         if (b.used && strcmp(b.key, key) == 0) return true;
     return false;
 }
+size_t Preferences::getBytesLength(const char* key) {
+    for (const auto& b : blobs) if (b.used && strcmp(b.key,key)==0) return b.len;
+    return 0;
+}
 size_t Preferences::getBytes(const char* key, void* buf, size_t max_len) {
     for (auto& b : blobs)
         if (b.used && strcmp(b.key, key) == 0) {

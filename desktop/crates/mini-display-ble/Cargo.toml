@@ -1,0 +1,24 @@
+[package]
+name = "mini-display-ble"
+description = "BLE link to a Clawdmeter device (btleplug)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mini-display-core.workspace = true
+btleplug.workspace = true
+tokio.workspace = true
+futures.workspace = true
+uuid.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ring = "0.17"
+tungstenite = "0.27"
+mdns-sd = "0.13"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "test-util"] }

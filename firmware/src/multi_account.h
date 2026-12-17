@@ -10,6 +10,8 @@
 #define MA_TTL_MS 300000UL   // no list for this long: back to the stock screen
 
 // One account's card. -1 = unknown or absent for every number.
+inline int bounded_pct(int value) { return value < 0 ? 0 : value > 100 ? 100 : value; }
+
 struct AccountEntry {
     char    label[MA_LABEL_MAX + 1];
     int16_t weekly_pct;
@@ -33,9 +35,6 @@ struct AccountList {
 // holds up to MA_MAX entries (later ones are ignored). Anything else (a
 // usage payload, bad JSON) is false and leaves *out alone.
 bool account_list_parse(const char* json, AccountList* out);
-
-// Whether `json` is a list write (account_list_parse would take it).
-bool account_list_is_list(const char* json);
 
 // Keep `l` as the live list, stamped at now_ms.
 void account_list_set(const AccountList* l, uint32_t now_ms);

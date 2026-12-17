@@ -30,13 +30,6 @@ static int32_t button_field(JsonVariant v) {
     return button_action_clamp(v.as<int32_t>(), -1);
 }
 
-// A count (`rc`): -1 when absent or not a number, else 0..999.
-static int16_t clamp_count(JsonVariant v) {
-    if (!v.is<int32_t>()) return -1;
-    const int32_t n = v.as<int32_t>();
-    return (int16_t)(n < 0 ? 0 : n > 999 ? 999 : n);
-}
-
 bool payload_parse(const char* json, UsageData* out, const char** err) {
     JsonDocument doc;
     DeserializationError e = deserializeJson(doc, json);
@@ -51,7 +44,7 @@ bool payload_parse(const char* json, UsageData* out, const char** err) {
     d.weekly_pct = doc["w"] | 0.0f;
     d.weekly_reset_mins = doc["wr"] | -1;
     // Absent or negative: unknown, never 0 %. Clamped to what the overlay
-    // can use; fable_bar_pct() caps it at the limit.
+    // can use. The display clamps the fill to the meter width.
     const float wf = doc["wf"] | -1.0f;
     d.fable_pct = wf < 0 ? -1 : wf >= 999.0f ? 999 : (int16_t)(wf + 0.5f);
     copy_str(d.status, sizeof(d.status), doc["st"] | "unknown");
@@ -75,17 +68,6 @@ bool payload_parse(const char* json, UsageData* out, const char** err) {
     if (d.codex) d.fable_pct = -1;   // Fable is Claude's: never a strip on the Codex screen
     copy_ascii(d.account, sizeof(d.account), doc["an"] | "");
     d.account_auto = d.account[0] && doc["al"].as<bool>();
-    d.resets_held = clamp_count(doc["rc"]);
-    JsonVariant rx = doc["rx"];
-    d.resets_expiry_n = -1;
-    if (rx.is<JsonArray>()) {
-        d.resets_expiry_n = 0;
-        for (JsonVariant v : rx.as<JsonArray>()) {
-            if (d.resets_expiry_n == (int8_t)(sizeof(d.resets_expiry) / sizeof(d.resets_expiry[0]))) break;
-            if (!v.is<const char*>()) continue;
-            copy_str(d.resets_expiry[d.resets_expiry_n++], sizeof(d.resets_expiry[0]), v.as<const char*>());
-        }
-    }
     d.time_pct = doc["tp"] | 0;
     d.period_days = doc["pd"] | 30;
     copy_str(d.reset_date, sizeof(d.reset_date), doc["rd"] | "");

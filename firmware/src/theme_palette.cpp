@@ -1,18 +1,19 @@
 #include "theme_palette.h"
 #include "fable.h"
+#include <math.h>
 #include <string.h>
 
 // Anthropic-inspired dark palette, AMOLED-friendly (true black bg).
 #define DEFAULTS                                                             \
     0x000000,   /* bg */                                                     \
     0x1f1f1e,   /* panel */                                                  \
-    0xfaf9f5,   /* text */                                                   \
-    0xb0aea5,   /* dim */                                                    \
+    0xeeece7,   /* text */                                                   \
+    0x8f8d88,   /* dim */                                                    \
     0xd97757,   /* accent: brand terra-cotta */                              \
     0x788c5d,   /* green */                                                  \
-    0xd97757,   /* amber */                                                  \
-    0xc0392b,   /* red */                                                    \
-    0x2a2a28,   /* bar bg */                                                 \
+    0xe0a458,   /* amber */                                                  \
+    0xe07060,   /* red */                                                    \
+    0x1c1c1b,   /* bar bg */                                                 \
     0xd97757,   /* clawd: his orange */                                      \
     0x141413    /* eye */
 
@@ -83,6 +84,18 @@ bool theme_fable_set(uint32_t rgb) {
 
 uint16_t theme_rgb565(uint32_t rgb) {
     return (uint16_t)(((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 0x001f));
+}
+
+uint32_t theme_badge_ink(uint32_t rgb) {
+    // Use the displayed RGB565 background. Pick the larger of the black
+    // and white contrast ratios when setting the badge, outside the draw loop.
+    const auto linear = [](float c) {
+        return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+    };
+    const uint16_t bg = theme_rgb565(rgb);
+    const float y = 0.2126f * linear((bg >> 11) / 31.f) + 0.7152f * linear(((bg >> 5) & 63) / 63.f)
+                  + 0.0722f * linear((bg & 31) / 31.f);
+    return (y + 0.05f) / 0.05f >= 1.05f / (y + 0.05f) ? 0x000000 : 0xffffff;
 }
 
 // The shade is the body with each RGB565 channel scaled by the art's own

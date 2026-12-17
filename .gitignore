@@ -24,3 +24,6 @@ tools/package-lock.json
 __pycache__/
 *.pyc
 /.idea/
+
+# Design file exports (rebuilt by docs/design/build/export.mjs)
+docs/design/exports/

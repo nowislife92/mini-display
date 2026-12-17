@@ -1,56 +1,8 @@
 #pragma once
 #include "data.h"
-#include "ble.h"
-#include "reset_time.h"
-#include "multi_account.h"
-
-// The meters room: clock, the two usage cards, the status line, battery and
-// the corner Clawd's seat. Rooms, transitions and attention sequencing belong
-// to the director (clawd_director.h); ui only draws the meters.
-
-void ui_init(void);
+void ui_init();
 void ui_update(const UsageData* data);
-// Account cards (multi_account.h): one compact card per account in place of
-// the two usage cards; NULL brings the usage cards back. A panel without room
-// for them (Layout.multi_ok false) keeps the usage cards whatever it gets.
-void ui_multi_show(const AccountList* list);
-bool ui_multi_showing(void);
-// The board v2 screens (ui_v2.h) cover the stock meters, the v1 cards, the
-// title and the status line while they show.
-void ui_stock_cover(bool covered);
-// The header clock's text now ("8:24" + "PM", or "20:24" + ""); false
-// while the app hasn't sent the time.
-bool ui_clock_text(char hm[6], char ampm[3]);
-// The same clock as local wall-clock seconds and its format (12 or 24).
-bool ui_clock_local(int64_t* epoch_local, int* fmt);
-// Pace marker on the Pro/Max usage bars (`pm`, pace.h); redraws the last data.
-void ui_set_pace_marker(bool on);
-void ui_set_reset_time(ResetTimeMode mode);   // countdown, time or both on the reset lines
-void ui_apply_theme(void);          // repaint everything in the live palette (theme_palette.h)
-void ui_tick_anim(void);
-void ui_update_ble_status(ble_state_t state, const char* name, const char* mac);
-void ui_update_battery(int percent, bool charging, bool usb_power);  // percent < 0 = no battery
-
-// True while the meters show live numbers (connected, data fresh) rather than
-// the pairing hint or the stale-data idle view.
-bool ui_meters_live(void);
-
-// The pairing hint (shown while disconnected) is on screen.
-bool ui_pair_hint_visible(void);
-
-enum PairHint {
-    PAIR_HINT_NORMAL,    // how to pair on this board
-    PAIR_HINT_HOLDING,   // a touch hold toward clearing the pairing is running
-    PAIR_HINT_CLEARED,   // bonds were just cleared: ready to pair (reverts by itself)
-};
-void ui_set_pair_hint(PairHint hint);
-
-// Attention message on the status line (scrolls when long); NULL clears it
-// and the whimsical status line resumes.
-void ui_set_alert_text(const char* message);
-
-// The account on the device (`an`, "" for none) and whether it's the latest
-// active one (`al`), from every payload. `announce` (a switch) names it on
-// the status line for a few seconds, below an alert and the waiting/stale
-// states; it also shows there every few verbs as a reminder.
-void ui_set_account(const char* name, bool auto_mode, bool announce);
+void ui_apply_theme();
+bool ui_meters_live();
+bool ui_clock_text(char hm[6],char ampm[3]);
+bool ui_clock_local(int64_t* epoch_local,int* fmt);

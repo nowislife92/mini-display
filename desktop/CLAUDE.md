@@ -1,7 +1,7 @@
 # Desktop app
 
 Rust workspace, edition 2021. MSRV 1.88 for the library crates, 1.90 for
-`clawdmeter-app`. Run everything from `desktop/`.
+`mini-display-app`. Run everything from `desktop/`.
 
 ## Commands
 
@@ -9,8 +9,8 @@ Rust workspace, edition 2021. MSRV 1.88 for the library crates, 1.90 for
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo clippy -p clawdmeter-app --target x86_64-pc-windows-gnu -- -D warnings   # Windows cfg check from Linux
-cargo run -p clawdmeter-app -- --once     # sanity: real usage (idle source) → payload, no BLE
+cargo clippy -p mini-display-app --target x86_64-pc-windows-gnu -- -D warnings   # Windows cfg check from Linux
+cargo run -p mini-display-app -- --once     # sanity: real usage (idle source) → payload, no BLE
 ```
 
 Linux build deps: `.github/actions/linux-desktop-deps/action.yml`.
@@ -23,9 +23,50 @@ over the fakes of its `Backend`, `plan::Plan` and `clamshell::Lid` traits.
 GPUI UI tests use `gpui`'s `test-support` (`#[gpui::test]`); flashing hardware
 is faked behind `FlashHardware`.
 
+## Local signing on the owner's Mac
+
+Every installed Mini Display build uses the same login-keychain identity
+and bundle identifier `com.minidisplay.app`. macOS can then recognize the
+same app after the executable changes. Follow Apple's [code requirement
+documentation](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/).
+Keep the official Clawdmeter bundle untouched.
+
+Create **Mini Display Local Signing** just once on the development Mac.
+The helper generates a non-exportable key in the login keychain. The
+self-signed certificate is limited to code signing. Never export the key,
+copy it to CI, or grant system-wide trust.
+
+~~~sh
+# From desktop/
+work=$(mktemp -d)
+xcrun swiftc ../tools/packaging/macos/local-identity.swift -o "$work/local-identity"
+"$work/local-identity" --create
+~~~
+
+After copying the release executable and resources into a staged
+`Mini Display.app`, sign and verify the staged bundle before replacing
+the installed copy. Use the same command on every subsequent build.
+A missing or ambiguous identity must stop installation.
+
+~~~sh
+../tools/packaging/macos/sign-local.sh "$stage/Mini Display.app"
+codesign --display -r- "$stage/Mini Display.app"
+~~~
+
+Archive the displayed designated requirement with the build report.
+It must be identical between builds, even when the code hash changes.
+The owner handles any initial Bluetooth permission prompt.
+
+## After each installed release
+
+Verify the installed release and save its screenshots, logs and build report
+outside the build folders. Once that proof is captured, run `cargo clean`
+from `desktop/` and remove `firmware/.pio` in the same worktree. Allow time
+for a full desktop and firmware rebuild before the next board session.
+
 ## Crates
 
-- `clawdmeter-core`: pure logic. `config` (the `key = value` file, edited in
+- `mini-display-core`: pure logic. `config` (the `key = value` file, edited in
   place), `usage` (runs and parses `claude --output-format json -p /usage`: `Current session/week`
   lines, `Spend limit:` lines, the overage header, reset dates with an
   optional year; fixtures in `tests/fixtures/` are real or derived from the
@@ -53,7 +94,7 @@ is faked behind `FlashHardware`.
   A power reading that fails is `None` and goes through `Readings`: the
   last good one stands in for `PATIENCE` polls, then it counts as on
   battery with no charge, which pauses).
-- `clawdmeter-ble`: btleplug link. The manager and adapter come from one
+- `mini-display-ble`: btleplug link. The manager and adapter come from one
   `Bluetooth` handle per runtime (`bluetooth.rs`), kept for good: on Linux
   every btleplug `Manager` is a D-Bus connection that is never closed, on
   macOS every `adapters()` call a CoreBluetooth thread that never exits.
@@ -88,10 +129,10 @@ is faked behind `FlashHardware`.
   pushes one without the app, for hardware testing. After BEGIN the board answers
   CONFIRM and waits for a tap or press (`UpdateProgress::Confirming`,
   status `confirming`, the Flash step says "Allow the update on the board").
-- `clawdmeter-flash`: downloads the release `manifest.json`, matches boards by
+- `mini-display-flash`: downloads the release `manifest.json`, matches boards by
   chip + flash size, writes with espflash. `device::app_image` cuts the app
   partition out of a merged image (what a Bluetooth update sends).
-- `clawdmeter-app`: the `clawdmeter` binary. Tray (`tray/`, ksni on Linux;
+- `mini-display-app`: the `clawdmeter` binary. Tray (`tray/`, ksni on Linux;
   on macOS the menu is one AppKit panel, `tray/mac_menu.rs`, put into
   muda's NSMenu: the board v2 panel (below), a reload button in its corner,
   and a footer with Open Clawdmeter and icons for an update (`tray::
@@ -280,9 +321,10 @@ this connection says `"v2":1` (`DeviceInfo::takes_v2`).
   with `ds:1` as `qs`/`qe`, the minutes until they next begin and end in
   the host's local time, `payload::quiet_countdown`, counted afresh on
   every write; on the Device page each end is an hour and a minute field,
-  typed or stepped with their arrows, the minute by 5), `menu_bar_usage`
-  (default off; macOS only: the higher of the session and weekly
-  percentages as the status item's title, `tray::menu_bar_title`), `button_primary`
+  typed or stepped with their arrows, the minute by 5), `menu_in_use`
+  (default on, macOS only), `menu_also`, `menu_order`, `menu_labels`
+  and `menu_used` (automatic and pinned provider items with the same
+  menu, `tray::menubar::items`), `button_primary`
   (default `space`), `button_secondary` (default `shift-tab`) and
   `button_pwr` (default `brightness`): `none`, `space`, `shift-tab`, `tab`,
   `enter`, `escape`, `brightness`, `next-account` (code 7: the board sends
@@ -295,7 +337,7 @@ this connection says `"v2":1` (`DeviceInfo::takes_v2`).
   `previous-track`, `next-track`, `volume-down`, `volume-up`, `mute`) or a
   shortcut, modifiers and a key joined by `+` with an optional `hold`
   (`ctrl+shift+m`, `super+alt+k`, `ctrl+space hold`; `tap` marks one
-  that would read as a preset, `space tap`). `clawdmeter_core::buttons` has
+  that would read as a preset, `space tap`). `mini_display_core::buttons` has
   the grammar, the key table and the keystroke→HID mapping; sent as
   `k1`/`k2`/`k3`. The Device page's Controls field draws a keycap per button
   the board has, in the order and under the names in `BoardInfo.buttons`
@@ -331,7 +373,7 @@ this connection says `"v2":1` (`DeviceInfo::takes_v2`).
   the daemon lets through: the hook records `k` from `hook_event_name` /
   `notification_type` and `engine.on_attention` drops the rest; default all
   but `idle`).
-- Launch paths (`clawdmeter-core::launch`): hooks and Start at login write a
+- Launch paths (`mini-display-core::launch`): hooks and Start at login write a
   stable path (`$APPIMAGE`, the Nix profile link, else `current_exe`). Under
   an AppImage, hooks run a copy extracted to `<state>/appimage/` (renewed when
   the AppImage changes) so hook events don't FUSE-mount it; Start at login
@@ -410,7 +452,7 @@ Per account (`probe.rs`, `oauth.rs`):
 
 ## Codex accounts (a trial)
 
-`clawdmeter-core::codex`. A Codex home (`$CODEX_HOME` or `~/.codex` with an
+`mini-display-core::codex`. A Codex home (`$CODEX_HOME` or `~/.codex` with an
 `auth.json`, found by `Settings::load`; others added on the Accounts page,
 whose picker sorts a folder with `auth.json` into `codex_dirs`) is an account
 keyed by its path, beside the Claude config dirs. Without one nothing Codex
@@ -478,22 +520,25 @@ runs or shows (bar the Accounts page's trial note).
 - With no window known (or before the first reading, or without `claude`):
   the idle source every 12 min, not sped up by prompts; a known reset wakes
   the account once.
-- No account is polled twice within 2 min, whatever asked (prompt, Stop,
-  device REQ, tray "Refresh now").
-- Backoff (`backoff.rs`, idle source only): a 429 parks the account for
-  exactly its `retry-after`; other transient misses (no 429 header, offline,
-  `/usage` printing no `Current …` lines, timeouts) park it 10 → 20 → 30 min,
-  reset when the idle source answers. Nothing bypasses it (Refresh now, device
-  REQ and prompts included); the probe is a separate path and stays allowed.
-  Its answers don't end a pause that's still running; once it has run out
-  they clear its strikes, unless the endpoint missed again in that poll.
-- Calls during a block make the server lengthen it (589 → 1353 → 2721 →
-  3600 s seen), so blocks are saved to `<state>/usage-blocks.json` and
-  restored at start-up (`--once` honours them too). Only 429-type misses
-  persist (`Backoff::throttled`), until they run out or the idle source
-  answers; probe misses and answers don't touch them. The Overview and
-  Accounts pages say "Usage paused by Anthropic until HH:MM"; a parked shown
-  account keeps its last values.
+- The two-minute gap applies to scheduled checks, hooks and board REQ.
+  A Mac Refresh click requests one immediate check per account. On wake,
+  unlock, a route change or the first successful provider connectivity check,
+  bypass the gap and local backoffs. Automatic recovery keeps actual 429
+  pauses. Each folder can have one queued check during an in-flight request.
+- DNS and connect failures retry after 10, 20, 40 and then 60 seconds.
+  TLS handshake failures get 15, 30 and then 60 seconds before the normal
+  ladder applies to persistent failures on a stable route. During an outage
+  only the affected provider gets a DNS lookup or unauthenticated HTTPS
+  HEAD to its root. A successful check wakes usage once per failure stage.
+- A 429 parks the account for its retry-after. Other transient idle-source
+  misses use 10, 20 and 30 minutes. Only 429-type pauses persist in
+  `<state>/usage-blocks.json`. Background requests must respect them.
+  An explicit Mac Refresh can retry once, which may extend a server pause.
+  A probe answer does not clear an active endpoint pause.
+- A failed poll leaves the last percentage visible in the Mac menu, panel
+  and Usage with that account's update age. Across an offline restart,
+  reuse only matching provider and folder rows from the previous snapshot,
+  strictly for display. Never seed the engine or alerts from cached UI data.
 - Heartbeat replays (`rp:1`) every `heartbeat_interval` (60 s) keep the
   firmware's 90 s `DATA_FRESH_MS` open and stop after 3 consecutive misses,
   so the device shows stale. **A failed poll is never a zero.**
@@ -525,39 +570,16 @@ runs or shows (bar the Accounts page's trial note).
 - Nothing competes for the serial port: the flasher (`ui/flasher.rs`) touches
   USB only while on screen (`set_active`), the Device page probes only while
   shown, and the sidebar locks while a board is being written.
-- App updates (`ui/update.rs`, `Page::Update`): when the update check's tag
-  (every 6 h, an hour after one that couldn't reach GitHub:
-  `release::UpdateCheck`;
-  `StatusSnapshot::app_update`, or the check's cache file with no tray) is
-  newer than a release build's version, the sidebar footer shows "Update
-  available" until that release is skipped (`skipped_update`; a later one
-  is announced again). It opens the Update page, which the same pill
-  beside the Settings heading opens too, a skipped release included:
-  the notes of every release up to the new one (`release::release_notes`,
-  Markdown drawn as headings, bullets and text), the download, "Skip this
-  update" and a link to the release page. The download takes this install's
-  package to `~/Downloads` (`release::fetch_app_package`; the package only
-  where installing it replaces the running copy, `AppPackage::for_install`:
-  `.dmg` from `/Applications/Clawdmeter.app`, `.msi` from its install
-  folder, `.deb` for a `/usr/bin/clawdmeter` that dpkg lists as its
-  package's, AppImage under `$APPIMAGE`; on x86_64 Linux the button is a
-  menu of the `.deb` and AppImage instead, `AppPackage::for_linux`, with the
-  detected one marked "This install"), fetched in 2 MB range requests
-  that are asked for again from the byte reached when one fails or stalls
-  (ureq has no idle timeout, only a cap per body), checks it against the
-  release's `SHA256SUMS`, marks it as
-  downloaded (macOS quarantine, Windows `Zone.Identifier`) and opens the
-  installer (a `.deb` or AppImage is shown in the file manager). The mark
-  makes Gatekeeper and SmartScreen treat it like a browser download: the
-  builds aren't notarized or signed, so the user approves each update (Open
-  Anyway / Run anyway). A verified copy already in the folder is reused as
-  it is. Other installs get a button to the release page. Builds without
-  `CLAWDMETER_VERSION` are never offered one, nor is a prerelease whose own
-  tag is published (the check stores that tag), and with `update_check` off
-  nothing is announced. Off screen the page re-reads the status and config
-  every 5 s, not every tick. The demo's `--app-update`
-  shows each download state with made-up notes (`linux`, `linux-menu`: the
-  Linux menu closed or open); clicking Download there fetches for real.
+- Mini Display ships board software inside the signed executable. Build with
+  CLAWDMETER_VERSION=2.9.0 cargo build --release -p mini-display-app --locked
+  from desktop on macOS. The app build runs PlatformIO for waveshare_amoled_216
+  without uploading and embeds the checked mini-2.9.0 factory image.
+  Run the executable with --board-software to check its target, version and
+  SHA-256 without opening a board. Debug and unversioned builds have no image.
+  MINI_DISPLAY_NO_FIRMWARE=1 explicitly builds without board software.
+  An image-free build disables installs and displays “No board software in this build”.
+  The tray compares the connected board only with its matching embedded image.
+  The app ignores legacy release tags, caches, repositories and manifest paths.
 - Bluetooth updates on the Flash page: with a connected board whose INFO
   says it takes updates (`StatusSnapshot::device_ota`) and an image for its
   env, the Connect step leads with "Update over Bluetooth" ("Update your
@@ -566,10 +588,9 @@ runs or shows (bar the Accounts page's trial note).
   running something newer than the release, or a local build (`dev`), gets
   no button, only a line pointing to USB (an older release may predate
   Bluetooth updates).
-  It goes to Firmware with `Via::Bluetooth`; Install writes the app image to
-  `<cache>/firmware-update/` (emptied first: one image at a time), leaves
-  `firmware-update.json` (with an `id`) and
-  sends `firmware-update`; the tray hands it to the daemon. The Flash step
+  The window sends only the request id, board environment, version and
+  application SHA-256 through firmware-update.json. The daemon resolves
+  these against its own embedded image before sending. The Flash step
   follows `StatusSnapshot::firmware_update` for that `id` (Cancel, until the
   board is checking the image, sends `cancel-firmware-update`) and says so if
   nothing picks it up within 15 s (`--daemon` reads no commands) or the
@@ -614,7 +635,7 @@ runs or shows (bar the Accounts page's trial note).
   `porting-a-board` skill.
 - **GPUI gotcha:** don't `observe_window_appearance` on X11 (0.2.2 redraws
   inside the portal callback and panics); the root polls the appearance.
-- UI work without hardware: `cargo run -p clawdmeter-app --example demo --
+- UI work without hardware: `cargo run -p mini-display-app --example demo --
   --page device` opens the window with a fake board, live status and local
   release. Point `HOME`/`XDG_CACHE_HOME` at a scratch dir (it writes there).
   Screenshots: `capturing-desktop-screenshots` skill.

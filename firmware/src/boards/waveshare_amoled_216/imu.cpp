@@ -29,8 +29,9 @@ static bool          fifo_ok   = false;
 static TapDetector   taps;
 static uint8_t       tap_count = 0;
 static bool          tap_log   = false;
+static bool          trace_samples;
 static uint32_t      last_fifo_ms = 0;
-static AccelerometerData fifo_buf[FIFO_MAX];
+static AccelerometerData* fifo_buf;
 static float         last_fifo[3] = {0, 0, 0};   // the newest FIFO sample, g (serial `imu`)
 // `taps on`: the biggest jolt and change each quarter second, for tuning.
 static float         meter_m = 0, meter_jerk = 0;
@@ -53,6 +54,9 @@ static uint8_t accel_to_rotation(float ax, float ay) {
 #define IMU_BEGIN_TRIES   3
 
 void imu_hal_init(void) {
+    if (!fifo_buf)
+        fifo_buf = static_cast<AccelerometerData*>(ps_calloc(FIFO_MAX, sizeof(AccelerometerData)));
+    if (!fifo_buf) return;
     bool found = false;
     for (int i = 0; i < IMU_BEGIN_TRIES && !found; i++) {
         if (i) delay(10);
@@ -95,6 +99,10 @@ static bool drain_fifo(float* ax, float* ay) {
         const float x = fifo_buf[i].raw.x * accel_scale;
         const float y = fifo_buf[i].raw.y * accel_scale;
         const float z = fifo_buf[i].raw.z * accel_scale;
+        // Diagnostic mode only. Never block sensor service on a slow host.
+        if (trace_samples && Serial.availableForWrite() >= 48)
+            Serial.printf("xyz %lu %d %d %d\n", (unsigned long)taps.n, (int)lroundf(x*1000),
+                          (int)lroundf(y*1000), (int)lroundf(z*1000));
         TapJolt ev;
         ev.why = nullptr;
         if (tap_feed(&taps, x, y, z, &ev) && tap_count < 255) tap_count++;
@@ -160,7 +168,15 @@ uint8_t imu_hal_take_taps(void) {
     return n;
 }
 
-void imu_hal_tap_log(bool on) { tap_log = on; }
+void imu_hal_sensitivity(uint8_t level) { tap_sensitivity(&taps, level); }
+void imu_hal_picking(bool open) { taps.picking = open; }
+void imu_hal_trace(bool on) { trace_samples = on; }
+void imu_hal_tap_log(bool on) {
+    meter_n = 0;
+    meter_m = meter_jerk = 0;
+    meter_at = millis();
+    tap_log = on;
+}
 
 void imu_hal_print(void) {
     int16_t rx = 0, ry = 0, rz = 0;

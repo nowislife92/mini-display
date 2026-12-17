@@ -30,6 +30,9 @@ void power_hal_init(void) {
         return;
     }
     Serial.println("AXP2101 init OK");
+#ifdef PMU_AFTER_INIT
+    PMU_AFTER_INIT();
+#endif
 
     pmu.enableBattDetection();
     pmu.enableBattVoltageMeasure();

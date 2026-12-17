@@ -1,0 +1,128 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mini Display · showing Fable</title><style>
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:13px/1.4 var(--font);background:#101012;color:#ddd;padding:36px 44px 80px}
+h1{font-size:24px;color:#fff;font-weight:650}
+h2{font-size:17px;color:#fff;font-weight:650;margin:44px 0 4px}
+.lead{color:#9a9a9a;max-width:1100px;margin-top:6px}
+.ctl{display:flex;gap:10px;align-items:center;margin-top:18px;flex-wrap:wrap}
+.ctl span{color:#888;margin-right:4px}
+.ctl button{background:#232326;color:#bbb;border:0;border-radius:8px;padding:7px 14px;font:600 13px var(--font);cursor:pointer}
+.ctl button.on{background:#eee;color:#111}
+.stage{display:flex;gap:34px;margin-top:18px;align-items:flex-start;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:10px}
+.lab{color:#fff;font-weight:650;font-size:15px}.lab em{font-style:normal;color:#E0A458;font-size:12px;margin-left:6px}
+.note{color:#9a9a9a;max-width:350px;font-size:12.5px}
+.note b{color:#ddd}
+/* themes */
+.dark{--bg:#1E1E21;--fg:#F2F2F3;--dim:#9B9BA1;--faint:#6E6E75;--card:#2A2A2E;--track:#39393E;--seg:#2B2B2F;--segon:#F2F2F3;--segonk:#111;--spent:#7A3428;--amb:#E0A458;--red:#E07060;--grn:#7FBF6A;--grid:#2C2C31;--win:#18181B;--side:#1B1B1E;--tile:#222226}
+.light{--bg:#FAFAFB;--fg:#141416;--dim:#66666C;--faint:#9A9AA1;--card:#EFEFF2;--track:#DDDDE2;--seg:#ECECEF;--segon:#141416;--segonk:#fff;--spent:#E4A193;--amb:#B76E00;--red:#C2452F;--grn:#3E8E3A;--grid:#E6E6EA;--win:#FFFFFF;--side:#F3F3F5;--tile:#F5F5F7}
+.mbar{height:26px;display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;border-radius:8px 8px 0 0;font:500 12.5px var(--font);font-variant-numeric:tabular-nums}
+.dark .mbar,.mbar.dark{background:#2a2a30;color:#fff}.light .mbar,.mbar.light{background:#d9dbe2;color:#111}
+.mbar .it{display:flex;align-items:center;gap:4px}.mbar svg{width:13px;height:13px}
+.mbar .pd{font-size:11px;opacity:.75}
+.mbar .dot{width:6px;height:6px;border-radius:50%;display:inline-block;margin-left:2px}
+.panel{width:330px;border-radius:12px;padding:12px 10px 10px;background:var(--bg);color:var(--fg);box-shadow:0 18px 44px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.4)}
+.ph{display:flex;align-items:center;gap:8px;padding:2px 6px 10px;font-weight:650;font-size:14px}
+.ph .sp{flex:1}.ph .st{font-weight:500;font-size:12px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.ph .st i{width:7px;height:7px;border-radius:50%;background:var(--grn)}
+.row{padding:10px 10px 11px;margin:0 -2px;border-radius:10px}.row+.row{margin-top:2px}.row.sel{background:var(--card)}
+.rh{display:flex;align-items:center;gap:7px}.rh svg{width:14px;height:14px;flex:none}
+.rh b{font-weight:650;font-size:13.5px}.rh .iu{color:var(--dim);font-size:11.5px}.rh .sp{flex:1}
+.plan{font-size:10.5px;font-weight:600;color:var(--dim);background:var(--seg);border-radius:5px;padding:1px 5px}
+.pct{font-weight:650;font-size:15px;font-variant-numeric:tabular-nums}.pct small{font-weight:500;font-size:11.5px;color:var(--dim);margin-left:3px}
+.bar{position:relative;height:6px;border-radius:3px;background:var(--track);margin:8px 0 7px}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#D97757}.bar i.spent{background:var(--spent);width:100%}
+.bar b{position:absolute;top:-2px;bottom:-2px;width:2px;border-radius:1px;background:var(--fg)}
+.sub{display:flex;align-items:center;gap:8px;margin:-1px 0 7px;font-size:11px;color:var(--dim)}
+.sub .bar{flex:1;height:3px;margin:0}.sub .bar i{background:#9775C7}.sub .bar b{top:-2px;bottom:-2px;width:2px}
+.rl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.amb{color:var(--amb)}.red{color:var(--red)}.grn{color:var(--grn)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:9px}
+.stats div{background:var(--bg);border-radius:7px;padding:5px 7px}
+.stats span{display:block;font-size:10.5px;color:var(--dim)}.stats b{font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
+.spark{display:block;width:100%;height:46px;margin-top:8px}
+.sep{height:10px}
+.ft{display:flex;align-items:center;gap:8px;padding:2px 4px}
+.seg{display:flex;background:var(--seg);border-radius:8px;padding:2px;flex:1}
+.seg span{flex:1;text-align:center;padding:5px 0;border-radius:6px;font-weight:550;font-size:12.5px;color:var(--dim)}.seg span.on{background:var(--segon);color:var(--segonk)}
+.ib{width:28px;height:28px;display:flex;align-items:center;justify-content:center;color:var(--dim)}.ib svg{width:15px;height:15px}
+.bt{display:flex;justify-content:space-between;align-items:center;padding:9px 6px 2px;font-size:12.5px}.bt b{font-weight:650}.bt span{color:var(--dim)}
+/* app window */
+.win{width:1060px;border-radius:12px;overflow:hidden;background:var(--win);color:var(--fg);display:flex;box-shadow:0 20px 50px rgba(0,0,0,.5),0 0 0 .5px rgba(0,0,0,.5)}
+.side{width:200px;background:var(--side);padding:44px 10px 16px;font-size:13px}
+.side div{padding:6px 10px;border-radius:7px;color:var(--dim);display:flex;gap:8px;align-items:center}.side div.on{background:var(--card);color:var(--fg);font-weight:600}
+.main{flex:1;padding:26px 30px 30px}
+.top{display:flex;align-items:baseline;gap:12px}.top h3{font-size:22px;font-weight:700}.top .sp{flex:1}
+.tabs{display:flex;gap:6px;margin:16px 0 18px}.tabs span{padding:5px 12px;border-radius:7px;background:var(--seg);color:var(--dim);font-weight:600;font-size:12.5px;cursor:pointer}.tabs span.on{background:var(--segon);color:var(--segonk)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tile{background:var(--tile);border-radius:10px;padding:12px 14px}
+.tile span{display:block;color:var(--dim);font-size:12px}.tile b{display:block;font-size:22px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}.tile i{font-style:normal;color:var(--dim);font-size:12px}
+.card{background:var(--tile);border-radius:10px;padding:14px 16px;margin-top:12px}
+.card h4{font-size:13px;font-weight:650;display:flex;align-items:center;gap:10px}.card h4 .sp{flex:1}.card h4 small{color:var(--dim);font-weight:500;font-size:12px}
+.leg{display:flex;gap:14px;font-size:11.5px;color:var(--dim)}.leg i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.two{display:grid;grid-template-columns:1.25fr 1fr;gap:12px}
+.hist{display:flex;align-items:flex-end;gap:8px;height:120px;margin-top:12px}
+.hist div{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;height:100%;justify-content:flex-end;font-size:10.5px;color:var(--dim)}
+.hist div i{width:100%;border-radius:4px 4px 2px 2px;background:#D97757}.hist div i.cap{background:var(--spent)}
+.mrow{display:flex;align-items:center;gap:10px;margin-top:9px;font-size:12.5px}.mrow span:first-child{width:118px}.mrow .bar{flex:1;margin:0}.mrow b{width:62px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.acc{display:grid;grid-template-columns:1.2fr 80px 1.4fr 110px 120px;gap:10px;align-items:center;padding:10px 4px;border-top:1px solid var(--grid);font-size:12.5px;font-variant-numeric:tabular-nums}
+.acc.h{color:var(--dim);font-size:11.5px;border-top:0}
+.acc .bar{margin:0}
+.pill{display:inline-block;padding:1px 7px;border-radius:9px;font-size:11.5px;font-weight:600;background:var(--seg)}
+
+.chip{font-size:10.5px;font-weight:650;border-radius:5px;padding:1px 6px;background:var(--seg);color:var(--dim);display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+.chip i{width:6px;height:6px;border-radius:50%;background:#9775C7;display:inline-block}
+.chip.amb{color:var(--amb)}.chip.red{color:var(--red)}
+.bar .fab{position:absolute;left:0;top:0;bottom:0;border-radius:3px 0 0 3px;background:#9775C7}
+.bar .half{position:absolute;left:50%;top:-1px;bottom:-1px;width:1px;background:var(--faint);opacity:.7}
+</style></head><body>
+<h1>Better ways to show Fable</h1>
+<p class="lead">Fable is a separate weekly limit for one model, and Fable usage also counts toward the account's weekly limit. When Fable runs out you can still use the other models, and when the weekly limit is used up Fable stops mattering. So Fable only needs your attention when <b>it</b> is the limit you'll hit first. Use the scenario switch to see each option when Fable is the problem.</p>
+<div class="ctl"><span>Theme:</span><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button>
+<span style="margin-left:18px">Scenario:</span><button data-s="now" class="on">Your numbers now</button><button data-s="fab">Fable running out (example)</button><button data-s="fabhit">Fable used up (example)</button></div>
+<div class="stage" id="pn"></div>
+<script>
+const I={claude:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.3 6.2L18 4.5l-3.1 5.4 6.2-.6-5.6 2.7 5.6 2.7-6.2-.6L18 19.5l-4.7-3.7L12 22l-1.3-6.2L6 19.5l3.1-5.4-6.2.6 5.6-2.7-5.6-2.7 6.2.6L6 4.5l4.7 3.7z"/></svg>',
+codex:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M8 9.5l3 2.5-3 2.5M12.5 15h3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+mark:'<svg viewBox="14 14 72 72" width="16" height="16"><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="currentColor" stroke-width="8"/><circle cx="69" cy="31" r="15" fill="BG"/><circle cx="69" cy="31" r="9" fill="currentColor"/></svg>'};
+let T='light',S='now';
+function data(){const P={k:'claude',n:'Personal',plan:'Max 20x',iu:1,used:4,exp:1,r:'Resets in 6d 23h',f:{used:2,exp:1}};
+ if(S=='fab'){Object.assign(P,{used:46,exp:40,r:'Resets in 4d 4h',f:{used:91,exp:40,out:'6h'}})}
+ if(S=='fabhit'){Object.assign(P,{used:58,exp:40,r:'Resets in 4d 4h',f:{used:100,exp:40,back:'4d 4h'}})}
+ return [P,{k:'claude',n:'Side project',plan:'Max 20x',used:100,exp:61,r:'Back in 2d 17h',lim:1,f:{used:87,exp:61,out:'15h'}},
+ {k:'claude',n:'Client',plan:'Max 20x',used:100,exp:75,r:'Back in 1d 16h',lim:1,f:{used:96,exp:75}},
+ {k:'codex',n:'Codex',plan:'Pro',iu:1,used:29,exp:22,r:'Resets in 5d 9h',out:'3d 16h'}]}
+const dd=a=>a.used-a.exp;
+// Fable matters only when the weekly isn't used up and Fable runs out (or has) before the weekly does
+const matters=a=>a.f&&!a.lim&&(a.f.out||a.f.used>=100);
+function pace(a){if(a.lim)return'<span class="red">Limit reached</span>';const x=dd(a);if(Math.abs(x)<=1)return'On pace';
+ const t=x>0?x+'% over pace':-x+'% under pace';return a.out?'<span class="amb">'+t+' · out in '+a.out+'</span>':t}
+function right(a,opt){ // right side of the reset line
+ if((opt=='F3'||opt=='F4')&&matters(a))return a.f.used>=100?'<span class="red">Fable used up · other models OK</span>':'<span class="amb">Fable out in '+a.f.out+'</span>';
+ return pace(a)}
+function row(a,opt){const pc=a.lim?'red':a.out?'amb':'';const f=a.f;
+ let chip='';
+ if(opt=='F4'&&f&&!a.lim){const c=f.used>=100?'red':f.out?'amb':'';chip='<span class="chip '+c+'"><i></i>Fable '+f.used+'%</span>'}
+ let h='<div class="row"><div class="rh">'+I[a.k]+'<b>'+a.n+'</b><span class="plan">'+a.plan+'</span>'+chip+'<span class="sp"></span><span class="pct '+pc+'">'+a.used+'%<small>used</small></span></div>';
+ let bar='';
+ if(a.lim)bar='<i class="spent"></i>';
+ else{bar='<i style="width:'+a.used+'%"></i>';
+  if(opt=='F2'&&f){const w=Math.min(f.used/2,a.used);bar+='<span class="fab" style="width:'+w+'%;'+(w>=a.used-0.5?'border-radius:3px':'')+'"></span><span class="half"></span>'}
+  bar+='<b style="left:'+a.exp+'%"></b>'}
+ h+='<div class="bar">'+bar+'</div>';
+ if(opt=='F1'&&f){h+='<div class="sub"><span style="width:38px">Fable</span><div class="bar"><i style="width:'+f.used+'%"></i><b style="left:'+f.exp+'%"></b></div><span style="width:74px;text-align:right" class="'+(f.out?'amb':'')+'">'+f.used+'%'+(f.out?' · out '+f.out:'')+'</span></div>'}
+ if(opt=='F3'&&matters(a)){h+='<div class="sub"><span style="width:38px">Fable</span><div class="bar"><i style="width:'+f.used+'%;'+(f.used>=100?'background:var(--spent)':'')+'"></i><b style="left:'+f.exp+'%"></b></div><span style="width:40px;text-align:right" class="'+(f.used>=100?'red':'amb')+'">'+f.used+'%</span></div>'}
+ h+='<div class="rl"><span>'+a.r+'</span><span>'+(opt=='F2'&&f&&!a.lim&&f.out?'<span class="amb">Fable out in '+f.out+'</span>':opt=='F2'&&f&&!a.lim&&f.used>=100?'<span class="red">Fable used up</span>':right(a,opt))+'</span></div>';
+ return h+'</div>'}
+function panel(opt){const bg=T=='dark'?'#1E1E21':'#FAFAFB';
+ return '<div class="panel '+T+'"><div class="ph">'+I.mark.replace('BG',bg)+'Mini Display<span class="sp"></span><span class="st"><i style="background:var(--faint)"></i>Board disconnected</span></div>'+data().map(a=>row(a,opt)).join('')+'<div class="sep"></div><div class="bt"><b>Open Mini Display</b><span>Updated just now</span></div></div>'}
+const O=[['F1','Its own bar on every row','What §43 says today. Always there, even when it can\'t matter (Side project and Client are already at their weekly limit, so their Fable bars are noise). Adds a line to every Claude row.',''],
+['F2','Inside the main bar','Like the board\'s classic overlay: the violet part of the fill is Fable\'s share of this week, and the thin line at the halfway mark is Fable\'s ceiling (its limit is half the weekly). No extra line; a text warning only when Fable will run out first. Compact, but you have to know how to read it.',''],
+['F3','Only when it matters','Recommended. Nothing about Fable until it\'s the limit you\'ll hit first. Then that row gets a Fable bar and the line says "Fable out in 6h" (amber) or "Fable used up · other models OK" (red). Quiet panel the rest of the time.','Recommended'],
+['F4','A small chip','"● Fable 91%" next to the plan, amber when it will run out, red when used up, hidden when the weekly is already used up. Always visible at a glance, never a whole line.','']];
+function draw(){document.getElementById('pn').innerHTML=O.map(([k,t,n,r])=>'<div class="col"><div class="lab">'+k+' · '+t+(r?'<em>'+r+'</em>':'')+'</div>'+panel(k)+'<p class="note">'+n+'</p></div>').join('');
+ document.querySelectorAll('[data-t]').forEach(b=>{b.classList.toggle('on',b.dataset.t==T);b.onclick=()=>{T=b.dataset.t;draw()}});
+ document.querySelectorAll('[data-s]').forEach(b=>{b.classList.toggle('on',b.dataset.s==S);b.onclick=()=>{S=b.dataset.s;draw()}})}
+draw();
+</script></body></html>

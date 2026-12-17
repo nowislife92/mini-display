@@ -1,13 +1,13 @@
-# Clawdmeter
+# Mini Display
 
 [![As featured on TechCrunch](https://img.shields.io/badge/As%20featured%20on-TechCrunch-0A9E01?style=for-the-badge&logo=techcrunch&logoColor=white)](https://techcrunch.com/2026/05/14/clawdmeter-turns-your-claude-code-usage-stats-into-a-tiny-desktop-dashboard/)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/clawdmeter-hero-dark.jpg">
-  <img alt="Two Clawdmeter devices: Clawd's face on the left, session and weekly usage on the right" src="docs/images/clawdmeter-hero.jpg">
+  <img alt="Two Mini Display devices: Clawd's face on the left, session and weekly usage on the right" src="docs/images/clawdmeter-hero.jpg">
 </picture>
 
-Clawdmeter shows your Claude Code usage limits on an [ESP32 development board](#supported-boards) on your desk. Clawd lives on the device. He reacts to prompts, cheers you on, and alerts you when a session needs your attention.
+Mini Display shows your Claude Code usage limits on an [ESP32 development board](#supported-boards) on your desk. Clawd lives on the device. He reacts to prompts, cheers you on, and alerts you when a session needs your attention.
 
 ## Supported boards
 
@@ -23,47 +23,22 @@ Using a different board? See [other supported boards](#other-supported-boards).
 
 ## Install
 
-Download the app from the [latest release](https://github.com/HermannBjorgvin/Clawdmeter/releases/latest).
-
-| OS             | Package     | Install                                                                                                                          |
-| -------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| macOS          | `.dmg`      | Drag Clawdmeter to Applications. If blocked, use **System Settings → Privacy & Security → Open Anyway**. Allow Bluetooth access. |
-| Windows        | `.msi`      | Run the installer. If SmartScreen blocks it, choose **More info → Run anyway**.                                                  |
-| Debian, Ubuntu | `.deb`      | `sudo apt install ./clawdmeter_<version>_amd64.deb`                                                                              |
-| Other Linux    | `.AppImage` | `chmod +x clawdmeter-*.AppImage`, then run it.                                                                                   |
-| NixOS, Nix     | Flake       | `nix run github:HermannBjorgvin/Clawdmeter`                                                                                      |
-
-The macOS and Windows packages aren't signed with a publisher certificate.
-See the [user guide](docs/user-guide.md#installation) for Linux requirements,
-portable archives, and Nix setup.
+Mini Display is a local fork of [Clawdmeter](https://github.com/HermannBjorgvin/Clawdmeter).
+Its Mac bundle and firmware are built from this branch. Upstream releases
+are the fallback and do not include this fork's features.
 
 ## Quick start
 
-1. Launch Clawdmeter and follow setup. Connect the board with a USB data
-   cable, check the selected board, and install firmware. Later updates can
-   come over Bluetooth on most boards (not the 4 MB ones, nor, for now, the
-   RGB-panel ones).
-2. Pair **Clawdmeter** in your computer's Bluetooth settings. It appears as
-   a keyboard because its buttons send key presses.
-3. Open **Hooks** to let Clawd react to Claude Code activity and alert when
-   a session needs an answer. Review the changes before saving.
-   Usage meters work without hooks.
-4. Enable **Settings → Start at login** if you want the app to launch when
-   you sign in.
+1. Launch Mini Display. On first launch the app copies settings from
+   ~/.config/clawdmeter into ~/.config/mini-display. The original stays intact.
+2. Pair Mini Display in Bluetooth settings. Review out-of-date hooks on
+   the Hooks page and choose whether to update them.
+3. Add Claude and Codex accounts. Pick the board appearance under Screen
+   and set the Mac appearance separately in Settings.
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/app-overview.png" alt="Clawdmeter desktop app: the Overview page with session and weekly usage, and an app update offered in the sidebar"></td>
-    <td width="50%"><img src="docs/images/app-device.png" alt="Clawdmeter desktop app: the Device page with the board, a firmware update and its settings"></td>
-  </tr>
-</table>
-<p align="center"><sub>Clawdmeter desktop app for flashing and configuring your board</sub></p>
-
----
-
-<a href="https://github.com/HermannBjorgvin/swamped">
-  <img alt="Swamped — pull request triage for open source maintainers" src="docs/images/swamped-banner.svg" width="100%">
-</a>
+The [user guide](docs/user-guide.md) covers the optional Wi-Fi connection,
+account tiles, Desk Status and waiting chats. Local spend history is kept in
+~/.config/mini-display/usage-history.json and requires no other cost app.
 
 ## Other supported boards
 

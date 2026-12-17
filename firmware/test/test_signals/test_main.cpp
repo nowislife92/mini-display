@@ -23,11 +23,9 @@ static void test_old_daemon_payload_fires_nothing(void) {
     SignalsUpdate u = signals_ingest_at(&d, 1000);
     TEST_ASSERT_FALSE(u.event_fired);
     TEST_ASSERT_FALSE(u.session_reset);
-    TEST_ASSERT_FALSE(u.sessions_changed);
     TEST_ASSERT_FALSE(u.replay);
     TEST_ASSERT_FALSE(signals_hooks_seen());
     TEST_ASSERT_EQUAL_INT(-1, signals_activity_at(1000));
-    TEST_ASSERT_EQUAL_INT(-1, signals_sessions());
 }
 
 static void test_first_seq_is_baseline_then_fires_once(void) {
@@ -40,7 +38,6 @@ static void test_first_seq_is_baseline_then_fires_once(void) {
     TEST_ASSERT_TRUE(u.event_fired);
     TEST_ASSERT_EQUAL_CHAR('s', u.event);
     TEST_ASSERT_EQUAL_UINT32(8, u.event_seq);
-    TEST_ASSERT_EQUAL_CHAR('s', signals_last_event());
 
     // Same es again (poll payload carrying the same event): no re-fire.
     TEST_ASSERT_FALSE(signals_ingest_at(&d, 3000).event_fired);
@@ -144,14 +141,10 @@ static void test_meter_kind_change_is_not_a_reset(void) {
     TEST_ASSERT_FALSE(u.meter_kind_changed);
 }
 
-static void test_sessions_change(void) {
-    UsageData d = parse("{\"n\":2}");
-    TEST_ASSERT_TRUE(signals_ingest_at(&d, 1000).sessions_changed);
-    TEST_ASSERT_FALSE(signals_ingest_at(&d, 2000).sessions_changed);
-    TEST_ASSERT_EQUAL_INT(2, signals_sessions());
-    d = parse("{\"n\":0}");
-    TEST_ASSERT_TRUE(signals_ingest_at(&d, 3000).sessions_changed);
-    TEST_ASSERT_EQUAL_INT(0, signals_sessions());
+static void test_session_count_indicates_hooks_even_when_idle(void) {
+    UsageData d = parse("{\"n\":0}");
+    signals_ingest_at(&d, 1000);
+    TEST_ASSERT_TRUE(signals_hooks_seen());
 }
 
 // A Codex account's numbers never reach Clawd: not the rate ring, not the
@@ -262,7 +255,7 @@ int main(void) {
     RUN_TEST(test_replay_skips_rate_but_keeps_activity);
     RUN_TEST(test_session_reset_through_signals);
     RUN_TEST(test_no_data_beat_is_not_a_sample);
-    RUN_TEST(test_sessions_change);
+    RUN_TEST(test_session_count_indicates_hooks_even_when_idle);
     RUN_TEST(test_meter_kind_change_is_not_a_reset);
     return UNITY_END();
 }

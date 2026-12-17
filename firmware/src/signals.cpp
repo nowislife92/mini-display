@@ -7,8 +7,6 @@
 static bool     hooks_seen = false;
 static bool     have_seq   = false;
 static uint32_t last_seq   = 0;
-static char     last_event = '\0';
-static int      sessions   = -1;
 static int      meter_kind = -1;   // usage_meter_kind of the last real sample
 static char     sample_account[sizeof(((UsageData*)0)->account)] = "";  // `an` of the last real sample
 static bool     have_sample_account = false;                            // ... once there's been one
@@ -19,8 +17,6 @@ void signals_clear(void) {
     hooks_seen = false;
     have_seq = false;
     last_seq = 0;
-    last_event = '\0';
-    sessions = -1;
     meter_kind = -1;
     sample_account[0] = '\0';
     have_sample_account = false;
@@ -99,17 +95,10 @@ SignalsUpdate signals_ingest_at(const UsageData* d, uint32_t now_ms) {
             u.event_fired = true;
             u.event = d->event;
             u.event_seq = d->event_seq;
-            last_event = d->event;
         }
     }
 
-    if (d->sessions >= 0) {
-        hooks_seen = true;
-        if (d->sessions != sessions) {
-            sessions = d->sessions;
-            u.sessions_changed = true;
-        }
-    }
+    if (d->sessions >= 0) hooks_seen = true;
 
     u.group_after = usage_rate_group_at(now_ms);
     return u;
@@ -117,5 +106,3 @@ SignalsUpdate signals_ingest_at(const UsageData* d, uint32_t now_ms) {
 
 bool     signals_hooks_seen(void) { return hooks_seen; }
 int      signals_activity_at(uint32_t now_ms) { return usage_rate_activity_at(now_ms); }
-int      signals_sessions(void) { return sessions; }
-char     signals_last_event(void) { return last_event; }

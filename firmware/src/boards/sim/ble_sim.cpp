@@ -120,10 +120,10 @@ void ble_tick(void) {
     }
 }
 
+bool ble_has_owner() { return true; }
 ble_state_t ble_get_state(void) {
     return connected ? BLE_STATE_CONNECTED : BLE_STATE_DISCONNECTED;
 }
-const char* ble_get_device_name(void) { return "Clawdmeter (sim)"; }
 const char* ble_get_mac_address(void) { return "00:51:4D:00:00:01"; }
 
 void ble_clear_bonds(void) { printf("[sim] pair gesture completed — bonds cleared\n"); }
@@ -145,25 +145,14 @@ const char* ble_get_data(void) {
     if (strstr(out, "\"es\"")) es_delivered = true;
     return out;
 }
-void ble_send_ack(void)  {}
-void ble_send_nack(void) { printf("[sim] payload NACKed — check the scenario JSON\n"); }
 void ble_request_refresh(void) {}
-void ble_send_dismiss(void) { printf("[sim] TX {\"dismiss\":true}\n"); }
-void ble_send_next_account(void) { printf("[sim] TX {\"next\":true}\n"); }
 bool ble_send_json(const char* json) {
     if (!json || ble_get_state() != BLE_STATE_CONNECTED) return false;
     printf("[sim] TX %s\n", json);
     return true;
 }
-void ble_send_ack_aux(void) {}
 void ble_set_board_v2(bool on) { printf("[sim] INFO v2:%d\n", on ? 1 : 0); }
 void ble_set_battery_level(int pct) { (void)pct; }
-
-void ble_keyboard_report(const uint8_t r[8]) {
-    printf("[sim] HID report mod=0x%02X keys=%02X %02X %02X\n", r[0], r[2], r[3], r[4]);
-}
-void ble_consumer_press(uint16_t usage) { printf("[sim] HID consumer 0x%03X\n", usage); }
-void ble_consumer_release(void) { printf("[sim] HID consumer release\n"); }
 
 // ---- Playback controls (called from the sim_platform event pump) ----
 void sim_playback_toggle(void) {

@@ -1,0 +1,249 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mini Display · interaction and look polish</title><style>
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;--ease:cubic-bezier(.2,.8,.2,1);--acc:#D97757}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:13px/1.4 var(--font);background:#101012;color:#ddd;padding:36px 44px 90px;cursor:default;-webkit-user-select:none;user-select:none}
+h1{font-size:24px;color:#fff;font-weight:650}
+h2{font-size:17px;color:#fff;font-weight:650;margin:46px 0 4px}
+.lead{color:#9a9a9a;max-width:1120px;margin-top:6px}.lead b{color:#ddd}
+.ctl{display:flex;gap:10px;align-items:center;margin-top:18px;flex-wrap:wrap}.ctl span{color:#888;margin-right:4px}
+.ctl button{background:#232326;color:#bbb;border:0;border-radius:8px;padding:7px 14px;font:600 13px var(--font)}.ctl button.on{background:#eee;color:#111}
+.stage{display:flex;gap:34px;margin-top:18px;align-items:flex-start;flex-wrap:wrap}
+.note{color:#9a9a9a;max-width:340px;font-size:12.5px}.note b{color:#ddd}
+/* theme tokens */
+.light{--bg:#FAFAFB;--win:#F5F5F7;--side:#EDEDF0;--surface:#FFFFFF;--fg:#141416;--dim:#66666C;--faint:#A0A0A6;--line:#E6E6EA;--ctl:#ECECEF;--track:#DDDDE2;--spent:#E4A193;--amb:#B76E00;--red:#C2452F;--grn:#3E8E3A;
+ --hover:rgba(0,0,0,.045);--press:rgba(0,0,0,.085);--sel:rgba(0,0,0,.075);--card:#EFEFF2;--segon:#141416;--segonk:#fff}
+.dark{--bg:#1E1E21;--win:#17171A;--side:#1C1C1F;--surface:#212125;--fg:#F2F2F3;--dim:#9B9BA1;--faint:#6E6E75;--line:#2C2C31;--ctl:#2B2B2F;--track:#39393E;--spent:#7A3428;--amb:#E0A458;--red:#E07060;--grn:#7FBF6A;
+ --hover:rgba(255,255,255,.055);--press:rgba(255,255,255,.10);--sel:rgba(255,255,255,.09);--card:#2A2A2E;--segon:#F2F2F3;--segonk:#111}
+.amb{color:var(--amb)}.red{color:var(--red)}.dimc{color:var(--dim)}
+/* ---- shared interactive primitives ---- */
+.hov{transition:background-color 160ms ease-out}
+.hov:hover{background:var(--hover);transition-duration:70ms}
+.hov:active{background:var(--press);transition:none}
+:focus{outline:none}
+:focus-visible{box-shadow:0 0 0 2px var(--bg),0 0 0 4px color-mix(in srgb,var(--acc) 75%,transparent)}
+.btn{height:28px;padding:0 12px;border-radius:7px;border:0;background:var(--ctl);color:var(--fg);font:600 12.5px var(--font);display:inline-flex;align-items:center;gap:6px;transition:filter 160ms ease-out,background-color 160ms}
+.btn:hover{filter:brightness(.96)}.dark .btn:hover{filter:brightness(1.18)}
+.btn:active{filter:brightness(.9);transition:none}.dark .btn:active{filter:brightness(1.35)}
+.btn.bad{color:var(--red)}.btn[disabled]{opacity:.4;filter:none!important}
+.ib{width:28px;height:28px;border-radius:7px;border:0;background:transparent;color:var(--dim);display:inline-flex;align-items:center;justify-content:center;transition:background-color 160ms,color 160ms,transform 120ms var(--ease)}
+.ib svg{width:15px;height:15px}
+.ib:hover{background:var(--hover);color:var(--fg);transition-duration:70ms}
+.ib:active{background:var(--press);transition:none}
+.ib .spin{animation:sp .8s linear}@keyframes sp{to{transform:rotate(360deg)}}
+.tip{position:relative}.tip::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%) translateY(2px);white-space:nowrap;background:var(--fg);color:var(--bg);font:500 11.5px var(--font);padding:3px 7px;border-radius:5px;opacity:0;pointer-events:none;transition:opacity 120ms,transform 120ms}
+.tip:hover::after{opacity:1;transform:translateX(-50%);transition-delay:650ms}
+.seg{position:relative;display:inline-flex;background:var(--ctl);border-radius:8px;padding:2px}
+.seg .thumb{position:absolute;top:2px;bottom:2px;border-radius:6px;background:var(--segon);transition:left 200ms var(--ease),width 200ms var(--ease);box-shadow:0 1px 2px rgba(0,0,0,.15)}
+.seg button{position:relative;z-index:1;border:0;background:transparent;padding:0 12px;height:24px;border-radius:6px;font:550 12.5px var(--font);color:var(--dim);transition:color 160ms,background-color 160ms}
+.seg button:not(.on):hover{color:var(--fg);background:var(--hover)}
+.seg button:not(.on):active{background:var(--press)}
+.seg button.on{color:var(--segonk)}
+.tg{width:38px;height:22px;border-radius:11px;border:0;background:var(--track);position:relative;transition:background-color 180ms var(--ease)}
+.tg::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform 180ms var(--ease),width 120ms}
+
+.tg.on{background:var(--acc)}.tg.on::after{transform:translateX(16px)}
+.chev{color:var(--faint);transition:transform 160ms var(--ease),color 160ms}
+
+/* ---- bars ---- */
+.bar{position:relative;height:6px;border-radius:3px;background:var(--track)}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#D97757}.bar i.spent{background:var(--spent);width:100%}
+.bar .fab{position:absolute;left:0;top:0;bottom:0;border-radius:3px 0 0 3px;background:#9775C7}
+.bar .half{position:absolute;left:50%;top:-1px;bottom:-1px;width:1px;background:var(--faint)}
+.bar b{position:absolute;top:-2px;bottom:-2px;width:2px;border-radius:1px;background:var(--fg)}
+/* ---- menu panel ---- */
+.mbar{height:26px;width:330px;display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:0 8px;border-radius:8px 8px 0 0;font:500 12.5px var(--font);font-variant-numeric:tabular-nums}
+.light .mbar,.mbar.light{background:#d9dbe2;color:#111}.dark .mbar,.mbar.dark{background:#2a2a30;color:#fff}
+.mbar .it{display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:5px}.mbar .it svg{width:13px;height:13px}
+.mbar .it.open{background:rgba(127,127,127,.35)}
+.panel{width:330px;margin-top:6px;border-radius:12px;padding:12px 10px 8px;background:var(--bg);color:var(--fg);box-shadow:0 18px 44px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.4)}
+.ph{display:flex;align-items:center;gap:8px;padding:2px 6px 10px;font-weight:650;font-size:14px}.ph .sp{flex:1}.ph .st{font-weight:500;font-size:12px;color:var(--dim);display:flex;align-items:center;gap:6px}.ph .st i{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.prow{padding:10px 10px 11px;border-radius:10px;transition:background-color 160ms ease-out;position:relative}.prow+.prow{margin-top:2px}
+.prow.sel{background:var(--card)}
+.prow.kb{background:var(--hover);transition-duration:70ms}.prow.sel.kb{background:color-mix(in srgb,var(--card) 100%,var(--fg) 4%)}
+.prow:active{background:var(--press)!important;transition:none}
+.prow .rh{display:flex;align-items:center;gap:7px}.prow .rh svg{width:14px;height:14px;flex:none}.prow .rh b{font-weight:650;font-size:13.5px}.prow .sp{flex:1}
+.plan{font-size:10.5px;font-weight:600;color:var(--dim);background:var(--ctl);border-radius:5px;padding:1px 5px}
+.iu{color:var(--dim);font-size:11.5px}
+.pct{font-weight:650;font-size:15px;font-variant-numeric:tabular-nums}.pct small{font-weight:500;font-size:11.5px;color:var(--dim);margin-left:3px}
+.prow .bar{margin:8px 0 7px}
+.rl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.prow .go{position:absolute;right:-2px;top:11px;opacity:0;transition:opacity 120ms}.prow.kb .go{opacity:0}
+.pft{display:flex;align-items:center;gap:6px;padding:10px 2px 0}
+.pft .seg{flex:1}.pft .seg button{flex:1}
+.open{display:flex;justify-content:space-between;align-items:center;margin:6px -2px 0;padding:8px 8px;border-radius:8px;font-size:12.5px}
+.open b{font-weight:650}.open span{color:var(--dim)}
+/* ---- app window ---- */
+.win{width:1020px;height:720px;border-radius:12px;overflow:hidden;display:flex;background:var(--win);color:var(--fg);box-shadow:0 22px 60px rgba(0,0,0,.55),0 0 0 .5px rgba(0,0,0,.5)}
+.side{width:212px;flex:none;background:var(--side);padding:12px 10px;display:flex;flex-direction:column;border-right:.5px solid var(--line)}
+.lights{display:flex;gap:8px;padding:4px 6px 22px}.lights i{width:12px;height:12px;border-radius:50%}
+.brand{display:flex;align-items:center;gap:9px;padding:0 8px 14px;font-weight:700;font-size:14.5px}
+.brand span{width:22px;height:22px;border-radius:6px;background:var(--fg);color:var(--bg);display:inline-flex;align-items:center;justify-content:center}
+.grp{font-size:11px;font-weight:650;color:var(--faint);padding:14px 10px 4px;display:flex;justify-content:space-between;letter-spacing:.01em}
+.grp em{font-style:normal;font-weight:600;display:flex;gap:5px;align-items:center}.grp em i{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.si{display:flex;align-items:center;gap:9px;height:30px;padding:0 10px;border-radius:7px;color:var(--fg);font-size:13px;border:0;background:transparent;width:100%;text-align:left;font-family:var(--font)}
+.si svg{width:16px;height:16px;color:var(--dim);flex:none;transition:color 160ms}
+.si.on{background:var(--sel);font-weight:600}.si.on svg{color:var(--acc)}
+.si:active{background:var(--press)}
+.main{flex:1;overflow:auto;padding:30px 34px 40px}
+.ptop{display:flex;align-items:flex-start;gap:12px;margin-bottom:22px}.ptop .sp{flex:1}
+.ptop h3{font-size:22px;font-weight:700;letter-spacing:-.01em}.ptop p{color:var(--dim);margin-top:3px;display:flex;align-items:center;gap:6px}
+.ptop p i{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.sh{font-size:13px;font-weight:650;margin:22px 0 8px 2px;display:flex;justify-content:space-between;align-items:baseline}.sh small{color:var(--dim);font-weight:500;font-size:12px}
+.grpbox{background:var(--surface);border-radius:10px;box-shadow:0 0 0 .5px var(--line),0 1px 2px rgba(0,0,0,.03)}
+.r{display:flex;align-items:center;gap:12px;min-height:52px;padding:9px 14px;position:relative;border-radius:0}
+.r+.r::before{content:"";position:absolute;top:0;left:14px;right:14px;height:.5px;background:var(--line)}
+.r:first-child{border-radius:10px 10px 0 0}.r:last-child{border-radius:0 0 10px 10px}.r:only-child{border-radius:10px}
+.r .t{flex:1;min-width:0}.r .t b{font-weight:600;font-size:13.5px;display:flex;gap:7px;align-items:center}.r .t span{display:block;color:var(--dim);font-size:12.5px;margin-top:1px}
+.r.nav:active{background:var(--press)}
+.r.nav:active::before,.r.nav:active+.r::before{opacity:0}
+.ico{width:28px;height:28px;border-radius:7px;background:var(--ctl);display:inline-flex;align-items:center;justify-content:center;flex:none}.ico svg{width:15px;height:15px}
+.chip{font-size:11px;font-weight:600;color:var(--dim);background:var(--ctl);border-radius:5px;padding:1px 6px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.card{background:var(--surface);border-radius:12px;padding:16px 18px 16px;box-shadow:0 0 0 .5px var(--line),0 1px 2px rgba(0,0,0,.03);transition:background-color 160ms,box-shadow 160ms;position:relative}
+
+.card.nav:active{background:color-mix(in srgb,var(--surface) 100%,var(--fg) 5%)}
+.card .ch{display:flex;align-items:center;gap:8px;font-weight:650;font-size:14px}.card .ch svg{width:15px;height:15px}.card .ch .sp{flex:1}
+.big{font-size:44px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:6px;line-height:1.05}.big small{font-size:14px;color:var(--dim);font-weight:500;margin-left:5px;letter-spacing:0}
+.card .bar{margin:12px 0 9px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.stats div{background:var(--win);border-radius:8px;padding:7px 10px}.stats span{display:block;font-size:11px;color:var(--dim)}.stats b{font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
+.orow{display:grid;grid-template-columns:140px 1fr 100px 205px 16px;gap:14px;align-items:center}
+.orow .bar{margin:0}
+.spend{height:120px;display:flex;align-items:flex-end;gap:4px;padding:6px 0 0}
+.spend i{flex:1;background:#D97757;border-radius:3px 3px 1px 1px;opacity:.85;transition:opacity 120ms}.spend i:hover{opacity:1}
+.axis{display:flex;justify-content:space-between;color:var(--faint);font-size:11px;margin-top:6px}
+.boardpv{width:118px;height:118px;border-radius:16px;border:1.5px dashed var(--faint);display:flex;align-items:center;justify-content:center;color:var(--faint);flex:none}
+.link{color:var(--acc);font-weight:600;font-size:12.5px;border:0;background:none;font-family:var(--font);padding:0 2px;border-radius:4px}.link:hover{text-decoration:underline}
+/* matrix */
+.mx{display:grid;grid-template-columns:130px repeat(6,1fr);gap:0;border-radius:12px;overflow:hidden;width:1020px;background:var(--surface);color:var(--fg);box-shadow:0 0 0 .5px var(--line)}
+.mx>div{padding:12px 10px;border-top:.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:12px}
+.mx>div.h{color:var(--dim);font-weight:600;border-top:0;background:var(--win)}
+.mx>div.l{justify-content:flex-start;font-weight:600}
+.fz.hover{background:var(--hover)}.fz.press{background:var(--press)}.fz.sel{background:var(--sel)}
+.fz.focus{box-shadow:0 0 0 2px var(--surface),0 0 0 4px color-mix(in srgb,var(--acc) 75%,transparent)}
+.fz.dis{opacity:.4}
+.list{color:#c9c9cc;max-width:1100px;margin-top:10px;columns:2;column-gap:44px}.list li{margin:0 0 7px 16px;break-inside:avoid}.list b{color:#fff}
+</style></head><body>
+<h1>Interaction and look polish</h1><p class="lead" style="color:#E0A458"><b>Revised Dec 16 (owner: don't overdo it):</b> native macOS restraint. No hover on sidebar items, settings rows or cards; no chevron nudge, button squeeze or knob stretch; pages swap instantly; press feedback only. Hover stays only where macOS has it: menu panel rows and toolbar or icon buttons.</p>
+<p class="lead">A prototype you can touch. <b>Hover, click and tab through everything</b>: the menu panel and the app window are live. The rules below apply to every control in the app and the panel, so they all behave the same way. The panel's content follows §43 (pace and Fable in the bar), and the app's look is reworked from today's screenshots.</p>
+<div class="ctl"><span>Theme:</span><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+
+<h2>1 · Menu panel, live</h2>
+<p class="lead">Hover a row or use ↑ ↓ and Return: the mouse and the keyboard share <b>one highlight</b>, like a real macOS menu, so you never see two. The clicked account keeps its card. Footer controls get tooltips after a short pause. Refresh spins once.</p>
+<div class="stage" id="pn"></div>
+
+<h2>2 · App window, live</h2>
+<p class="lead">Click the sidebar to switch pages. Everything that opens something highlights the whole row, and its chevron nudges right. Toggles slide; segments slide.</p>
+<div class="stage" id="ap"></div>
+
+<h2>3 · The states, one rule for all</h2>
+<p class="lead">Every control uses the same fills and timings. Hover fades in fast (70 ms) and out slowly (160 ms); press is instant; nothing scales except icon buttons (a 0.92 squeeze); the arrow cursor everywhere (macOS doesn't use the hand). The orange focus ring appears only when you use the keyboard.</p>
+<div class="stage" id="mx"></div>
+
+<h2>4 · What changes from today</h2>
+<ul class="list" id="chg"></ul>
+
+<script>
+const I={claude:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.3 6.2L18 4.5l-3.1 5.4 6.2-.6-5.6 2.7 5.6 2.7-6.2-.6L18 19.5l-4.7-3.7L12 22l-1.3-6.2L6 19.5l3.1-5.4-6.2.6 5.6-2.7-5.6-2.7 6.2.6L6 4.5l4.7 3.7z"/></svg>',
+codex:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M8 9.5l3 2.5-3 2.5M12.5 15h3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+mark:'<svg viewBox="14 14 72 72" width="16" height="16"><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="currentColor" stroke-width="8"/><circle cx="69" cy="31" r="15" fill="BG"/><circle cx="69" cy="31" r="9" fill="currentColor"/></svg>',
+ref:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
+gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
+pow:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v9M6.3 7.3a8 8 0 1 0 11.4 0"/></svg>',
+chev:'<svg class="chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+gauge:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></svg>',
+users:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg>',
+board:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M10 18h4"/></svg>',
+sun:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg>',
+clawd:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="7" width="16" height="9" rx="1.5"/><path d="M7 16v3M11 16v3M13 16v3M17 16v3"/></svg>',
+bell:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/></svg>',
+menu:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg>',
+desk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></svg>',
+cog:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+plug:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>',
+wifi:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.3" r="1" fill="currentColor"/></svg>',
+bt:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></svg>',
+plus:'<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>'};
+let T='light',PAGE='usage',KB=0,OPEN='claude';
+const A=[{k:'claude',n:'Personal',plan:'Max 20x',iu:1,used:5,exp:1,r:'Resets in 6d 22h',right:'4% over pace',f:2},
+{k:'claude',n:'Side project',plan:'Max 20x',used:100,lim:1,r:'Back in 2d 16h'},
+{k:'claude',n:'Client',plan:'Max 20x',used:100,lim:1,r:'Back in 1d 15h'},
+{k:'codex',n:'Codex',plan:'Pro',iu:1,used:31,exp:23,r:'Resets in 5d 7h',out:'3d 17h',right:'8% over pace · out in 3d 17h'}];
+function barHtml(a){if(a.lim)return'<i class="spent"></i>';let h='<i style="width:'+a.used+'%"></i>';if(a.f!=null){h+='<span class="fab" style="width:'+Math.min(a.f/2,a.used)+'%"></span><span class="half"></span>'}return h+'<b style="left:'+a.exp+'%"></b>'}
+function rightTxt(a){return a.lim?'<span class="red">Limit reached</span>':a.out?'<span class="amb">'+a.right+'</span>':a.right}
+/* ---------- panel ---------- */
+function panelHtml(){const sel=A.find(a=>a.k==OPEN&&a.iu);const rows=sel?[sel,...A.filter(a=>a!==sel)]:A;const bg=T=='dark'?'#1E1E21':'#FAFAFB';
+ return '<div><div class="mbar '+T+'"><span class="it '+(OPEN=='mark'?'open':'')+'" data-open="mark">'+I.mark.replace('BG','transparent')+'</span><span class="it '+(OPEN=='claude'?'open':'')+'" data-open="claude">'+I.claude+'5%</span><span class="it '+(OPEN=='codex'?'open':'')+'" data-open="codex">'+I.codex+'31%</span><span style="padding:0 4px">12:23 PM</span></div>'+
+ '<div class="panel '+T+'" tabindex="0" id="pnl"><div class="ph">'+I.mark.replace('BG',bg)+'Mini Display<span class="sp"></span><span class="st"><i></i>Board offline</span></div>'+
+ rows.map((a,i)=>'<div class="prow '+(a===sel?'sel ':'')+(i==KB?'kb':'')+'" data-i="'+i+'"><div class="rh">'+I[a.k]+'<b>'+a.n+'</b><span class="plan">'+a.plan+'</span>'+(a.iu?'<span class="iu">in use</span>':'')+'<span class="sp"></span><span class="pct '+(a.lim?'red':a.out?'amb':'')+'">'+a.used+'%<small>used</small></span></div><div class="bar">'+barHtml(a)+'</div><div class="rl"><span>'+a.r+'</span><span>'+rightTxt(a)+'</span></div></div>').join('')+
+ '<div class="pft"><div class="seg" id="pseg"><span class="thumb"></span><button>Here</button><button>Phone</button><button class="on">Away</button></div>'+
+ '<button class="ib tip" data-tip="Refresh  ⌘R" id="rf">'+I.ref+'</button><button class="ib tip" data-tip="Settings  ⌘,">'+I.gear+'</button><button class="ib tip" data-tip="Quit  ⌘Q">'+I.pow+'</button></div>'+
+ '<div class="open hov"><b>Open Mini Display</b><span>Updated just now</span></div></div></div>'}
+/* ---------- app ---------- */
+const NAV=[['Usage','usage','gauge'],['Accounts','accounts','users'],['#Board','',''],['Board','board','board'],['Display','display','sun'],['Clawd & buttons','clawd','clawd'],['#Alerts','',''],['Notifications','notif','bell'],['#Mac','',''],['Menu bar','menubar','menu'],['Desk & Orca','desk','desk'],['General','general','cog']];
+function side(){return '<div class="side"><div class="lights"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div><div class="brand"><span>'+I.mark.replace('BG','var(--fg)').replace('width="16" height="16"','width="15" height="15"')+'</span>Mini Display</div>'+
+ NAV.map(([t,k,ic])=>t[0]=='#'?'<div class="grp">'+t.slice(1)+(t=='#Board'?'<em><i></i>Offline</em>':'')+'</div>':'<button class="si '+(PAGE==k?'on':'')+'" data-p="'+k+'">'+I[ic]+t+'</button>').join('')+'</div>'}
+function seg(opts,on,id){return '<div class="seg" '+(id?'id="'+id+'"':'')+'><span class="thumb"></span>'+opts.map((o,i)=>'<button class="'+(i==on?'on':'')+'">'+o+'</button>').join('')+'</div>'}
+function pageTop(t,sub,right){return '<div class="ptop"><div><h3>'+t+'</h3><p>'+sub+'</p></div><span class="sp"></span>'+(right||'')+'</div>'}
+function pUsage(){const c=A[0],x=A[3];
+ const card=a=>'<div class="card nav"><div class="ch">'+I[a.k]+a.n+'<span class="plan">'+a.plan+'</span><span class="sp"></span>'+I.chev+'</div><div class="big '+(a.out?'amb':'')+'">'+a.used+'%<small>used</small></div><div class="bar">'+barHtml(a)+'</div><div class="rl" style="font-size:12.5px"><span>'+a.r+'</span><span>'+rightTxt(a)+'</span></div>'+
+  '<div class="stats"><div><span>Pace</span><b class="'+(a.out?'amb':'')+'">+'+(a.used-a.exp)+'%</b></div><div><span>Runs out</span><b class="'+(a.out?'amb':'')+'">'+(a.out||'Too early')+'</b></div><div><span>Burn rate</span><b>'+(a.out?'0.8%/h':'—')+'</b></div></div></div>';
+ const bars=[3,5,2,4,2,0,3,1,9,18,26,14,30,24,17,26,21,25,9,23,28,17,25,31,11,15,5,4];
+ return pageTop('Usage','<i></i>Board offline · usage still updates',seg(['Here','Phone','Away'],2,'aseg'))+
+ '<div class="sh">In use</div><div class="cards">'+card(c)+card(x)+'</div>'+
+ '<div class="sh">Other accounts</div><div class="grpbox">'+A.slice(1,3).map(a=>'<div class="r nav"><div class="orow" style="flex:1"><b style="font-weight:600;display:flex;gap:7px;align-items:center">'+I.claude.replace('<svg','<svg width="14" height="14"')+a.n+'</b><div class="bar">'+barHtml(a)+'</div><span class="pct red" style="text-align:right">100%<small>used</small></span><span class="dimc" style="text-align:right;font-size:12.5px"><span class="red">Limit reached</span> · '+a.r.replace('Back in ','back in ')+'</span>'+I.chev+'</div></div>').join('')+'</div>'+
+ '<div class="sh">Spend<small>Today $209 · 7 days $7,372 · 30 days $27,119 · estimated at API prices</small></div><div class="grpbox" style="padding:14px 16px 10px"><div class="spend">'+bars.map(b=>'<i style="height:'+(b/31*100)+'%" title="$'+(b*41)+'"></i>').join('')+'</div><div class="axis"><span>Nov 19</span><span>Dec 2</span><span>Today</span></div></div>'}
+function pAccounts(){return pageTop('Accounts','The Claude and Codex accounts whose usage you follow','<button class="btn">'+I.plus+'Add account</button>')+
+ '<div class="grpbox">'+A.map(a=>'<div class="r nav"><span class="ico">'+I[a.k]+'</span><div class="t"><b>'+a.n+(a.iu?'<span class="chip">In use</span>':'')+'</b><span>'+(a.k=='claude'?'Claude · ':'')+a.plan+' · '+a.used+'% used</span></div>'+I.chev+'</div>').join('')+'</div>'+
+ '<div class="sh">Which account is in use</div><div class="grpbox"><div class="r"><div class="t"><b>Claude</b><span>Marked with a dot on the board</span></div>'+seg(['Same as Orca','Most recent'],0)+'</div><div class="r"><div class="t"><b>Codex</b><span>Codex has one account, so it is always in use</span></div><span class="dimc">Always</span></div></div>'}
+function pBoard(){return pageTop('Board','<i></i>Offline · last seen 9:02 AM','')+
+ '<div class="grpbox" style="padding:16px;display:flex;gap:18px;align-items:center"><div class="boardpv">'+I.board.replace('<svg','<svg width="34" height="34"')+'</div><div><b style="font-size:15px">Board is off or out of reach</b><p class="dimc" style="margin-top:4px">It reconnects by itself over Wi-Fi, USB or Bluetooth when it\'s back.</p><p class="dimc" style="margin-top:8px">Battery — · Mini Display 2.9.4 board software</p></div></div>'+
+ '<div class="sh">Connection</div><div class="grpbox">'+
+ [['plug','USB cable','Not plugged into this Mac','<span class="dimc">Not connected</span>'],['wifi','Wi-Fi','Home Wi-Fi','<span class="dimc">Searching…</span><button class="btn" style="margin-left:10px">Change network…</button>'],['bt','Bluetooth','Backup link','<span class="dimc">Searching…</span>']].map(([ic,t,s,r])=>'<div class="r"><span class="ico">'+I[ic]+'</span><div class="t"><b>'+t+'</b><span>'+s+'</span></div>'+r+'</div>').join('')+'</div>'}
+function pGeneral(){return pageTop('General','Mini Display on this Mac','')+
+ '<div class="sh">This Mac</div><div class="grpbox"><div class="r"><div class="t"><b>Appearance</b><span>How Mini Display looks on this Mac</span></div>'+seg(['Follow Mac','Light','Dark'],0)+'</div><div class="r"><div class="t"><b>Open at login</b></div><button class="tg on" data-tg></button></div><div class="r"><div class="t"><b>Open the menu panel</b><span>Works from any app</span></div><button class="btn">⌥⌘M ⌄</button></div></div>'+
+ '<div class="sh">About</div><div class="grpbox"><div class="r"><div class="t"><b>Mini Display 2.9.4</b><span>Board software is included with the app</span></div><button class="btn">Board software…</button></div><div class="r nav"><div class="t"><b>Activity log</b></div>'+I.chev+'</div><div class="r"><div class="t"><b>Reset Mac settings</b><span>Keeps your accounts, board and history</span></div><button class="btn bad">Reset…</button></div><div class="r"><div class="t"><b>Quit Mini Display</b><span>Stops updates. The board keeps its last reading.</span></div><button class="btn">Quit</button></div></div>'}
+function pOther(){return pageTop(NAV.find(n=>n[1]==PAGE)[0],'Same row and control rules as the other pages','')+'<div class="grpbox"><div class="r"><div class="t"><b>Example toggle</b><span>Help text lives inside the row</span></div><button class="tg" data-tg></button></div><div class="r"><div class="t"><b>Example choice</b></div>'+seg(['One','Two','Three'],1)+'</div><div class="r nav"><div class="t"><b>Opens a sub-page</b><span>Whole row highlights</span></div>'+I.chev+'</div><div class="r"><div class="t"><b>Disabled button</b><span>40% and no hover</span></div><button class="btn" disabled>Unavailable</button></div></div>'}
+function appHtml(){const pg=PAGE=='usage'?pUsage():PAGE=='accounts'?pAccounts():PAGE=='board'?pBoard():PAGE=='general'?pGeneral():pOther();
+ return '<div class="win '+T+'">'+side()+'<div class="main">'+pg+'</div></div>'}
+/* ---------- matrix ---------- */
+function mxHtml(){const S=['Rest','Hover','Pressed','Keyboard focus','Selected','Disabled'];const cls=['','hover','press','focus','sel','dis'];
+ const R=[['Sidebar item',c=>'<div class="si fz '+c+(c=='sel'?' on':'')+'" style="width:130px">'+I.gauge+'Usage</div>'],
+ ['Panel / list row',c=>'<div class="fz '+c+'" style="width:140px;padding:8px 10px;border-radius:9px;'+(c=='sel'?'background:var(--card)':'')+'">Personal <span class="dimc">5%</span></div>'],
+ ['Button',c=>'<span class="btn fz" style="'+(c=='hover'?'filter:brightness('+(T=='dark'?1.18:.96)+')':c=='press'?'filter:brightness('+(T=='dark'?1.35:.9)+')':c=='dis'?'opacity:.4':c=='focus'?'box-shadow:0 0 0 2px var(--surface),0 0 0 4px color-mix(in srgb,var(--acc) 75%,transparent)':'')+'">Open</span>'],
+ ['Icon button',c=>'<span class="ib fz '+c+'" style="'+(c=='hover'||c=='press'?'color:var(--fg);':'')+(c=='press'?'transform:scale(.92)':'')+'">'+I.ref+'</span>'],
+ ['Toggle',c=>'<span class="tg fz '+(c=='sel'?'on':'')+' '+(c=='dis'?'dis':c=='focus'?'focus':'')+'" style="display:inline-block;'+(c=='hover'?'filter:brightness(.97)':'')+'"></span>'],
+ ['Segment',c=>'<span class="seg fz '+(c=='focus'?'focus':c=='dis'?'dis':'')+'"><button style="'+(c=='hover'?'color:var(--fg);background:var(--hover)':c=='press'?'background:var(--press)':'')+'">Here</button><button class="on" style="background:var(--segon);border-radius:6px">Away</button></span>']];
+ return '<div class="mx '+T+'"><div class="h"></div>'+S.map(s=>'<div class="h">'+s+'</div>').join('')+R.map(([n,f])=>'<div class="l">'+n+'</div>'+cls.map(c=>'<div>'+f(c)+'</div>').join('')).join('')+'</div>'}
+const CHG=[['Window','<b>Full-height sidebar</b> with the traffic lights inside it; the separate grey title bar and its "Mini Display" title go (the name is already in the sidebar).'],
+['Sidebar','<b>Selected</b> is a clear fill, semibold, with the icon in orange; <b>hover</b> is a lighter fill. Today hover and selected look the same, so two items can look selected (Usage and Display in my capture).'],
+['Rows','One group style everywhere: white group, hairlines inset 14 px, the same 52 px row. A row that opens something highlights edge to edge and its hairlines hide under the highlight.'],
+['Cards','The In use cards open Account detail: whole-card hover, press, and a chevron. The unlabelled grey mini histograms go; in their place the §43 numbers: Pace, Runs out, Burn rate.'],
+['Fable','Inside the weekly bar (§43 F2) on the Usage page too, replacing the separate Fable bar.'],
+['Other accounts','Same columns as everything else: name, bar, %, status, chevron, on one line.'],
+['Spend','The chart gets a date axis and a per-day value on hover; the totals move up into the section header.'],
+['Chips','"Live updates on" is shown only when it\'s <b>off</b> (the exception), not on every account.'],
+['Board page','Same header as every page (no big icon tile). Offline shows a dashed board outline and one plain sentence, not a black placeholder with the logo.'],
+['Buttons','"Change network…" becomes a real button (it read like disabled grey text). One 28 px height for every control.'],
+['Toggles','On is <b>Clawd orange</b>, not green: green means "connected" only (§38 rule 3). The knob stretches while pressed and slides in 180 ms.'],
+['Segments','The selected thumb slides between options in 200 ms instead of jumping; other options brighten on hover.'],
+['Focus','Orange focus ring for keyboard only, never after a click. Tab reaches every control in reading order.'],
+['Tooltips','Every icon-only button has one, after 650 ms, with its shortcut (Refresh ⌘R, Settings ⌘,, Quit ⌘Q).'],
+['Cursor','The arrow everywhere, the I-beam only in text fields: no pointing hand (macOS doesn\'t use it for controls).'],
+['Panel','The mouse and the arrow keys share one highlight; the menu bar item stays highlighted while its panel is open; "Open Mini Display" highlights like a menu item.']];
+function draw(){document.getElementById('pn').innerHTML=panelHtml()+'<p class="note">Try: hover the rows, then press ↓ ↓ with the panel focused (click its header first). Click a menu bar item above the panel to reopen it with that account on top. Hover refresh, settings and quit for tooltips.</p>';
+ document.getElementById('ap').innerHTML=appHtml();document.getElementById('mx').innerHTML=mxHtml();
+ document.getElementById('chg').innerHTML=CHG.map(([a,b])=>'<li><b>'+a+':</b> '+b+'</li>').join('');
+ document.querySelectorAll('[data-t]').forEach(b=>{b.classList.toggle('on',b.dataset.t==T);b.onclick=()=>{T=b.dataset.t;draw()}});
+ document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{PAGE=b.dataset.p;draw()});
+ document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{OPEN=b.dataset.open;KB=0;draw()});
+ document.querySelectorAll('.prow').forEach(r=>r.onmouseenter=()=>{KB=+r.dataset.i;document.querySelectorAll('.prow').forEach(x=>x.classList.toggle('kb',x===r))});
+ const p=document.getElementById('pnl');p.onkeydown=e=>{const n=document.querySelectorAll('.prow').length;if(e.key=='ArrowDown'){KB=(KB+1)%n}else if(e.key=='ArrowUp'){KB=(KB+n-1)%n}else return;e.preventDefault();document.querySelectorAll('.prow').forEach(x=>x.classList.toggle('kb',+x.dataset.i==KB))};
+ document.getElementById('rf').onclick=e=>{const s=e.currentTarget.querySelector('svg');s.classList.remove('spin');void s.offsetWidth;s.classList.add('spin')};
+ document.querySelectorAll('[data-tg]').forEach(t=>t.onclick=()=>t.classList.toggle('on'));
+ document.querySelectorAll('.seg').forEach(sg=>{const place=()=>{const on=sg.querySelector('button.on'),th=sg.querySelector('.thumb');if(on&&th){th.style.left=on.offsetLeft+'px';th.style.width=on.offsetWidth+'px'}};place();
+  sg.querySelectorAll('button').forEach(b=>b.onclick=()=>{sg.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));place()})});
+ document.querySelectorAll('.mx .seg .thumb').forEach(t=>t.remove());
+}
+draw();
+</script></body></html>

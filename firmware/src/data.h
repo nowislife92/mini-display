@@ -33,10 +33,6 @@ struct UsageData {
     bool account_auto;       // `al` 1: that account is the most recent one
                              //   (the app picks it), not one chosen; shown
                              //   as "Auto: <name>"
-    int16_t resets_held;     // `rc` Codex reset credits held (0-999); -1 = absent:
-                             //   no Resets card
-    int8_t  resets_expiry_n; // `rx` how many expiry dates came (0-10); -1 = absent
-    char    resets_expiry[10][8]; // `rx` each held credit's expiry, host-local
                              //   ("Dec 1"), soonest first
     int time_pct;            // 0-100: fraction of billing period elapsed (Enterprise)
     int period_days;         // total billing period length in days (Enterprise)

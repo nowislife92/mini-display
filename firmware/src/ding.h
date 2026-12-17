@@ -1,11 +1,11 @@
 #pragma once
 #include <stdint.h>
 
-// The one sound Clawdmeter makes (attention alert and session-reset chime):
+// The default sound (attention alert and session-reset chime):
 // a ding at C#5. A sine strike with three faint partials, a 0.7 ms attack,
 // a two-stage decay (a fast 9 ms fall into a slow 0.24 s ring) and a short
 // high-passed noise click at the start, synthesized here so no audio file
-// ships. The desktop app plays the same ding (clawdmeter-app/src/chime.rs);
+// ships. The desktop app plays the same ding (mini-display-app/src/chime.rs);
 // keep the two in step.
 //
 // Pure math, no Arduino: native-tested in test/test_ding.
@@ -28,7 +28,32 @@ int16_t ding_sample(uint32_t n, uint32_t rate, float gain);
 // raised-cosine fade to silence at the end. Same length, about the same peak.
 // Firmware only (the desktop plays DING_STRIKE); a board picks it in its
 // ChimeConfig.
-enum DingStyle { DING_STRIKE = 0, DING_SOFT = 1 };
+enum DingStyle {
+    DING_STRIKE = 0,
+    DING_SOFT = 1,
+    DING_RISE,
+    DING_FALL,
+    DING_PLUCK,
+    DING_GLASS,
+    DING_DOUBLE,
+    DING_KNOCK,
+    DING_CHORD
+};
 
 float   ding_value_style(uint32_t n, uint32_t rate, DingStyle style);
 int16_t ding_sample_style(uint32_t n, uint32_t rate, float gain, DingStyle style);
+
+// Wire 0 is silent, 1 selects the original strike, and 2..8 are pitched envelopes.
+inline DingStyle ding_style(uint8_t pick) {
+    return pick >= 2 && pick <= 8 ? (DingStyle)pick : DING_STRIKE;
+}
+
+// 100 preserves the calibrated output level. Volume can only attenuate it.
+inline bool ding_volume_valid(int value) { return value >= 0 && value <= 100 && value % 10 == 0; }
+inline uint8_t& ding_volume() {
+    static uint8_t value = 100;
+    return value;
+}
+inline int16_t ding_scaled(int16_t sample, uint8_t volume) {
+    return (int16_t)((int32_t)sample * volume / 100);
+}

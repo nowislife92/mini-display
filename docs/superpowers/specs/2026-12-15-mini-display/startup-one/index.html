@@ -1,0 +1,78 @@
+<!doctype html><html><head><meta charset="utf-8"><title>One start-up sequence</title><style>
+@font-face{font-family:Styrene;src:url(../../../../../assets/StyreneB-Regular.otf)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#121212;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 60px}
+h1{font-size:26px;color:#fff;font-weight:600}h2{font-size:18px;color:#fff;margin:36px 0 6px;font-weight:600}
+p.lead{color:#9a9a9a;max-width:940px;margin-top:4px}
+.wrap{display:flex;gap:40px;margin-top:22px;align-items:flex-start}
+.scr{width:480px;height:480px;border-radius:40px;background:#000;position:relative;overflow:hidden;font-family:Styrene;color:#EEECE7;box-shadow:0 0 0 14px #262626;flex:none}
+.c{position:absolute;left:0;right:0;text-align:center}
+.btns{display:flex;gap:10px;margin-top:26px;flex-wrap:wrap}
+button{background:#F2F2F2;border:none;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer;font-size:13px}
+button.s{background:#2a2a2a;color:#eee}
+ol{color:#bbb;max-width:520px;margin-left:18px}ol li{margin:8px 0}ol b{color:#fff}
+#mark{position:absolute;left:155px;top:92px;transition:transform .7s cubic-bezier(.6,0,.2,1),opacity .5s}
+#word{top:276px;font-size:30px;letter-spacing:.5px;opacity:0;transition:opacity .45s,transform .45s;transform:translateY(6px)}
+#status{top:330px;font-size:22px;color:#8F8D88;opacity:0;transition:opacity .4s}
+#hint{top:362px;font-size:18px;color:#8F8D88;opacity:0;transition:opacity .4s}
+#foot{bottom:34px;font-size:15px;color:#66655F;opacity:0;transition:opacity .4s}
+#home{position:absolute;inset:0;opacity:0;transition:opacity .6s}
+.frame{stroke-dasharray:100 100;stroke-dashoffset:100}
+.drawing .frame{animation:draw .9s cubic-bezier(.65,0,.35,1) .2s forwards}
+.dot{transform-box:fill-box;transform-origin:center;transform:scale(0)}
+.drawing .dot{animation:fill .38s cubic-bezier(.3,1.55,.5,1) 1.05s forwards}
+.breathe .dot{transform:scale(1);animation:breathe 1.8s ease-in-out infinite}
+.done .dot{transform:scale(1);animation:pop .35s ease-out}
+.breathe .frame,.done .frame{stroke-dashoffset:0}
+@keyframes draw{to{stroke-dashoffset:0}}@keyframes fill{to{transform:scale(1)}}
+@keyframes breathe{50%{transform:scale(.72);opacity:.5}}
+@keyframes pop{50%{transform:scale(1.25)}}
+.tile{padding:12px}.bar{height:7px;border-radius:4px;background:#1C1C1B;position:relative;margin-top:8px}.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:#D97757}
+.t{font-size:13px;color:#888;margin-top:14px}
+.timeline{margin-top:14px;font-size:13px;color:#999}.timeline b{color:#fff}
+</style></head><body>
+<h1>One start-up: the logo draws, then connects in place</h1>
+<p class="lead">Today the boot plays for about 1.8 s and cuts to a separate "Connecting" screen, then cuts again. Here it's one continuous thing. The logo draws, then stays where it is while the board connects: the dot breathes and the line underneath says what's happening. When the first numbers arrive, the dot gives one small pulse and the home screen fades in. Press a button to play each case.</p>
+<div class="wrap">
+ <div><div class="scr" id="scr">
+   <svg id="mark" width="170" height="170" viewBox="0 0 100 100"><mask id="ko" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><rect width="100" height="100" fill="#fff"/><circle cx="69" cy="31" r="13.5" fill="#000"/></mask><path class="frame" d="M72 40 V61 A11 11 0 0 1 61 72 H39 A11 11 0 0 1 28 61 V39 A11 11 0 0 1 39 28 H61 A11 11 0 0 1 72 39 Z" fill="none" stroke="#EEECE7" stroke-width="7" pathLength="100" mask="url(#ko)"/><circle class="dot" cx="69" cy="31" r="8.5" fill="#EEECE7"/></svg>
+   <div class="c" id="word">Mini Display</div>
+   <div class="c" id="status"></div>
+   <div class="c" id="hint"></div>
+   <div class="c" id="foot"></div>
+   <div id="home"></div>
+ </div>
+ <div class="btns"><button onclick="run('paired')">▶ Usual start (paired)</button><button class="s" onclick="run('slow')">▶ Mac takes a while</button><button class="s" onclick="run('first')">▶ First time (not paired)</button></div>
+ <div class="timeline" id="tl"></div></div>
+ <ol>
+  <li><b>Draw (0–1.5 s).</b> The line runs round from just under the dot, the dot fills in, and "Mini Display" rises. The same as now.</li>
+  <li><b>Hold and connect (from 1.5 s).</b> Nothing jumps. The logo and name stay put, the dot starts breathing, and a quiet line fades in under the name: <i>Connecting to your Mac</i>, then <i>Reading your usage</i> once it's connected. The bottom line says how ("Over Wi-Fi · Home Network").</li>
+  <li><b>Arrive.</b> When the first numbers are in, the dot gives one pulse, the logo and text fade, and the home screen fades in. Total on a usual start: about 3 s, and it always shows at least 2.5 s, so it never flashes by.</li>
+  <li><b>First time.</b> The same screen; the line reads <i>Ready to pair</i> with "Open Mini Display on your Mac and choose this board". No separate pairing screen.</li>
+  <li><b>No Mac for 2 minutes.</b> The logo fades into the offline clock, as today.</li>
+ </ol>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const homeHTML=`<div style="position:absolute;left:32px;top:14px;font-size:44px">10:15<span style="font-size:18px;color:#8F8D88;margin-left:6px">AM</span></div><img src="clawd.png" style="position:absolute;left:262px;top:24px;width:56px;image-rendering:pixelated"><div style="position:absolute;right:32px;top:24px;height:34px;padding:0 14px;border-radius:17px;border:1.5px solid #4a4a48;color:#BDBBB5;font-size:17px;letter-spacing:1.5px;display:flex;align-items:center">HERE</div>
+<div style="position:absolute;left:20px;right:20px;top:76px;bottom:16px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr">${[['Work','7%','Resets 1d 0h','Out in 10h 49m','#E0A458',7],['Side project','0%','Back in 3d 18h','Limit reached','#E07060',0],['Client','0%','Back in 2d 17h','Limit reached','#E07060',0],['Codex','96%','Resets 6d 9h',"Won't run out",'#55544F',96]].map((a,i)=>`<div class="tile" style="${i<2?'border-bottom:1px solid #1E1E1E;':''}${i%2==0?'border-right:1px solid #1E1E1E':''}"><div style="font-size:24px;color:#D8D6D0">${a[0]}</div><div style="font-size:52px;line-height:1.05;${a[5]==7?'color:#E0A458':''}">${a[1]}</div><div class="bar"><i style="width:${a[5]}%"></i></div><div style="font-size:20px;color:#8F8D88;margin-top:8px;line-height:1.25">${a[2]}<br><span style="color:${a[4]}">${a[3]}</span></div></div>`).join('')}</div>`;
+let timers=[];
+function at(ms,fn){timers.push(setTimeout(fn,ms))}
+function reset(){timers.forEach(clearTimeout);timers=[];const m=$('mark');m.setAttribute('class','');m.style.opacity=1;m.style.transform='';for(const id of ['word','status','hint','foot']){$(id).style.opacity=0}$('word').style.transform='translateY(6px)';$('home').style.opacity=0;$('home').innerHTML=homeHTML;void m.getBoundingClientRect();$('tl').textContent=''}
+function say(id,t){$(id).style.opacity=0;at(200,()=>{$(id).textContent=t;$(id).style.opacity=1})}
+function tl(t){$('tl').innerHTML=t}
+function run(kind){reset();const m=$('mark');m.setAttribute('class','drawing');
+ at(1350,()=>{$('word').style.opacity=1;$('word').style.transform='none'});
+ at(1550,()=>{m.setAttribute('class','breathe')});
+ if(kind==='first'){
+  at(1700,()=>{say('status','Ready to pair');say('hint','Open Mini Display on your Mac');$('foot').textContent='Board name: Mini Display';$('foot').style.opacity=1;tl('<b>First time:</b> it stays here, breathing, until you pick the board on your Mac.')});
+  return}
+ const conn=kind==='slow'?4200:1900, data=kind==='slow'?6200:2700;
+ at(1700,()=>{say('status','Connecting to your Mac');$('foot').textContent='Over Wi-Fi · Home Network';$('foot').style.opacity=1;tl('<b>Connecting…</b>')});
+ at(conn,()=>{say('status','Reading your usage');tl('<b>Connected</b>, reading your usage…')});
+ const arrive=Math.max(data,2500);
+ at(arrive,()=>{m.setAttribute('class','done')});
+ at(arrive+350,()=>{m.style.opacity=0;for(const id of ['word','status','hint','foot'])$(id).style.opacity=0;$('home').style.opacity=1;tl(`<b>Home</b> after about ${(arrive/1000+0.95).toFixed(1)} s.`)});
+}
+reset();run('paired');
+</script></body></html>

@@ -84,13 +84,6 @@ void field_set_shape(Field* f, const FieldShape* s) {
         if (!same_area(&o.extra[i], &n.extra[i])) field_invalidate_change(f->obj, &o.extra[i], &n.extra[i]);
 }
 
-void field_set(Field* f, int32_t x1, int32_t y1, int32_t x2, int32_t y2) {
-    FieldShape s;
-    field_shape_init(&s);
-    s.body.x1 = x1; s.body.y1 = y1; s.body.x2 = x2; s.body.y2 = y2;
-    field_set_shape(f, &s);
-}
-
 void field_clear(Field* f) {
     FieldShape s;
     field_shape_init(&s);

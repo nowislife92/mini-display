@@ -57,3 +57,6 @@ bool mascot_in_attention(void);      // anything of the attention beat still on 
 
 void mascot_set_minimal(bool on);    // still frame only, no autonomy
 void mascot_repaint(void);           // redraw the frame on screen (a new TH_CLAWD)
+
+void mascot_header(int seat_x, int limit);
+void mascot_cover(bool on);  // Hide both sprites while a full-screen modal is visible.

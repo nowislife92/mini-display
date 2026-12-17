@@ -8,7 +8,6 @@
 #include "performer.h"
 #include "button_action.h"
 #include "idle.h"
-#include "hal/board_caps.h"
 #include <Preferences.h>
 #include <Arduino.h>
 
@@ -23,9 +22,8 @@ static int32_t btn_actions[BTN_SLOT_COUNT] = {
 static DisplaySleepMode display_sleep = DISPLAY_SLEEP_OFF;
 static ResetTimeMode reset_time = RESET_TIME_COUNTDOWN;
 
-// E-paper holds its picture: there is nothing to darken, so it keeps off.
 static bool display_sleep_apply(DisplaySleepMode mode) {
-    if (board_caps().mono_panel || mode == display_sleep) return false;
+    if (mode == display_sleep) return false;
     display_sleep = mode;
     idle_set_sleep_mode(mode);
     return true;
@@ -48,7 +46,6 @@ void clawd_prefs_init(void) {
     director_set_attn_anim(clawd_attn_anim_clamp(attn));
     pace_marker_set(pace);
     reset_time = reset;
-    ui_set_reset_time(reset);
     director_set_screensaver(clawd_screensaver_clamp(saver));
     director_set_tap_face(tap);
     display_sleep_apply(sleep);
@@ -61,7 +58,6 @@ void clawd_prefs_init(void) {
 
 // The palette is kept as its `th` hex string.
 void theme_prefs_load(void) {
-    if (board_caps().mono_panel) return;   // 1-bit: the default palette only
     Preferences prefs;
     prefs.begin("clawdmeter", true);
     char hex[THEME_HEX_LEN + 1] = {};
@@ -93,8 +89,6 @@ void liveliness_set(int level) {
     Serial.printf("Liveliness: %d\n", level);
 }
 
-int liveliness_get(void) { return clawd_liveliness(); }
-
 void attn_anim_set(int seconds) {
     seconds = clawd_attn_anim_clamp(seconds);
     if (seconds == clawd_attn_anim()) return;
@@ -103,30 +97,22 @@ void attn_anim_set(int seconds) {
     Serial.printf("Attention animation: %d s\n", seconds);
 }
 
-int attn_anim_get(void) { return clawd_attn_anim(); }
-
 static bool pace_marker = false;
 
 void pace_marker_set(bool on) {
-    ui_set_pace_marker(on);
     if (on == pace_marker) return;
     pace_marker = on;
     save("pace_mark", on ? 1 : 0);
     Serial.printf("Pace marker: %s\n", on ? "on" : "off");
 }
 
-bool pace_marker_get(void) { return pace_marker; }
-
 void reset_time_set(ResetTimeMode mode) {
     mode = reset_time_mode_clamp(mode);
     if (mode == reset_time) return;
     reset_time = mode;
-    ui_set_reset_time(mode);
     save("reset_time", (uint8_t)mode);
     Serial.printf("Reset time: %d\n", (int)mode);
 }
-
-ResetTimeMode reset_time_get(void) { return reset_time; }
 
 void screensaver_set(int minutes) {
     minutes = clawd_screensaver_clamp(minutes);
@@ -135,8 +121,6 @@ void screensaver_set(int minutes) {
     save("ss_min", (uint8_t)minutes);
     Serial.printf("Screensaver: %d min\n", minutes);
 }
-
-int screensaver_get(void) { return clawd_screensaver(); }
 
 void tap_face_set(bool on) {
     if (on == clawd_tap_face()) return;
@@ -173,7 +157,6 @@ int32_t button_action_get(ButtonSlot slot) {
 
 // Kept apart from the palette, as its own `fc`.
 void fable_color_set(uint32_t rgb) {
-    if (board_caps().mono_panel) return;   // 1-bit: no overlay to colour
     if (!theme_fable_set(rgb)) return;
     Preferences prefs;
     prefs.begin("clawdmeter", false);
@@ -184,7 +167,6 @@ void fable_color_set(uint32_t rgb) {
 }
 
 void theme_set(const uint32_t p[TH_COUNT]) {
-    if (board_caps().mono_panel) return;   // 1-bit: the default palette only
     if (!theme_palette_set(p)) return;
     char hex[THEME_HEX_LEN + 1];
     theme_format_hex(p, hex);

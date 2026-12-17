@@ -26,28 +26,18 @@ struct BoardCaps {
     bool    minimal_ui;      // minimal mode: meters + a still corner Clawd,
                              // nothing else animates (e-ink, slow panels).
                              // Shared code reads it through minimal_mode().
-    bool    has_pwr_button;  // a PWR-role button reaches the firmware (AXP PKEY,
-                             // expander pin or GPIO): brightness and
-                             // hold-to-pair. Without one (LCD-4: KEY/PWR is a
-                             // hardware reset) a 5 s touch hold on the pairing
-                             // hint clears the bonds instead (pair_hold.h).
+    bool    has_pwr_button;  // The physical PWR key reaches the firmware.
     bool    has_touch;       // a touchscreen. Without one BOOT (the only
                              // button when button_count is 0) dismisses an
                              // active alert before it does anything else
                              // (director_button).
-    bool    mono_panel;      // a 1-bit panel (e-paper) that prints by the
-                             // hal/mono_panel.h rule (luminance >= 64 is ink).
-                             // It keeps the default palette and ignores `th`
-                             // (clawd_prefs.cpp); the meters outline the bars,
-                             // invert the pills and don't dim stale data,
-                             // leaving "Stale" in the status line (ui.cpp).
-                             // Set with minimal_ui.
     bool    pwr_button_is_boot; // PWR-role key is labelled BOOT on the board
     bool    rgb_panel;       // an RGB parallel panel refreshed from a PSRAM
                              // frame buffer through SRAM bounce buffers,
                              // which an interrupt refills; that interrupt
                              // can't run while flash is written. Such boards
                              // take firmware over USB only for now (ota.cpp).
+    bool has_wifi;         // provisioned LAN transport
     uint16_t loop_ms;        // the main loop's delay in ms; 0 = the 5 ms default
 };
 

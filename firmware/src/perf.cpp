@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #endif
 
-static const char* const NAMES[PERF_WINDOW_COUNT] = { "face-rise", "face-settle", "face-drop", "perform" };
+static const char* const NAMES[PERF_WINDOW_COUNT] = { "face-rise", "face-settle", "face-drop", "perform", "arrival", "chat", "detail", "clock" };
 
 struct PerfStats {
     bool     done;          // a complete (or cut-short) run is recorded
@@ -15,6 +15,7 @@ struct PerfStats {
     uint32_t frames;
     uint64_t refr_us, flush_us, px;
     uint32_t refr_max_us;
+    uint32_t phases[P_PHASES];
     uint32_t gap_max_ms;    // longest wait between two frames (or from the start)
 };
 
@@ -27,7 +28,7 @@ static uint32_t  panel_px = 1;
 static uint32_t  period_ms = 0;
 
 static void on_event(lv_event_t* e) {
-    if (open_w < 0) return;
+    if (open_w < 0 || (open_w >= PERF_ARRIVAL && open_w <= PERF_CLOCK)) return;
     const lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_REFR_START) {
         refr_t0 = micros();
@@ -87,12 +88,34 @@ void perf_end(PerfWindow w) {
     if (open_w == (int)w) close_open(false);
 }
 
+void perf_phase(PerfPhase p, uint32_t since) {
+    if (open_w >= PERF_ARRIVAL) stats[open_w].phases[p] += micros() - since;
+}
+
+void perf_composite(uint32_t us) {
+    if (open_w < 0) return;
+    PerfStats& s = stats[open_w];
+    const auto now = millis();
+    s.frames++;
+    s.px += panel_px;
+    s.flush_us += us;
+    s.refr_us += us;
+    if (us > s.refr_max_us) s.refr_max_us = us;
+    if (now - last_frame_ms > s.gap_max_ms) s.gap_max_ms = now - last_frame_ms;
+    last_frame_ms = now;
+}
+
 void perf_print(void) {
     Serial.printf("perf: refresh period %lu ms\n", (unsigned long)period_ms);
     for (int i = 0; i < PERF_WINDOW_COUNT; i++) {
         const PerfStats& s = stats[i];
         if (!s.done) { Serial.printf("perf %s: no run yet\n", NAMES[i]); continue; }
         const uint32_t f = s.frames ? s.frames : 1;
+        if (i >= PERF_ARRIVAL) {
+            Serial.printf("work %s: snapshot %lu us, per frame ui %lu radio %lu power %lu imu %lu begin %lu events %lu us\n",
+                          NAMES[i], s.phases[P_PREP], s.phases[P_UI]/f, s.phases[P_RADIO]/f,
+                          s.phases[P_POWER]/f, s.phases[P_IMU]/f, s.phases[P_PRELUDE]/f, s.phases[P_EVENTS]/f);
+        }
         Serial.printf("perf %s: %lu ms%s, %lu frames (%.1f fps), longest gap %lu ms; "
                       "refresh avg %.1f ms (max %.1f), flush avg %.1f ms; "
                       "%lu px/frame (%.1f%% of the panel)\n",

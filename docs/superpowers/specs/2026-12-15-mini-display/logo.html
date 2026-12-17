@@ -1,0 +1,41 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Mini Display · logo v2</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0B0B0B;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 60px;-webkit-font-smoothing:antialiased}
+h1{font-size:26px;font-weight:600;color:#fff}
+p.lead{color:#9a9a9a;max-width:900px;margin-top:4px}
+table{border-collapse:separate;border-spacing:18px;margin:14px -18px 0}
+th{font-weight:600;color:#fff;text-align:left;font-size:14px;padding-left:4px}
+th.r{width:170px;vertical-align:middle}
+th.r span{display:block;font-weight:400;color:#999;font-size:12.5px;margin-top:4px}
+td{background:linear-gradient(135deg,#5b5f66,#3b3f46);border-radius:14px;padding:16px;width:236px}
+.ic{display:flex;gap:14px;align-items:flex-end}
+.mb{margin-top:12px;display:flex;gap:6px}
+.mb div{flex:1;height:24px;border-radius:6px;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:0 8px;font-size:11px}
+.code{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:5px;padding:0 6px;font-size:12px;margin-top:10px}
+</style></head><body>
+<h1>Logo v2: square centred, dot pulled in</h1>
+<p class="lead">The square now sits in the exact centre of the tile. Each row moves the dot further inside. Each cell shows the app icon at 128 and 32, then the menu bar icon on a dark and a light bar. Pick by code, e.g. "B2".</p>
+<table id="t"></table>
+<script>
+const POS={
+ A:{name:'On the corner',note:'Dot sits on the top-right corner, cutting into the frame.',cx:69,cy:31,r:9.5,k:14.5},
+ B:{name:'Half inside',note:'Dot centred just inside the corner; the frame breaks around it.',cx:63,cy:37,r:8.5,k:13},
+ C:{name:'Fully inside',note:'A small dot in the top-right of the screen, frame unbroken.',cx:58.5,cy:41.5,r:6.5,k:0}};
+const COL=[['1','Black on white',{tile:'#F4F4F2',fg:'#111'}],['2','White on black',{tile:'#111',fg:'#F4F4F2'}],['3','White on black, ring',{tile:'#111',fg:'#F4F4F2',ring:1}],['4','Black on white, ring',{tile:'#F4F4F2',fg:'#111',ring:1}]];
+let uid=0;
+function mark(z,p,{tile,fg,ring,noTile}){
+ const id='m'+(uid++);
+ const k=p.k?`<circle cx="${p.cx}" cy="${p.cy}" r="${p.k}" fill="#000"/>`:'';
+ const dot=ring?`<circle cx="${p.cx}" cy="${p.cy}" r="${p.r-2.6}" fill="none" stroke="${fg}" stroke-width="5.2"/>`:`<circle cx="${p.cx}" cy="${p.cy}" r="${p.r}" fill="${fg}"/>`;
+ return `<svg width="${z}" height="${z}" viewBox="0 0 100 100" style="display:block"><mask id="${id}"><rect width="100" height="100" fill="#fff"/>${k}</mask>
+ ${noTile?'':`<rect width="100" height="100" rx="23" fill="${tile}"/>`}
+ <rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="${fg}" stroke-width="7" mask="url(#${id})"/>${dot}</svg>`}
+let h='<tr><th></th>'+COL.map(c=>`<th>${c[1]}</th>`).join('')+'</tr>';
+for(const [pk,p] of Object.entries(POS)){
+ h+=`<tr><th class="r">${pk} · ${p.name}<span>${p.note}</span></th>`+COL.map(([ck,,o])=>`<td><div class="ic">${mark(128,p,o)}${mark(32,p,o)}</div>
+  <div class="mb"><div style="background:#1d1d1f;color:#eee">10:15 ${mark(18,p,{fg:'#EEE',ring:o.ring,noTile:1})}</div><div style="background:#ececec;color:#111">10:15 ${mark(18,p,{fg:'#111',ring:o.ring,noTile:1})}</div></div>
+  <span class="code">${pk}${ck}</span></td>`).join('')+'</tr>'}
+document.getElementById('t').innerHTML=h;
+</script></body></html>

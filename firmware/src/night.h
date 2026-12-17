@@ -22,20 +22,19 @@ NightState night_from_app(NightState s, bool app_on);
 // The owner's toggle.
 NightState night_toggle(NightState s);
 
-// Whether the panel stays lit: the night clock overrides the pairing hint,
-// the idle timeout and display sleep (link gone, quiet hours).
-bool night_display_awake(bool night_on, bool sleep_rule_dark);
-
 // Burn-in drift: an offset within ±NIGHT_DRIFT_PX on each axis that changes
 // every NIGHT_DRIFT_MIN minutes.
 #define NIGHT_DRIFT_PX 6
 #define NIGHT_DRIFT_MIN 4
 void night_drift(uint32_t minute, int16_t* dx, int16_t* dy);
 
+// Longest English date is "Wednesday, September 30" plus the terminator.
+constexpr int NIGHT_DATE_SIZE = 24;
+
 // Local time from UTC seconds plus an offset: "8:24" + "PM" (fmt 12) or
-// "20:24" + "" (fmt 24), and the date as "MON DEC 14".
+// "20:24" + "" (fmt 24), and the date as "Monday, December 14".
 void night_format(int64_t epoch_utc, int16_t utc_off_min, uint8_t fmt,
-                  char hhmm[6], char ampm[3], char date[12]);
+                  char hhmm[6], char ampm[3], char (&date)[NIGHT_DATE_SIZE]);
 
 // Panel brightness for a step: one scale for day and night, readable at its
 // dimmest, {10,16,24,36,52,72,100,140,190,255} (each mode keeps its own

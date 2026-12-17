@@ -29,3 +29,14 @@ void display_hal_tick(void);
 
 // LVGL flush regions must be even-aligned on the CO5300; harmless on others.
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2);
+
+// A complete cached frame. The producer fills consecutive logical rows.
+// The display owns rotation and byte order, and can transfer one strip
+// while the next one is being prepared.
+using DisplayRows = void (*)(int y, int rows, uint16_t* pixels, void* context);
+bool display_hal_frame(DisplayRows fill, void* context);
+
+// During a cached frame, one independent operation can overlap the main
+// task. Callers must join before touching display or I2C state again.
+bool board_parallel(void (*work)());
+void board_join();

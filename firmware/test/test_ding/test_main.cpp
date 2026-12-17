@@ -4,7 +4,7 @@
 // must make the same sound.
 #include <unity.h>
 #include <math.h>
-#include "ding.h"
+#include "chime_queue.h"
 
 static const uint32_t RATE = 44100;
 
@@ -97,8 +97,119 @@ static void test_soft_envelope(void) {
     TEST_ASSERT_INT_WITHIN(2, 277, rising);
 }
 
+static void test_shared_sound_frames() {
+    const int frames[][3] = {
+#include "frames.inc"
+    };
+    for (auto& row : frames)
+        TEST_ASSERT_INT_WITHIN(3, row[2], ding_sample_style(row[1], 11025, 1, ding_style(row[0])));
+}
+
+static void test_volume() {
+    TEST_ASSERT_EQUAL(100, ding_volume());
+    for (int i = -10; i <= 110; ++i)
+        TEST_ASSERT_EQUAL(i >= 0 && i <= 100 && i % 10 == 0, ding_volume_valid(i));
+    const int samples[] = {-32768, -9, 0, 11, 32767};
+    for (int s : samples) {
+        TEST_ASSERT_EQUAL(0, ding_scaled(s, 0));
+        TEST_ASSERT_EQUAL(s / 2, ding_scaled(s, 50));
+        TEST_ASSERT_EQUAL(s, ding_scaled(s, 100));
+    }
+}
+
+static void test_cold_preview_preempts_boot_render_and_waits_for_all_frames() {
+    ChimeQueue q;
+    ChimeRequest out{};
+    TEST_ASSERT_EQUAL(DING_STRIKE, q.next_clip(false));
+    TEST_ASSERT_TRUE(q.submit({DING_FALL, 50, 1, 27097, true}));
+    TEST_ASSERT_FALSE(q.submit({DING_STRIKE, 100, 1, 27098, false}));
+    TEST_ASSERT_EQUAL(DING_FALL, q.next_clip(false));
+    TEST_ASSERT_FALSE(q.dispatch(true));
+    q.finish(DING_STRIKE, true); // interrupted render just completed
+    TEST_ASSERT_FALSE(q.dispatch(true));
+    q.finish(DING_FALL, true);
+    TEST_ASSERT_TRUE(q.dispatch(true));
+    TEST_ASSERT_TRUE(q.begin(out));
+    TEST_ASSERT_EQUAL(DING_FALL, out.style);
+    TEST_ASSERT_EQUAL(27097, out.at);
+    TEST_ASSERT_EQUAL(50, out.volume);
+    TEST_ASSERT_FALSE(q.dispatch(true));
+    TEST_ASSERT_EQUAL(DING_RISE, q.next_clip(false));
+    TEST_ASSERT_TRUE(q.submit({DING_FALL, 90, 1, 30000, true}));
+    TEST_ASSERT_TRUE(q.dispatch(true));
+    TEST_ASSERT_TRUE(q.begin(out)); // warm, no render
+    TEST_ASSERT_EQUAL(90, out.volume);
+}
+
+static void test_latest_preview_and_quiet_cancellation() {
+    ChimeQueue q;
+    ChimeRequest out{};
+    q.submit({DING_STRIKE, 100, 1, 1, false});
+    q.submit({DING_GLASS, 100, 1, 2, true});
+    q.submit({DING_CHORD, 100, 1, 3, true});
+    TEST_ASSERT_EQUAL(DING_CHORD, q.next_clip(false));
+    q.finish(DING_GLASS, true);
+    TEST_ASSERT_FALSE(q.dispatch(true));
+    TEST_ASSERT_FALSE(q.dispatch(false));
+    q.finish(DING_CHORD, true);
+    TEST_ASSERT_FALSE(q.dispatch(true)); // no delayed preview after quiet hours
+    q.submit({DING_FALL, 100, 1, 4, true});
+    q.submit({DING_RISE, 0, 1, 5, true});
+    TEST_ASSERT_FALSE(q.dispatch(true)); // immediate mute, even without samples
+    TEST_ASSERT_TRUE(q.stop_playback());
+    TEST_ASSERT_FALSE(q.begin(out));
+    TEST_ASSERT_FALSE(q.waiting());
+}
+
+static void test_quiet_revokes_dispatched_and_active_previews() {
+    ChimeQueue q;
+    ChimeRequest out{};
+    q.finish(DING_CHORD, true);
+    const ChimeRequest r{DING_CHORD, 90, 1, 20000, true};
+    q.submit(r);
+    TEST_ASSERT_TRUE(q.dispatch(true));
+    TEST_ASSERT_FALSE(q.submit({DING_STRIKE, 100, 1, 20100, false}));
+    TEST_ASSERT_FALSE(q.dispatch(false)); // night starts before the worker wakes
+    TEST_ASSERT_FALSE(q.begin(out));
+    q.submit(r);
+    TEST_ASSERT_TRUE(q.dispatch(true));
+    TEST_ASSERT_TRUE(q.begin(out));
+    TEST_ASSERT_FALSE(q.stop_playback());
+    TEST_ASSERT_FALSE(q.submit({DING_STRIKE, 100, 1, 20102, false})); // amp warming
+    q.started_or_aborted();
+    TEST_ASSERT_TRUE(q.submit({DING_STRIKE, 100, 1, 20110, false}));
+    TEST_ASSERT_FALSE(q.dispatch(false)); // night begins during a clip
+    TEST_ASSERT_TRUE(q.stop_playback());
+    TEST_ASSERT_FALSE(q.dispatch(true));  // leaving night cannot restart it
+    TEST_ASSERT_TRUE(q.stop_playback());
+    TEST_ASSERT_FALSE(q.begin(out));
+}
+
+static void test_failed_render_cannot_block_rest_of_cache() {
+    ChimeQueue q;
+    ChimeRequest r{DING_KNOCK, 100, 1, 1, true};
+    q.submit(r);
+    q.finish(DING_KNOCK, false);
+    TEST_ASSERT_FALSE(q.waiting());
+    TEST_ASSERT_FALSE(q.submit(r));
+    TEST_ASSERT_FALSE(q.dispatch(true));
+    for (int i = 0; i <= DING_CHORD; ++i) {
+        if (i == DING_KNOCK || i == DING_SOFT) continue;
+        TEST_ASSERT_EQUAL(i, q.next_clip(false));
+        q.finish((DingStyle)i, true);
+    }
+    TEST_ASSERT_EQUAL(-1, q.next_clip(false));
+    TEST_ASSERT_EQUAL(DING_SOFT, q.next_clip(true));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_cold_preview_preempts_boot_render_and_waits_for_all_frames);
+    RUN_TEST(test_latest_preview_and_quiet_cancellation);
+    RUN_TEST(test_quiet_revokes_dispatched_and_active_previews);
+    RUN_TEST(test_failed_render_cannot_block_rest_of_cache);
+    RUN_TEST(test_volume);
+    RUN_TEST(test_shared_sound_frames);
     RUN_TEST(test_length);
     RUN_TEST(test_strike_peaks_just_under_full_scale);
     RUN_TEST(test_two_stage_decay);

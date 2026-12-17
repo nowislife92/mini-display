@@ -1,0 +1,108 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mini Display · waiting chats</title><style>
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:13px/1.4 var(--font);background:#101012;color:#ddd;padding:36px 44px 90px;cursor:default}
+h1{font-size:24px;color:#fff;font-weight:650}h2{font-size:17px;color:#fff;font-weight:650;margin:44px 0 4px}
+.lead{color:#9a9a9a;max-width:1120px;margin-top:6px}.lead b{color:#ddd}
+.ctl{display:flex;gap:10px;align-items:center;margin-top:18px}.ctl span{color:#888}
+.ctl button{background:#232326;color:#bbb;border:0;border-radius:8px;padding:7px 14px;font:600 13px var(--font)}.ctl button.on{background:#eee;color:#111}
+.stage{display:flex;gap:30px;margin-top:18px;align-items:flex-start;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:10px}.lab{color:#fff;font-weight:650;font-size:15px}.lab em{font-style:normal;color:#E0A458;font-size:12px;margin-left:6px}
+.note{color:#9a9a9a;max-width:330px;font-size:12.5px}.note b{color:#ddd}
+.light{--bg:#FAFAFB;--win:#F5F5F7;--side:#EDEDF0;--surface:#fff;--fg:#141416;--dim:#66666C;--faint:#A0A0A6;--line:#E6E6EA;--ctl:#ECECEF;--sel:rgba(0,0,0,.075);--wall:linear-gradient(135deg,#cfd8ea,#e9d6e6)}
+.dark{--bg:#1E1E21;--win:#17171A;--side:#1C1C1F;--surface:#212125;--fg:#F2F2F3;--dim:#9B9BA1;--faint:#6E6E75;--line:#2C2C31;--ctl:#2B2B2F;--sel:rgba(255,255,255,.09);--wall:linear-gradient(135deg,#1d2b4a,#3a1f4d)}
+.acc{color:#D97757}
+.mbar{height:26px;display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:0 8px;border-radius:8px 8px 0 0;font:500 12.5px var(--font);font-variant-numeric:tabular-nums}
+.mbar.light{background:#d9dbe2;color:#111}.mbar.dark{background:#2a2a30;color:#fff}
+.mbar .it{display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:5px}.mbar svg{width:14px;height:14px}
+.badge{font-size:10.5px;font-weight:700;min-width:15px;height:15px;border-radius:8px;padding:0 4px;display:inline-flex;align-items:center;justify-content:center;background:currentColor}
+.badge b{color:var(--bg);font-weight:700}
+.mbar.light .badge b{color:#d9dbe2}.mbar.dark .badge b{color:#2a2a30}
+.panel{width:330px;margin-top:6px;border-radius:12px;padding:12px 10px 8px;background:var(--bg);color:var(--fg);box-shadow:0 18px 44px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.4)}
+.ph{display:flex;align-items:center;gap:8px;padding:2px 6px 10px;font-weight:650;font-size:14px}.ph .sp{flex:1}.ph .st{font-weight:500;font-size:12px;color:var(--dim)}
+.chat{display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:10px}
+.chat+.chat{margin-top:2px}
+.pi{width:30px;height:30px;border-radius:8px;background:var(--ctl);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;color:var(--dim);flex:none}
+.chat .t{flex:1;min-width:0}.chat .t span{display:block;font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.chat .t b{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat .w{font-size:11.5px;color:var(--dim);white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:#D97757;flex:none}
+.sec{font-size:11px;font-weight:650;color:var(--faint);padding:2px 10px 4px;display:flex;justify-content:space-between}
+.sep{height:.5px;background:var(--line);margin:8px 6px}
+.urow{padding:8px 10px;display:flex;justify-content:space-between;font-size:12.5px}.urow b{font-weight:600}
+/* window */
+.win{width:540px;height:360px;border-radius:12px;overflow:hidden;display:flex;background:var(--win);color:var(--fg);box-shadow:0 22px 60px rgba(0,0,0,.55),0 0 0 .5px rgba(0,0,0,.5)}
+.side{width:150px;background:var(--side);padding:12px 10px;border-right:.5px solid var(--line)}
+.lights{display:flex;gap:8px;padding:4px 6px 18px}.lights i{width:12px;height:12px;border-radius:50%}
+.si{display:flex;align-items:center;gap:9px;height:28px;padding:0 10px;border-radius:7px;font-size:13px}.si.on{background:var(--sel);font-weight:600}
+.si .n{margin-left:auto;font-size:11.5px;font-weight:650;color:#fff;background:#D97757;border-radius:9px;padding:0 6px;line-height:17px}
+.grp{font-size:11px;font-weight:650;color:var(--faint);padding:12px 10px 4px}
+.main{flex:1;padding:24px 28px;overflow:hidden}
+.main h3{font-size:22px;font-weight:700}.main p.s{color:var(--dim);margin:2px 0 16px}
+.box{background:var(--surface);border-radius:10px;box-shadow:0 0 0 .5px var(--line)}
+.box .chat{border-radius:0;padding:11px 14px}.box .chat+.chat{border-top:.5px solid var(--line);margin:0}
+.btn{height:26px;padding:0 11px;border-radius:7px;background:var(--ctl);font-weight:600;font-size:12px;display:inline-flex;align-items:center;color:var(--fg);border:0}
+.lnk{color:var(--dim);font-size:12px;padding:0 6px}
+.strip{display:flex;align-items:center;gap:10px;background:var(--surface);box-shadow:0 0 0 .5px var(--line);border-radius:10px;padding:9px 12px;margin-bottom:16px}
+.strip b{font-weight:600}
+.ghost{color:var(--faint);font-size:12px;margin-top:14px}
+/* notifications */
+.desk{width:430px;height:330px;border-radius:12px;background:var(--wall);position:relative;overflow:hidden;padding:14px}
+.nt{width:100%;border-radius:16px;padding:11px 12px;display:flex;gap:10px;background:rgba(246,246,248,.82);color:#111;backdrop-filter:blur(20px);box-shadow:0 8px 24px rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.08);position:relative}
+.dark .nt{background:rgba(44,44,48,.82);color:#f2f2f3}
+.nt+.nt{margin-top:8px}
+.nt .ai{width:34px;height:34px;border-radius:8px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;flex:none}.dark .nt .ai{background:#000}
+.nt .tx{flex:1;min-width:0}.nt .hd{display:flex;justify-content:space-between;font-size:12.5px}.nt .hd b{font-weight:650}.nt .hd span{opacity:.55;font-size:11.5px}
+.nt .sub{font-size:12.5px;font-weight:600;margin-top:1px}.nt .bd{font-size:12.5px;opacity:.8;margin-top:1px}
+.nt .pr{position:absolute;right:52px;top:12px;width:22px;height:22px;border-radius:5px;background:#e5e5ea;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;color:#555}
+.acts{display:flex;gap:6px;margin-top:8px}.acts span{flex:1;text-align:center;font-size:12px;font-weight:600;padding:5px 0;border-radius:8px;background:rgba(0,0,0,.07)}.dark .acts span{background:rgba(255,255,255,.1)}
+.stack{position:relative}.stack::after{content:"";position:absolute;left:10px;right:10px;bottom:-6px;height:12px;border-radius:0 0 14px 14px;background:rgba(246,246,248,.6);z-index:-1}
+.dark .stack::after{background:rgba(44,44,48,.6)}
+.old{opacity:.95}
+</style></head><body>
+<h1>Waiting chats: where they live, how they notify, how they stay pending</h1>
+<p class="lead">Today "Waiting for you" is a section at the top of the Usage page, the panel shows only the first chat, and the Mac notification is a bare title and body that never goes away by itself. Three parts below; pick one in each.</p>
+<div class="ctl"><span>Theme:</span><button data-t="light" class="on">Light</button><button data-t="dark">Dark</button></div>
+
+<h2>1 · A new spot in the app for "Waiting for you"</h2>
+<div class="stage" id="s1"></div>
+<h2>2 · Polished Mac notification</h2>
+<div class="stage" id="s2"></div>
+<h2>3 · Showing it's still pending</h2>
+<div class="stage" id="s3"></div>
+
+<script>
+const MK='<svg viewBox="14 14 72 72"><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="currentColor" stroke-width="8"/><circle cx="69" cy="31" r="15" fill="BG"/><circle cx="69" cy="31" r="9" fill="currentColor"/></svg>';
+const CL='<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.3 6.2L18 4.5l-3.1 5.4 6.2-.6-5.6 2.7 5.6 2.7-6.2-.6L18 19.5l-4.7-3.7L12 22l-1.3-6.2L6 19.5l3.1-5.4-6.2.6 5.6-2.7-5.6-2.7 6.2.6L6 4.5l4.7 3.7z"/></svg>';
+const C=[{p:'Mini Display',br:'main',ini:'MD',t:'Board layout review',k:'asked a question',w:'4 min'},{p:'Side Project App',br:'dev',ini:'SP',t:'Fix onboarding crash on iOS 19',k:'is done and waiting',w:'12 min'}];
+let T='light';
+const chatRow=(c,extra)=>`<div class="chat"><span class="dot"></span><span class="pi">${c.ini}</span><div class="t"><span>${c.p} / ${c.br} · ${c.k}</span><b>${c.t}</b></div>${extra||`<span class="w">${c.w}</span>`}</div>`;
+function win(opt){const bg=T=='dark'?'#17171A':'#F5F5F7';
+ const nav=[['Waiting',opt=='W1'],['Usage',opt!='W1'],['Accounts']];
+ let side=`<div class="side"><div class="lights"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>`;
+ if(opt=='W1')side+=`<div class="si on">Waiting<span class="n">2</span></div><div class="si">Usage</div><div class="si">Accounts</div>`;
+ else side+=`<div class="si on">Usage</div><div class="si">Accounts</div>`;
+ side+=`<div class="grp">Board</div><div class="si">Board</div><div class="si">Display</div><div class="grp">Mac</div><div class="si">General</div></div>`;
+ let main='';
+ if(opt=='W1')main=`<h3>Waiting for you</h3><p class="s">Chats in Orca that need you. They leave this list once you reply.</p><div class="box">${C.map(c=>chatRow(c,`<span class="btn">Open in Orca</span><span class="lnk">Hide</span>`)).join('')}</div><p class="ghost">With nothing waiting, the item stays in the sidebar with no badge and the page says "Nothing waiting."</p>`;
+ if(opt=='W2')main=`<div class="strip"><span class="dot"></span><span><b>2 chats waiting</b> <span style="color:var(--dim)">· Board layout review, Fix onboarding crash…</span></span><span style="flex:1"></span><span class="btn">Show</span></div><h3>Usage</h3><p class="s">Board offline · usage still updates</p><div class="box" style="height:150px;display:flex;align-items:center;justify-content:center;color:var(--faint)">usage cards…</div><p class="ghost">One slim strip above every page; "Show" opens a sheet with the list. Gone when nothing waits.</p>`;
+ if(opt=='W3')main=`<h3>Usage</h3><p class="s">Board offline · usage still updates</p><div class="box" style="height:110px;display:flex;align-items:center;justify-content:center;color:var(--faint)">usage cards…</div><p class="ghost" style="margin-top:18px">No chat list in the window at all. Chats live in the menu panel (section 3) and in Mac notifications; the window stays about usage and settings.</p>`;
+ return `<div class="win ${T}">${side}<div class="main">${main}</div></div>`}
+function notif(opt){
+ if(opt=='N0')return `<div class="desk ${T}"><div class="nt old"><span class="ai">${MK.replace('BG','#111')}</span><div class="tx"><div class="hd"><b>Mini Display</b><span>now</span></div><div class="sub">Chat waiting</div><div class="bd">Mini Display: Board layout review</div></div></div></div>`;
+ const n1=`<div class="nt"><span class="ai">${MK.replace('BG','#111')}</span><div class="tx"><div class="hd"><b>Mini Display / main</b><span>now</span></div><div class="sub">Board layout review</div><div class="bd">Claude asked a question · waiting 1 min</div>${opt=='N2'?'<div class="acts"><span>Open in Orca</span><span>Hide</span></div>':''}</div><span class="pr" style="${opt=='N1'?'':'display:none'}">MD</span></div>`;
+ const n2=`<div class="nt stack"><span class="ai">${MK.replace('BG','#111')}</span><div class="tx"><div class="hd"><b>Side Project App / dev</b><span>8m</span></div><div class="sub">Fix onboarding crash on iOS 19</div><div class="bd">Claude is done and waiting · 12 min</div></div></div>`;
+ return `<div class="desk ${T}">${n1}${opt!='N0'?n2:''}</div>`}
+function pend(opt){const bg=T=='dark'?'#1E1E21':'#FAFAFB';
+ const mark=opt=='P1'?`<span class="it">${MK.replace('BG','transparent')}<span class="badge"><b>2</b></span></span>`:opt=='P2'?`<span class="it" style="position:relative">${MK.replace('BG','transparent')}<span style="position:absolute;right:3px;top:1px;width:6px;height:6px;border-radius:50%;background:currentColor"></span></span>`:`<span class="it">${MK.replace('BG','transparent')}<span style="font-size:11.5px">2 waiting</span></span>`;
+ return `<div><div class="mbar ${T}">${mark}<span class="it">${CL}7%</span><span style="padding:0 4px">1:24 PM</span></div>
+ <div class="panel ${T}"><div class="ph">${MK.replace('BG',bg).replace('<svg','<svg width="16" height="16"')}Mini Display<span class="sp"></span><span class="st">Board offline</span></div>
+ <div class="sec"><span>WAITING FOR YOU</span><span>2</span></div>${C.map(c=>chatRow(c)).join('')}<div class="sep"></div>
+ <div class="urow"><b>Personal</b><span>7% used</span></div><div class="urow"><b>Codex</b><span>33% used</span></div><div class="urow" style="color:var(--dim)">…</div></div></div>`}
+const S1=[['W1','Its own sidebar item','Recommended. "Waiting" at the top of the sidebar with an orange count, a page of its own. Usage goes back to being only usage.'],['W2','A strip above every page','A slim bar on whichever page you\'re on; "Show" opens the list. Always seen, never in the way, gone when empty.'],['W3','Not in the window','Menu panel and notifications only. Simplest window; you lose the list when the panel is closed.']];
+const S2=[['N0','Today','Generic title, no project, no grouping, stays in Notification Center after you\'ve answered.'],['N1','Project first','Recommended. Title is the project and branch, subtitle the chat, body what happened and how long. The project\'s Orca icon on the right. One thread per project, so several chats stack instead of flooding.'],['N2','N1 + buttons','Same, plus "Open in Orca" and "Hide" buttons when you hover the banner.']];
+const S3=[['P1','Count on the menu bar mark','Recommended. The Mini Display mark gets a small monochrome count while chats wait (no colour, §23). The panel opens with them on top under "Waiting for you". The Mac notification is removed automatically the moment you reply, so Notification Center only ever shows what is still pending.'],['P2','A dot on the mark','Same, with a plain dot instead of a number (today\'s glyph already does this).'],['P3','Words on the menu bar','"2 waiting" next to the mark. Clearest, takes the most room.']];
+function draw(){const L=(arr,fn)=>arr.map(([k,t,n])=>`<div class="col"><div class="lab">${k} · ${t}${n.startsWith('Recommended')?'<em>Recommended</em>':''}</div>${fn(k)}<p class="note">${n.replace('Recommended. ','')}</p></div>`).join('');
+ document.getElementById('s1').innerHTML=L(S1,win);document.getElementById('s2').innerHTML=L(S2,notif);document.getElementById('s3').innerHTML=L(S3,pend);
+ document.querySelectorAll('[data-t]').forEach(b=>{b.classList.toggle('on',b.dataset.t==T);b.onclick=()=>{T=b.dataset.t;draw()}})}
+draw();
+</script></body></html>

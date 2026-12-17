@@ -1,0 +1,5 @@
+{"name":"Week","hold_ms":400,"s":47,"sr":196,"w":83,"wr":1700,"st":"allowed","acct":"week","t":1797342500,"tf":12,"ok":true,"an":"Work","al":1}
+{"name":"Desk","hold_ms":350,"dk":"here"}
+{"name":"Tiles","hold_ms":300,"ma":[{"n":"Side project","w":72,"s":42,"wf":22,"wr":1460,"e":70,"u":1},{"n":"Codex","w":83,"wr":3750,"s":34,"e":48,"o":551,"cx":1},{"n":"Work","w":100,"wr":5400,"e":80,"o":0},{"n":"Personal","w":100,"wr":1620,"e":75,"o":0}]}
+{"name":"Night","hold_ms":9100,"nc":{"on":1,"t":1797278000,"z":-300,"f":12,"s":1,"q":1}}
+{"name":"Confirmed","hold_ms":4000,"dk":"phone"}

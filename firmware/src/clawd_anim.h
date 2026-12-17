@@ -3,7 +3,7 @@
 
 // Read-only view of the official Clawd animations (splash_animations.h).
 //
-// splash_animations.h defines ~400 KB of `static const` frame data, so it may
+// splash_animations.h defines ~50 KB of `static const` frame data, so it may
 // only be included by ONE translation unit (clawd_anim.cpp); every other
 // module (performer, corner mascot, director) reaches the art through this view.
 //
@@ -23,7 +23,8 @@ struct ClawdAnim {
     uint16_t        frame_count;
     uint16_t        loop_start, loop_end;
     const uint16_t* palette;           // RGB565, index 0 = background; Clawd in TH_CLAWD
-    const uint8_t*  frames;            // frame_count x (w*h) palette indices
+    const uint16_t* offsets;           // one offset per pose, repeats share offsets
+    const uint8_t*  frames;            // run length minus one, then palette index
     const uint16_t* holds;             // ms per frame
 };
 
@@ -36,9 +37,8 @@ int              clawd_anim_index(const char* name); // -1 when not found
 // performer_repaint).
 void             clawd_anim_recolor(void);
 
-static inline const uint8_t* clawd_frame(const ClawdAnim* a, uint16_t frame) {
-    return &a->frames[(uint32_t)frame * a->w * a->h];
-}
+// Single UI thread. The returned cells last until the next frame request.
+const uint8_t* clawd_frame(const ClawdAnim* a, uint16_t frame);
 
 // ─── Walk gait ───────────────────────────────────────────────────────────────
 // The walk gaits animate in place; screen travel is ours, locked to the feet:

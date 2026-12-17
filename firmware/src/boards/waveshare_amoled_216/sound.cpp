@@ -25,7 +25,7 @@ void sound_hal_init(void) {
     chime_init(cfg);
 }
 
-void sound_hal_chime(void) { chime_play(); }
+void sound_hal_chime(unsigned pick, bool preview) { chime_play(pick, preview); }
 void sound_hal_tune(float gain, int volume) { chime_tune(gain, volume); }
-void sound_hal_tick(void)       { chime_tick(); }
+void sound_hal_tick(bool allowed) { chime_tick(allowed); }
 bool sound_hal_busy(void)       { return chime_busy(); }

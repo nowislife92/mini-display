@@ -1,9 +1,5 @@
 #pragma once
-// Board v2 screens (480x480; Layout.v2): the A1 header (soft clock or
-// "N CHATS WAITING", the Desk Status pill), four glance rows per account, the
-// waiting-chat cards with compact rows, short toasts, and the night clock.
-// ui.cpp owns the screen and the stock meters; this file draws only the v2
-// widgets and tells ui.cpp when they take over (ui_stock_cover).
+// Mini Display home tiles, chat and notice sheets, controls and clocks.
 #include <lvgl.h>
 #include "board_v2.h"
 #include "multi_account.h"
@@ -21,7 +17,7 @@ void ui_v2_build(lv_obj_t* scr, lv_obj_t* usage_group, const Layout& L);
 // screen: call once at the end of ui_init.
 void ui_v2_build_overlays(lv_obj_t* scr);
 
-// The account rows (NULL: none; the stock or v1 screen shows).
+// The account rows (NULL while waiting for the first reading).
 void ui_v2_rows(const AccountList* list);
 // The waiting chats (NULL or n == 0: none). Takes over from the rows.
 void ui_v2_chats(const ChatList* list);
@@ -31,25 +27,22 @@ void ui_v2_desk(const DeskState* d);
 void ui_v2_night(const NightCmd* n);
 bool ui_v2_night_on(void);
 
-// A toast for TOAST_MS: a big word in `rgb` over a small dim line. level >= 0
-// draws a four-step meter under the word instead of the line (brightness).
-#define TOAST_MS 1500
-void ui_v2_toast(const char* big, const char* small, uint32_t rgb, int level = -1);
+// Static confirmations and the brightness card.
+enum class ToggleIcon { None, Night, Sound, Knock, Clock, Face };
+void ui_v2_toggle(ToggleIcon icon, const char* name, bool enabled);
+void ui_v2_toast(const char* big, const char* small, int level = -1);
 
 // The Desk Status picker (casing taps): the whole screen in `state`'s
 // colour with its word, and a bar along the bottom that shrinks with the
-// time left (left_ms of total_ms). state NULL hides it.
-void ui_v2_picker(const char* state, uint32_t left_ms, uint32_t total_ms);
+// time left. A selection starts a new five-second countdown, null closes.
+void ui_v2_picker(const char* state);
 bool ui_v2_picker_on(void);
-// The picker's card in `state`'s colours for TOAST_MS, with `caption` over
-// the word and no countdown: what a Desk Status button press shows.
-void ui_v2_desk_flash(const char* state, const char* caption);
+void ui_v2_desk_saved(const char* state);
 
-// A Claude Code question with no chat card for it: a banner over the header
-// until it's cleared or tapped (NULL hides it). It goes when chat cards or
-// the night clock show.
-void ui_v2_alert(const char* message);
-bool ui_v2_alert_on(void);
+// A standalone hook shares the full-screen chat layout. No synthetic
+// episode ID is sent to Orca when a local notice is dismissed.
+void ui_v2_question(const char* message);
+bool ui_v2_dismiss_question();
 
 // This panel draws board v2 (Layout.v2).
 bool ui_v2_capable(void);
@@ -73,5 +66,19 @@ void ui_v2_icons_changed(void);
 // clock's drift.
 void ui_v2_tick(void);
 
-// Desk Status colours (pill fill, text).
-uint32_t desk_rgb(const char* state);
+void ui_v2_transport(int t);
+void ui_v2_offline(bool on);
+void ui_v2_joining(const char* ssid);
+bool ui_v2_detail_tap(int x, int y);
+void ui_v2_meter(bool used, int i, const char* name, const uint8_t* values, int n, int64_t reset);
+void ui_v2_quota(int i, bool back);
+
+void ui_v2_join_failed();
+
+bool ui_v2_home_ready();
+bool ui_v2_desk_ready();
+bool ui_v2_desk_hit(int x, int y);
+void ui_v2_trace(bool enabled);
+
+bool ui_weather_tap(int x,int y);
+bool ui_weather_alert(const char* title);

@@ -21,15 +21,10 @@
 void theme_prefs_load(void);          // before ui_init(): the saved palette, so the UI is built in it
 void clawd_prefs_init(void);          // after director_init(): load and apply the saved values
 void liveliness_set(int level);       // apply; saved only when it changes
-int  liveliness_get(void);
 void attn_anim_set(int seconds);      // apply; saved only when it changes
-int  attn_anim_get(void);
 void pace_marker_set(bool on);      // apply; saved only when it changes
-bool pace_marker_get(void);
 void reset_time_set(ResetTimeMode mode);   // apply; saved only when it changes
-ResetTimeMode reset_time_get(void);
 void screensaver_set(int minutes);  // apply; saved only when it changes
-int  screensaver_get(void);
 void tap_face_set(bool on);         // apply; saved only when it changes
 bool tap_face_get(void);
 void display_sleep_set(DisplaySleepMode mode);  // apply; saved only when it changes

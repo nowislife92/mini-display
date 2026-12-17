@@ -61,6 +61,7 @@ struct TapDetector {
     float    bg;
     float    m;             // the last sample's jolt size, g (tuning)
     float    jerk_now;      // the last sample-to-sample change, g (tuning)
+    bool     picking;       // a deliberate second knock can be lighter
     bool     primed;
     uint8_t  state;         // 0 idle, 1 in a jolt, 2 waiting out its tail
     uint32_t n;             // samples seen
@@ -78,6 +79,7 @@ struct TapDetector {
     float    jerk;          // the jolt's biggest sample-to-sample change
 };
 
+void tap_sensitivity(TapDetector* d, uint8_t level);
 void tap_init(TapDetector* d, float sample_hz, TapTuning t);
 // One sample, in g. Returns true when a tap is counted (at the end of its
 // quiet tail). `ev`, when given, is filled whenever a jolt is decided.

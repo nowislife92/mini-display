@@ -1,12 +1,10 @@
 // theme_clawd_art: Clawd's sprite follows TH_CLAWD by a palette swap, and
-// the default palette leaves the official art exactly as it is. The default
-// palette on a 1-bit panel (hal/mono_panel.h).
+// the default palette leaves the official art exactly as it is.
 //   pio test -d firmware -e native -f test_theme
 #include <unity.h>
 #include "theme_palette.h"
 #include "fable.h"
 #include "clawd_anim.h"
-#include "hal/mono_panel.h"
 #include <string.h>
 
 void setUp(void) {}
@@ -97,29 +95,37 @@ static void test_fable_colour(void) {
     theme_fable_set(FABLE_COLOR_DEFAULT);
 }
 
-// A mono_panel board keeps the default palette: backgrounds print as paper,
-// everything drawn on them as ink, and the mono pill's grey as ink too, but
-// closer to the threshold than any palette ink (theme_palette.h says why).
-static void test_mono_panel_prints_the_default_palette(void) {
-    const ThemeColor paper[] = { TH_BG, TH_PANEL, TH_BAR_BG };
-    const ThemeColor ink[] = { TH_TEXT, TH_DIM, TH_ACCENT, TH_GREEN, TH_AMBER, TH_RED };
-    for (ThemeColor c : paper)
-        TEST_ASSERT_FALSE(mono_ink565(theme_rgb565(THEME_DEFAULTS[c])));
-    const uint8_t pill = mono_luma565(theme_rgb565(THEME_MONO_PILL_HEX));
-    TEST_ASSERT_TRUE(pill >= MONO_INK_LUMA);
-    for (ThemeColor c : ink) {
-        TEST_ASSERT_TRUE(mono_ink565(theme_rgb565(THEME_DEFAULTS[c])));
-        TEST_ASSERT_TRUE(pill < mono_luma565(theme_rgb565(THEME_DEFAULTS[c])));
+static void test_all_poses_round_trip() {
+    uint32_t hash = 2166136261u;
+    for (int i = 0; i < clawd_anim_count(); ++i) {
+        const auto* a = clawd_anim_at(i);
+        for (int n = 0; n < a->frame_count; ++n) {
+            const auto* cells = clawd_frame(a, n);
+            TEST_ASSERT_NOT_NULL(cells);
+            for (int j = 0; j < a->w * a->h; ++j) hash = (hash ^ cells[j]) * 16777619u;
+        }
+        TEST_ASSERT_NULL(clawd_frame(a, a->frame_count));
     }
+    // Calculated over every unpacked palette index before run encoding.
+    TEST_ASSERT_EQUAL_HEX32(0x1c72390fu, hash);
+}
+
+static void test_badge_ink_follows_the_project_colour(void) {
+    TEST_ASSERT_EQUAL_HEX32(0xffffff, theme_badge_ink(0x505048));
+    TEST_ASSERT_EQUAL_HEX32(0x000000, theme_badge_ink(0xffdc70));
+    // Grey shades either side of the contrast crossover on the panel.
+    TEST_ASSERT_EQUAL_HEX32(0xffffff, theme_badge_ink(0x737373));
+    TEST_ASSERT_EQUAL_HEX32(0x000000, theme_badge_ink(0x787878));
 }
 
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_all_poses_round_trip);
     RUN_TEST(test_default_clawd_keeps_the_official_colours);
     RUN_TEST(test_sprites_follow_the_palette);
     RUN_TEST(test_new_clawd_recolours_only_his_body);
     RUN_TEST(test_rgb565);
-    RUN_TEST(test_mono_panel_prints_the_default_palette);
+    RUN_TEST(test_badge_ink_follows_the_project_colour);
     RUN_TEST(test_fable_colour);
     return UNITY_END();
 }

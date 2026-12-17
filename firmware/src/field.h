@@ -35,7 +35,6 @@ struct Field {
 };
 
 void field_init(Field* f, lv_obj_t* parent, int32_t w, int32_t h, lv_color_t color);
-void field_set(Field* f, int32_t x1, int32_t y1, int32_t x2, int32_t y2);   // a flat rectangle
 // Any shape. Invalidates only what changed: old vs new of the body and of
 // each extra (field_invalidate_change).
 void field_set_shape(Field* f, const FieldShape* s);

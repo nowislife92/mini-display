@@ -44,8 +44,8 @@ static void test_spaced_json_is_a_list(void) {
     TEST_ASSERT_TRUE(account_list_parse("{ \"ma\" : [ { \"n\" : \"P\" , \"w\" : 5 } ] }", &l));
     TEST_ASSERT_EQUAL_UINT8(1, l.n);
     TEST_ASSERT_EQUAL_INT16(5, l.e[0].weekly_pct);
-    TEST_ASSERT_TRUE(account_list_is_list("{ \"ma\" : [ ] }"));
-    TEST_ASSERT_FALSE(account_list_is_list("{\"ok\":true,\"m\":\"ma\"}"));
+    TEST_ASSERT_TRUE(account_list_parse("{ \"ma\" : [ ] }", &l));
+    TEST_ASSERT_FALSE(account_list_parse("{\"ok\":true,\"m\":\"ma\"}", &l));
 }
 
 static void test_non_list_json_is_not_a_list(void) {
@@ -116,8 +116,18 @@ static void test_millis_wraparound(void) {
     TEST_ASSERT_NOT_NULL(account_list_live(0x100UL));
 }
 
+static void test_display_clamps_only_the_track(void) {
+    AccountList l{};
+    TEST_ASSERT_TRUE(account_list_parse(R"({"ma":[{"w":112}]})", &l));
+    TEST_ASSERT_EQUAL_INT(112, l.e[0].weekly_pct);
+    TEST_ASSERT_EQUAL_INT(0, 100 - bounded_pct(l.e[0].weekly_pct));
+    TEST_ASSERT_EQUAL_INT(37, bounded_pct(37));
+    TEST_ASSERT_EQUAL_INT(0, bounded_pct(-1));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_display_clamps_only_the_track);
     RUN_TEST(test_parses_three_claude_and_codex);
     RUN_TEST(test_session_window_parsed);
     RUN_TEST(test_spaced_json_is_a_list);

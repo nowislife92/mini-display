@@ -1,20 +1,6 @@
 #pragma once
-#include "multi_account.h"
 #include <stdint.h>
 #include <lvgl.h>
-
-// Where everything on the meters goes, worked out from the panel's shape
-// alone. No LVGL objects here, only font metrics, so test_layout runs it for
-// every supported panel size on the host.
-//
-// Four tuned designs (large 480x480, compact 368x448, medium 320x480, small 240x240) set
-// the type and spacing. A panel takes the largest design that fits it, then
-// a few rules adapt it: narrow panels shorten labels and tighten spacing,
-// tall ones share out their spare height, a short one squeezes, a landscape
-// strip puts the cards side by side, and a round one keeps inside its circle. See docs/porting/adding-a-board.md.
-
-// The panel: its pixel size, and whether the glass is a circle inscribed in
-// that rectangle (BoardCaps.round_panel).
 struct LayoutShape {
     int16_t w, h;
     bool    round;
@@ -22,85 +8,29 @@ struct LayoutShape {
 
 struct LayoutRect { int16_t x, y, w, h; };
 
+constexpr int NIGHT_MARGIN = 24;
+constexpr int NIGHT_WIDTH = 480 - 2 * NIGHT_MARGIN;
+struct NightSize { int w, h; };
+struct NightStack { int center, time, date, weather, signals; };
+NightStack layout_night(NightSize time, NightSize date, NightSize weather, NightSize signals,
+                        int dx, int dy, bool pill, bool brightness);
+
+struct HeaderFit {
+    int link_center, seat, weather_x, weather_end, status_x;
+    int weather_diameter, temperature_x, seat_width;
+};
+HeaderFit layout_header(const char* hour, const char* meridiem, const char* temperature, const char* status = "8 chats");
 struct Layout {
     int16_t w, h;
 
-    // Header: the corner Clawd's slot on the left, the battery on the
-    // right, the clock (or "Usage") between them.
-    bool    small_icons;             // 40 px Clawd slot (else 80)
-    int16_t logo_x, logo_y;          // Clawd slot, top-left
-    int16_t batt_w;                  // battery icon size: LAYOUT_BATT_W, _MID or _SMALL
-    int16_t batt_x, batt_y;          // battery icon, top-left
-    int16_t title_cx;                // title centre x
-    // Per clock format, the largest title font that fits between the logo
-    // and the battery, and its top edge (a smaller font sits on the same
-    // centre line): [0] "Usage" and the 24-hour clock, [1] the 12-hour
-    // clock. NULL: no room, the title stays hidden.
-    const lv_font_t* title_font[2];
-    int16_t title_y[2];
-
-    // The two usage cards, stacked (side by side on a landscape strip).
-    LayoutRect card[2];
-    int16_t pad_x, pad_y;            // card padding
-    int16_t bar_y, bar_h;            // bar top, inside the padding
-    int16_t reset_y;                 // reset line top, inside the padding
-    int16_t pill_pad_x, pill_pad_y;
-    const lv_font_t* pct_font;       // big percentage: digits, "%", "-", "s" and space only (Styrene 32 has no
-                                     // other glyphs; the "s" is ota_ui's countdown, "24 s")
-    const lv_font_t* ent_pct_font;   // spend-capped account's spending number
-    const lv_font_t* pill_font;
-    const lv_font_t* reset_font;     // "Resets in ..." line
-    const lv_font_t* period_font;    // spend-capped period line (reset_font when it fits)
-    bool    period_short;            // no room for its pace word: "Resets <date>" in the pace colour
-    const lv_font_t* pace_font;
-    const char* const* pills;        // PILL_TEXT or PILL_TEXT_SHORT (ui_text.h)
-
-    // Codex Resets card, drawn in card[1] (ui.cpp draw_resets_card). A
-    // header row pinned to the top like the first card's value row: the
-    // title on the left (pill font, the pill text's baseline) and a count
-    // pill with a ticket on the right; then a grid of date chips under it.
-    // Worked out after everything else, so it never moves the rest.
-    const char* resets_title;        // RESETS_TITLE[...] that fits beside the pill
-    int8_t  resets_ticket;           // ticket art by the pill font's cap height: 0 20 px, 1 10 px, 2 8 px
-    int16_t resets_icon_gap;         // ticket to number in the count pill
-    int16_t resets_chips_y;          // first chip row's top, inside the padding
-    int16_t resets_chip_h, resets_gap;   // chip height; gap across and down
-    int8_t  resets_cols, resets_rows;    // the grid (cells = cols * rows)
-    const lv_font_t* resets_font;    // chip dates (and the empty-state line)
-
-    // Account cards (ui_multi.cpp): one compact card per account, MA_MAX
-    // stacked in the space the two usage cards take. A row: label on the
-    // left (multi_label_w), bar, percentage on the right (multi_pct_w), the
-    // reset line under them at multi_reset_y. multi_ok false: no room (a
-    // round panel, side-by-side cards, or rows under MULTI_MIN_H); the
-    // stock screen stays.
-    bool    multi_ok;
-    LayoutRect multi[MA_MAX];
-    int16_t multi_pad_x, multi_pad_y;
-    int16_t multi_label_w, multi_pct_w;
-    int16_t multi_bar_h;
-    int16_t multi_reset_y;           // reset line top, inside the padding
-    const lv_font_t* multi_label_font;
-    const lv_font_t* multi_pct_font;
-    const lv_font_t* multi_reset_font;
-
-    // Board v2 (480x480 only; ui_v2). v2 says only that this panel can draw
-    // it; whether it shows is decided at runtime by live data. Header 64 px:
-    // corner Clawd (cell 2), clock + AM/PM (or "N CHATS WAITING" from
-    // v2_waiting_x, clear of his widest seated act), Desk pill. Below, from
-    // y = 72: four account rows, or the waiting chats over all of v2_chats
-    // (one centred big; several as v2_list_h rows, "+N more" under four), a
-    // toast box and the night clock (digits' top at v2_night_y, the date
-    // under it).
     bool    v2;
     LayoutRect v2_clawd;
-    int16_t v2_clock_x, v2_clock_y, v2_waiting_x;
+    int16_t v2_clock_x, v2_clock_y;
     LayoutRect v2_pill_box;
     LayoutRect v2_row[4];
     LayoutRect v2_chats;
     int16_t v2_list_h;
     LayoutRect v2_toast;
-    int16_t v2_night_y;
     const lv_font_t* v2_clock_font;
     const lv_font_t* v2_ampm_font;
     const lv_font_t* v2_name_font;
@@ -114,39 +44,21 @@ struct Layout {
     // and who's asking shrink through these to fit instead of being cut.
 #define V2_FIT_FONTS 5
     const lv_font_t* v2_fit[V2_FIT_FONTS];
-
-    // Status line, centred at the bottom.
-    const lv_font_t* status_font;
-    int16_t status_y;                // bottom edge offset from the panel's bottom (<= 0)
-    int16_t status_w;                // widest it may draw; longer verbs are skipped
-
-    // Pairing hint: four centred lines (heading, two steps, note), each
-    // line_y below pair_y. Where a step is wider than pair_w the lines wrap
-    // there (pair_wrap) and the lines under them sit lower to make room.
-    int16_t pair_y, pair_w;
-    bool    pair_wrap;
-    const lv_font_t* pair_font[4];
-    int16_t pair_line_y[4];
 };
-
 Layout layout_compute(const LayoutShape& shape);
-
-// The first card's position when it's shown alone (an account with no 5-hour
-// limit, acct "week"): centred on the space the two cards take.
-int16_t layout_lone_card_x(const Layout& L);
-int16_t layout_lone_card_y(const Layout& L);
-
-#define MULTI_GAP   10   // label to bar, bar to percentage
-#define MULTI_MIN_H 52   // an account card shorter than this doesn't fit its rows
-
-// Corner icon sizes the layout plans with (ui.cpp checks them against the art).
-#define LAYOUT_LOGO_SLOT        80   // logo.h LOGO_HEIGHT
-#define LAYOUT_LOGO_SLOT_SMALL  40
-#define LAYOUT_LOGO_W           72   // clawd_still.h CLAWD_STILL_W
-#define LAYOUT_LOGO_W_SMALL     48
-#define LAYOUT_BATT_W           48   // icons.h ICON_BATTERY_W
-#define LAYOUT_BATT_W_MID       36   // icons.h ICON_BATTERY_MID_W
-#define LAYOUT_BATT_W_SMALL     24
-
-// Pixel width of UTF-8 `text` in `font`, as LVGL draws it (kerning included).
 int32_t layout_text_width(const lv_font_t* font, const char* text);
+
+// H3 tile area. Two or three accounts each take the full width.
+// The touch controller reports unrotated glass coordinates. Invert the same
+// square-panel rotation the flush routine applies to each pixel.
+inline void glass_to_screen(uint16_t* x,uint16_t* y,int q) {
+    const int tx=*x, ty=*y;
+    if(tx>479 || ty>479){*x=*y=65535;return;}
+    switch(q&3){
+    case 1:*x=ty;*y=479-tx;break;
+    case 2:*x=479-tx;*y=479-ty;break;
+    case 3:*x=479-ty;*y=tx;break;
+    }
+}
+int layout_tile_hit(int x,int y,int count);
+LayoutRect layout_tile(int index, int count);

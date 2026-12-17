@@ -28,6 +28,12 @@ TapTuning tap_tuning_default(void) {
     return t;
 }
 
+// Adjust the minimum impulse only. Quiet, sharpness, motion and
+// debounce rules still apply at every level, including picker repeats.
+void tap_sensitivity(TapDetector* d, uint8_t level) {
+    d->t.peak_g = level == 0 ? .60f : level == 2 ? 1.10f : tap_tuning_default().peak_g;
+}
+
 void tap_init(TapDetector* d, float sample_hz, TapTuning t) {
     *d = TapDetector{};
     d->t = t;
@@ -63,7 +69,8 @@ static void decide(TapDetector* d, bool tap, const char* why, TapJolt* ev) {
     } else {
         // Not a tap: quiet first, and nothing counts for a while after.
         d->dead_left = samples(d, d->t.refractory_ms);
-        d->hold_left = samples(d, d->t.reject_hold_ms);
+        // A knock during a hold must not start the same hold again.
+        if (!d->hold_left) d->hold_left = samples(d, d->t.reject_hold_ms);
         d->after_tap = false;
     }
 }
@@ -109,7 +116,9 @@ bool tap_feed(TapDetector* d, float ax, float ay, float az, TapJolt* ev) {
 
     switch (d->state) {
     case 0: {
-        const float thr = fmaxf(d->t.peak_g, d->t.bg_ratio * d->bg);
+        // Lower only the onset while the picker is open. Keep the quiet,
+        // motion and sharpness tests, and the ordinary tail threshold.
+        const float thr = fmaxf(d->t.peak_g * (d->picking ? .68f : 1.f), d->t.bg_ratio * d->bg);
         if (dead) {
             // After a rejected jolt: not quiet yet, so the wait starts again.
             // After a tap the wait is fixed, and its ring-down isn't
@@ -125,7 +134,7 @@ bool tap_feed(TapDetector* d, float ax, float ay, float az, TapJolt* ev) {
             d->start = d->n;
             d->peak = m;
             d->bg_at_start = d->bg;
-            d->thr = thr;
+            d->thr = fmaxf(thr, d->t.peak_g);
             d->below = 0;
             // Sharpness is the ring after the onset (any jolt can start
             // abruptly; a knock rings fast).

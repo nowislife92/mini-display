@@ -57,7 +57,7 @@ enum OtaReply : uint8_t {
     OTA_REPLY_CONFIRM = 0x86,
 };
 
-// ERROR codes. The app maps them to messages (clawdmeter-ble's ota.rs).
+// ERROR codes. The app maps them to messages (mini-display-ble's ota.rs).
 enum OtaErr : uint8_t {
     OTA_ERR_NONE        = 0,
     OTA_ERR_NO_SLOT     = 1,   // this board has no second app slot: USB only

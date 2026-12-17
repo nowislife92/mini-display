@@ -1,3 +1,5 @@
+#include "wifi_link.h"
+#include "hal/board_caps.h"
 #include "ble.h"
 #include <Arduino.h>
 #include <NimBLEDevice.h>
@@ -7,6 +9,8 @@
 #else
 #include "host/ble_hs.h"
 #endif
+#include "board_v2_run.h"
+#include <atomic>
 #include <Preferences.h>
 
 #include "build_info.h"
@@ -14,7 +18,7 @@
 #include "ota.h"
 #include "ota_proto.h"
 
-#define DEVICE_NAME "Clawdmeter"
+#define DEVICE_NAME "Mini Display"
 
 // Custom GATT UUIDs for data channel
 #define SERVICE_UUID        "4c41555a-4465-7669-6365-000000000001"
@@ -25,6 +29,16 @@
 #define OTA_CHAR_UUID       "4c41555a-4465-7669-6365-000000000006"  // firmware update frames (ota_proto.h)
 
 #define BLE_BUF_SIZE 512
+
+// The prebuilt SDK forces INTERNAL in nimconfig.h even when EXTERNAL is
+// enabled. Use the port's own allocation boundary for host data. Its free()
+// uses heap_caps_free for either capability. Leave radio buffers to IDF.
+extern "C" void* __wrap_nimble_platform_mem_malloc(size_t n) {
+    return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+extern "C" void* __wrap_nimble_platform_mem_calloc(size_t n, size_t size) {
+    return heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
 
 // HID report descriptor: a keyboard (report ID 1, standard 6-KRO
 // boot-protocol-compatible) and a consumer control (report ID 2, media keys).
@@ -92,7 +106,6 @@ static const uint8_t HID_REPORT_MAP[] = {
 static NimBLEServer* server = nullptr;
 static NimBLEHIDDevice* hid_dev = nullptr;
 static NimBLECharacteristic* input_kbd = nullptr;
-static NimBLECharacteristic* input_consumer = nullptr;
 static NimBLECharacteristic* tx_char = nullptr;
 static NimBLECharacteristic* rx_char = nullptr;
 static NimBLECharacteristic* req_char = nullptr;
@@ -116,6 +129,12 @@ static volatile uint16_t param_fix_latency = 0;                // the central's 
 // (parse_buf), so a write never changes the text mid-parse.
 static char rx_buf[BLE_BUF_SIZE];
 static char parse_buf[BLE_BUF_SIZE];
+#ifdef MINI_WIFI
+static bool setup_at_rx = false, setup_at_parse = false;
+bool ble_provision_allowed() {
+    return setup_at_parse && state == BLE_STATE_CONNECTED;
+}
+#endif
 static portMUX_TYPE rx_lock = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool data_ready = false;
 static volatile bool has_received_data = false;
@@ -194,7 +213,7 @@ static void start_advertising() {
     NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
     adv->reset();
     // Primary advertising packet (≤31 bytes):
-    //   flags (3) + appearance (4) + HID service 0x1812 (4) + name "Clawdmeter" (12)
+    //   flags (3) + appearance (4) + HID service 0x1812 (4) + name "Mini Display" (14)
     //   = 23 bytes. macOS Bluetooth Settings only surfaces BLE-only devices
     //   that explicitly advertise the standard HID service UUID (0x1812) —
     //   without it the device is recognized internally but hidden from the
@@ -229,18 +248,10 @@ static void start_advertising() {
         server ? (unsigned)server->getConnectedCount() : 0);
 }
 
-// Who gets a notification sent with its own bytes. HID input reports go to
-// the peers that subscribed over an encrypted link (`encrypted_only`), so a
-// central in the spare connection slot that never paired gets no keystrokes;
-// the TX device events ({"dismiss":true}, {"next":true}) to any subscriber.
-// NimBLE reports a bonded host's stored subscriptions when it reconnects as
-// well as new ones. Each notification goes out with its own bytes: a bare
-// notify() only queues an update and NimBLE reads the characteristic when it
-// sends, so values set in quick succession (modifiers, key, release; an
-// event, then a write's ack) would all go out as the last.
+// Use the event bytes at enqueue time, before the next ACK changes TX.
 class NotifySubscribers : public NimBLECharacteristicCallbacks {
 public:
-    explicit NotifySubscribers(bool encrypted_only = true) : encrypted_only(encrypted_only) {
+    NotifySubscribers() {
         for (uint16_t& h : handles) h = CONN_HANDLE_NONE;
     }
 
@@ -277,30 +288,11 @@ public:
         return sent;
     }
 
-    // False if a subscribed peer didn't take it (no buffer free), to retry.
-    bool send(NimBLECharacteristic* chr, const uint8_t* report, size_t len) const {
-        bool ok = true;
-        for (uint16_t h : handles) {
-            if (h == CONN_HANDLE_NONE) continue;
-            if (encrypted_only && !server->getPeerInfoByHandle(h).isEncrypted()) continue;
-            ok = chr->notify(report, len, h) && ok;
-        }
-        return ok;
-    }
-
 private:
-    bool encrypted_only;
     uint16_t handles[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
 };
 
-static NotifySubscribers kbd_subscribers, consumer_subscribers;
-static NotifySubscribers tx_subscribers(false);
-
-// The last report of each kind that a subscriber didn't take; ble_tick()
-// sends it again. A report is the whole state, so a resend can't reorder.
-static uint8_t kbd_retry[8];
-static uint8_t consumer_retry[2];
-static bool kbd_retry_due = false, consumer_retry_due = false;
+static NotifySubscribers tx_subscribers;
 
 class ServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
@@ -341,8 +333,6 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         // reuses conn handles, so stale state would leak onto the next link.
         if (param_fix_handle == info.getConnHandle()) param_fix_handle = CONN_HANDLE_NONE;
         if (param_fix_spent  == info.getConnHandle()) param_fix_spent  = CONN_HANDLE_NONE;
-        kbd_subscribers.drop(info.getConnHandle());
-        consumer_subscribers.drop(info.getConnHandle());
         ota_on_disconnect(info.getConnHandle());
         tx_subscribers.drop(info.getConnHandle());
         Serial.printf("BLE: disconnected (reason=%d, remaining=%u)\n",
@@ -404,6 +394,15 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
 };
 
+// The Mac reads INFO to verify an otherwise quiet link. A discovery
+// read from any other device cannot keep the Mac-online state alive.
+static std::atomic<bool> owner_poll(false);
+static class InfoPoll final : public NimBLECharacteristicCallbacks {
+    void onRead(NimBLECharacteristic*, NimBLEConnInfo& peer) override {
+        if (owner_set && peer.isEncrypted() && peer.isBonded() && peer.getIdAddress().toString() == owner_addr)
+            owner_poll.store(true);
+    }
+} info_poll;
 class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* chr, NimBLEConnInfo& info) override {
         // Only accept usage data over a bonded+encrypted link, and only from the
@@ -423,8 +422,14 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             return;
         }
         std::string val = chr->getValue();
+#ifdef MINI_WIFI
+        const bool bonded_owner = info.isBonded() && owner_set && id == owner_addr;
+#endif
         size_t len = std::min(val.length(), (size_t)(BLE_BUF_SIZE - 1));
         portENTER_CRITICAL(&rx_lock);
+#ifdef MINI_WIFI
+        setup_at_rx = bonded_owner;
+#endif
         memcpy(rx_buf, val.c_str(), len);
         rx_buf[len] = '\0';
         data_ready = true;
@@ -508,9 +513,12 @@ static void gatt_revision_check() {
 // INFO's JSON. `v2`: board v2 (ui_v2.h) draws on this panel.
 static void set_info(bool v2) {
     if (!info_char) return;
-    char info[168];
-    snprintf(info, sizeof(info), "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d,\"ma\":1,\"v2\":%d}",
-             CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), (unsigned long)ota_slot_size(), OTA_PROTO_VERSION, v2 ? 1 : 0);
+    char info[216];
+    snprintf(info, sizeof(info),
+             "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d,\"ma\":1,\"v2\":%d,"
+             "\"mini\":%d,\"wifi\":%d,\"id\":\"%s\"}",
+             CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), (unsigned long)ota_slot_size(), OTA_PROTO_VERSION,
+             v2 ? 1 : 0, v2 ? 1 : 0, board_caps().has_wifi ? 1 : 0, mac_str);
     info_char->setValue((const uint8_t*)info, strlen(info));
 }
 
@@ -539,7 +547,7 @@ void ble_init(void) {
     // --- HID keyboard service ---
     hid_dev = new NimBLEHIDDevice(server);
     hid_dev->setReportMap((uint8_t*)HID_REPORT_MAP, sizeof(HID_REPORT_MAP));
-    hid_dev->setManufacturer("Clawdmeter");
+    hid_dev->setManufacturer("Mini Display");
     // PnP ID: (vendorIdSource, vendorId, productId, version).
     // Source 1 = Bluetooth SIG, vendor 0x02E5 = Espressif. Don't claim
     // Apple's IDs (USB vendor 0x05AC): macOS validates Apple-claimed HIDs
@@ -553,9 +561,9 @@ void ble_init(void) {
     hid_dev->setHidInfo(33, 0x02);
     hid_dev->setBatteryLevel(100);
     input_kbd = hid_dev->getInputReport(1);       // report ID 1
-    input_consumer = hid_dev->getInputReport(2);  // report ID 2
-    input_kbd->setCallbacks(&kbd_subscribers);
-    input_consumer->setCallbacks(&consumer_subscribers);
+    // Preserve the existing bonded service handles and macOS discovery.
+    // No action emits key or media reports.
+    hid_dev->getInputReport(2);
 
     // --- Custom data service ---
     NimBLEService* svc = server->createService(SERVICE_UUID);
@@ -584,6 +592,7 @@ void ble_init(void) {
     // says whether one is due, `ota` is the update slot's size (0: USB only)
     // and `otav` the update protocol (ota_proto.h).
     info_char = svc->createCharacteristic(INFO_CHAR_UUID, NIMBLE_PROPERTY::READ);
+    info_char->setCallbacks(&info_poll);
     // `ma`: takes the account list (multi_account.h; the app sends it only then).
     set_info(false);
 
@@ -604,6 +613,8 @@ void ble_init(void) {
 }
 
 void ble_tick(void) {
+    if (owner_poll.exchange(false) && state == BLE_STATE_CONNECTED && active_link() == 1)
+        v2_received();
     if (need_advertise) {
         need_advertise = false;
         if (!advertising_held) start_advertising();
@@ -630,13 +641,6 @@ void ble_tick(void) {
     } else {
         adv_off_since = 0;
     }
-    if (state != BLE_STATE_CONNECTED) {
-        kbd_retry_due = consumer_retry_due = false;
-    } else {
-        if (kbd_retry_due) kbd_retry_due = !kbd_subscribers.send(input_kbd, kbd_retry, sizeof(kbd_retry));
-        if (consumer_retry_due)
-            consumer_retry_due = !consumer_subscribers.send(input_consumer, consumer_retry, sizeof(consumer_retry));
-    }
     // Deferred one-shot supervision-timeout pushback (see onConnParamsUpdate).
     if (param_fix_handle != CONN_HANDLE_NONE &&
         (int32_t)(millis() - param_fix_at_ms) >= 0) {
@@ -655,12 +659,9 @@ void ble_tick(void) {
     }
 }
 
+bool ble_has_owner() { return owner_set; }
 ble_state_t ble_get_state(void) {
     return state;
-}
-
-const char* ble_get_device_name(void) {
-    return DEVICE_NAME;
 }
 
 const char* ble_get_mac_address(void) {
@@ -732,49 +733,13 @@ bool ble_has_data(void) {
 const char* ble_get_data(void) {
     portENTER_CRITICAL(&rx_lock);
     memcpy(parse_buf, rx_buf, sizeof(parse_buf));
+#ifdef MINI_WIFI
+    setup_at_parse = setup_at_rx;
+    memset(rx_buf, 0, sizeof(rx_buf));
+#endif
     data_ready = false;
     portEXIT_CRITICAL(&rx_lock);
     return parse_buf;
-}
-
-// Acks go out like the events (tx_send_event, below): a bare notify()
-// reads TX when NimBLE sends, so a later event could go out twice.
-static void tx_send_event(void);
-
-void ble_send_ack(void) {
-    if (state == BLE_STATE_CONNECTED && tx_char) {
-        tx_char->setValue("{\"ack\":true}");
-        tx_send_event();
-    }
-}
-
-void ble_send_ack_aux(void) {
-    if (state == BLE_STATE_CONNECTED && tx_char) {
-        tx_char->setValue("{\"aux\":true}");
-        tx_send_event();
-    }
-}
-
-void ble_send_nack(void) {
-    if (state == BLE_STATE_CONNECTED && tx_char) {
-        tx_char->setValue("{\"err\":true}");
-        tx_send_event();
-    }
-}
-
-// The TX value just set, to each subscriber with its own bytes, so an ack
-// set later in the same loop pass can't replace an event before it's sent.
-static void tx_send_event(void) {
-    const NimBLEAttValue v = tx_char->getValue();
-    tx_subscribers.send(tx_char, v.data(), v.size());
-}
-
-void ble_send_dismiss(void) {
-    if (state == BLE_STATE_CONNECTED && tx_char) {
-        tx_char->setValue("{\"dismiss\":true}");
-        tx_send_event();
-        Serial.println("BLE: alert dismissed on the device");
-    }
 }
 
 void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn) {
@@ -788,16 +753,9 @@ bool ble_send_json(const char* json) {
     tx_char->setValue(json);
     const NimBLEAttValue v = tx_char->getValue();
     const bool sent = tx_subscribers.send_owner(tx_char, v.data(), v.size());
-    Serial.printf("BLE: %s %s\n", sent ? "sent" : "no owner for", json);
+    if (!strstr(json, "\"wifi\":"))
+        Serial.printf("BLE: %s %s\n", sent ? "sent" : "no owner for", json);
     return sent;
-}
-
-void ble_send_next_account(void) {
-    if (state == BLE_STATE_CONNECTED && tx_char) {
-        tx_char->setValue("{\"next\":true}");
-        tx_send_event();
-        Serial.println("BLE: next account asked for");
-    }
 }
 
 void ble_set_battery_level(int pct) {
@@ -807,29 +765,14 @@ void ble_set_battery_level(int pct) {
 }
 
 void ble_request_refresh(void) {
+    if (active_link() >= 2) {
+        link_send_json("{\"refresh\":true}");
+        return;
+    }
     if (state == BLE_STATE_CONNECTED && req_char) {
         uint8_t v = 0x01;
         req_char->setValue(&v, 1);
         req_char->notify();
         Serial.println("BLE: refresh requested");
     }
-}
-
-void ble_keyboard_report(const uint8_t report[8]) {
-    if (state != BLE_STATE_CONNECTED || !input_kbd) return;
-    input_kbd->setValue(report, 8);
-    memcpy(kbd_retry, report, sizeof(kbd_retry));
-    kbd_retry_due = !kbd_subscribers.send(input_kbd, report, 8);
-}
-
-void ble_consumer_press(uint16_t usage) {
-    if (state != BLE_STATE_CONNECTED || !input_consumer) return;
-    uint8_t report[2] = {(uint8_t)(usage & 0xFF), (uint8_t)(usage >> 8)};
-    input_consumer->setValue(report, sizeof(report));
-    memcpy(consumer_retry, report, sizeof(consumer_retry));
-    consumer_retry_due = !consumer_subscribers.send(input_consumer, report, sizeof(report));
-}
-
-void ble_consumer_release(void) {
-    ble_consumer_press(0);
 }

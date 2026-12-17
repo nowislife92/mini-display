@@ -77,7 +77,7 @@ python3 -m unittest discover -s tools/ci/tests        # release/manifest scripts
 ```
 
 One test: `pio test -d firmware -e native -f test_layout` (a `firmware/test/`
-folder name), `(cd desktop && cargo test -p clawdmeter-core <name>)`. The
+folder name), `(cd desktop && cargo test -p mini-display-core <name>)`. The
 `native` env compiles only the Arduino-free sources listed in its
 `build_src_filter`; add a new pure source file there before testing it.
 
@@ -138,7 +138,7 @@ The app writes one complete JSON object per write to RX
   ota otav`, `ota` the update slot's bytes, 0 = USB only) and OTA (`…-0006`,
   binary frames, the owner only); replies go on TX with a first byte ≥ 0x80.
   `docs/protocol.md` "Firmware updates", `firmware/src/ota*.cpp`,
-  `clawdmeter-ble`'s `ota.rs`. Nothing is written until someone taps the
+  `mini-display-ble`'s `ota.rs`. Nothing is written until someone taps the
   board or double-presses a button (CONFIRM, 30 s, `OtaGate`: one
   connection's question, a 1 s settle, a 30 s pause after an unanswered one;
   pairing alone isn't trusted to install code). A new image stays pending until the owner reconnects and a
@@ -150,7 +150,7 @@ The app writes one complete JSON object per write to RX
   nobody clears expire in the app after 2 minutes (a test alert after 30 s);
   if the device still shows one, the app sends `x`.
 
-Adding or renaming a key means changing both sides: `clawdmeter-core`'s
+Adding or renaming a key means changing both sides: `mini-display-core`'s
 `keys_match_firmware_parser` test cross-checks the app's keys against
 `doc["…"]` in `firmware/src/*.cpp`.
 

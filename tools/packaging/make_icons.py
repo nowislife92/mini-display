@@ -1,36 +1,16 @@
 #!/usr/bin/env python3
-"""Render the app icons from the official idle Clawd.
+"""Rasterize the Mini Display A2 geometry and verify committed package icons."""
+from functools import lru_cache
+from math import hypot
 
-Reads the same cells the desktop app draws (frame 0 of `waving` in
-firmware/src/splash_animations.h, body rows only; see
-desktop/crates/clawdmeter-app/build.rs) and writes, into tools/packaging/icons/:
-
-  clawdmeter-<N>.png   hicolor sizes (Linux .deb / AppImage / Nix)
-  clawdmeter.ico       Windows installer + Start Menu shortcut
-  clawdmeter.icns      macOS app bundle
-
-Whole cells, no smoothing. 16 px is point-sampled like the tray icon. Only
-the standard library, so it runs on every release runner. The outputs are
-committed; rerun this when the art changes:
-
-  python3 tools/packaging/make_icons.py
-  python3 tools/packaging/make_icons.py --check   # release.yml: pixels match the art
-"""
-
-import re
 import struct
 import sys
 import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HEADER = ROOT / "firmware/src/splash_animations.h"
 OUT = Path(__file__).resolve().parent / "icons"
-
-# Keep in sync with build.rs: the idle body on the 55x37 art stage.
-BODY_L, BODY_T, BODY_W, BODY_H = 15, 21, 24, 16
-ANIM = "waving"
-EYE_INK = 0x141413
+SOURCE = ROOT / "assets/logo"
 
 PNG_SIZES = [16, 24, 32, 48, 64, 128, 256, 512]
 ICO_SIZES = [16, 24, 32, 48, 64, 256]
@@ -42,63 +22,27 @@ ICNS_TYPES = [
 ]
 
 
-def rgb565_to_888(v):
-    r, g, b = (v >> 11) & 0x1F, (v >> 5) & 0x3F, v & 0x1F
-    return (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2))
-
-
-def array_after(src, marker):
-    start = src.index(marker)
-    body = src[src.index("{", start) + 1 : src.index("}", start)]
-    return [int(s, 0) for s in (t.strip() for t in body.split(",")) if s]
-
-
-def idle_body():
-    """Rows of 0xRRGGBB, or None for transparent cells."""
-    src = HEADER.read_text()
-    row = re.search(r'\{"%s",\s*"[^"]*",\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),' % ANIM, src)
-    w, _h, ox, oy = map(int, row.groups())
-    palette = array_after(src, f"splash_{ANIM}_palette[")
-    frames = array_after(src, f"splash_{ANIM}_frames[")
-    rows = []
-    for r in range(BODY_H):
-        line = []
-        for c in range(BODY_W):
-            i = frames[(BODY_T - oy + r) * w + (BODY_L - ox + c)]
-            if i == 0:
-                line.append(None)
-            elif palette[i] == 0:
-                line.append(EYE_INK)  # the converter's eyes are pure black
+@lru_cache(None)
+def render(tray, size):
+    # Analytic coverage along the edges of the two rounded rectangles and dot.
+    scale = (72 if tray else 100) / size
+    origin = 14 if tray else 0
+    px = bytearray()
+    def cover(distance):
+        return min(1, max(0, 0.5 - distance / scale))
+    for y in range(size):
+        for x in range(size):
+            u, v = origin + (x + .5)*scale, origin + (y + .5)*scale
+            a,b = abs(u-50), abs(v-50)
+            d = hypot(u-69,v-31)
+            edge = hypot(max(a-11,0),max(b-11,0))-11
+            ink = max(cover(abs(edge)-3.5)*cover(13.5-d),cover(d-8.5))
+            if tray:
+                px.extend((0,0,0,round(255*ink)))
             else:
-                line.append(rgb565_to_888(palette[i]))
-        rows.append(line)
-    return rows
-
-
-def render(body, size):
-    """size x size RGBA bytes, body centred at whole cells."""
-    if size < BODY_W:
-        # Point-sample to `size` columns, as the 16 px tray icon does.
-        cols = size
-        rows_n = (BODY_H * size + BODY_W - 1) // BODY_W
-        cell = lambda x, y: body[y * BODY_W // size][x * BODY_W // size]
-        k = 1
-    else:
-        k = size // BODY_W
-        cols, rows_n = BODY_W, BODY_H
-        cell = lambda x, y: body[y][x]
-    x0 = (size - cols * k) // 2
-    y0 = (size - rows_n * k) // 2
-    px = bytearray(size * size * 4)
-    for y in range(rows_n):
-        for x in range(cols):
-            rgb = cell(x, y)
-            if rgb is None:
-                continue
-            pixel = bytes(((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 0xFF))
-            for dy in range(k):
-                i = ((y0 + y * k + dy) * size + x0 + x * k) * 4
-                px[i : i + 4 * k] = pixel * k
+                tile = cover(hypot(max(a-27,0),max(b-27,0))-23)
+                white = round(17+227*ink)
+                px.extend((white,white,round(17+225*ink),round(255*tile)))
     return bytes(px)
 
 
@@ -175,14 +119,14 @@ def check(body):
     if len(embedded(OUT / "clawdmeter.ico")) != len(ICO_SIZES) or len(embedded(OUT / "clawdmeter.icns")) != len(ICNS_TYPES):
         stale.append("entry count")
     if stale:
-        print("icons differ from the firmware art, rerun tools/packaging/make_icons.py: " + ", ".join(stale))
+        print("icons differ from the A2 geometry, rerun tools/packaging/make_icons.py: " + ", ".join(stale))
         return 1
-    print(f"icons match the firmware art ({len(files)} images)")
+    print(f"icons match the A2 geometry ({len(files)} images)")
     return 0
 
 
 def main():
-    body = idle_body()
+    body = False
     if sys.argv[1:] == ["--check"]:
         return check(body)
     pngs = {}
@@ -192,6 +136,10 @@ def main():
             pngs[size] = png(size, render(body, size))
         return pngs[size]
 
+    SOURCE.mkdir(parents=True, exist_ok=True)
+    (SOURCE / "mini-display.png").write_bytes(get(1024))
+    for size, suffix in [(18, ""), (36, "@2x")]:
+        (SOURCE / f"tray{suffix}.png").write_bytes(png(size, render(True, size)))
     OUT.mkdir(parents=True, exist_ok=True)
     for size in PNG_SIZES:
         (OUT / f"clawdmeter-{size}.png").write_bytes(get(size))

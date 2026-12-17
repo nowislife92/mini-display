@@ -1,0 +1,154 @@
+<!doctype html>
+<html data-theme="dark"><head><meta charset="utf-8"><title>Mini Display · connection status</title>
+<style>
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+[data-theme=dark]{--desk:#0b0b0c;--side:#151516;--page:#1b1b1d;--card:#222225;--card2:#28282b;--line:#2f2f33;--line2:#3a3a3f;--text:#f3f3f4;--dim:#a1a1a7;--mute:#76767c;--ctl:#2c2c30;--ctlon:#f3f3f4;--ctlonink:#111;--warn:#e9a84c;--bad:#ef7766;--ok:#8fc26f;--panel:rgba(30,30,33,.96)}
+[data-theme=light]{--desk:#e7e7ea;--side:#f1f1f3;--page:#fbfbfc;--card:#fff;--card2:#f6f6f7;--line:#e6e6e9;--line2:#d9d9de;--text:#141416;--dim:#5f5f66;--mute:#8a8a90;--ctl:#ececef;--ctlon:#141416;--ctlonink:#fff;--warn:#a5650e;--bad:#c23c2c;--ok:#3f7a25;--panel:rgba(250,250,251,.97)}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--desk);color:var(--text);font:14px/1.4 var(--font);-webkit-font-smoothing:antialiased}
+body{padding:28px 40px 60px}
+.top h1{font-size:20px;font-weight:680}
+.top p{color:var(--dim);font-size:13px;max-width:760px;margin-top:4px;line-height:1.5}
+.bar{display:flex;gap:18px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.tabs{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:3px;gap:2px}
+.tabs button{border:0;background:none;color:var(--dim);font:500 13px var(--font);padding:6px 12px;border-radius:7px;cursor:pointer}
+.tabs button.on{background:var(--ctlon);color:var(--ctlonink)}
+.stage{display:grid;grid-template-columns:680px 330px;gap:28px;margin-top:22px;align-items:start}
+.win{background:var(--page);border-radius:12px;box-shadow:0 0 0 1px var(--line2),0 24px 60px rgba(0,0,0,.35);padding:26px 32px 30px}
+.head{display:flex;align-items:center;gap:14px}
+.tile{width:44px;height:44px;border-radius:11px;background:var(--ctl);display:flex;align-items:center;justify-content:center}
+h2{font-size:22px;font-weight:680}
+.sub{color:var(--dim);font-size:13px;margin-top:2px;display:flex;align-items:center;gap:7px}
+h3{font-size:13px;font-weight:650;color:var(--dim);margin:24px 0 9px 2px}
+.group{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.r{display:flex;align-items:center;gap:14px;padding:10px 16px;min-height:60px;border-top:1px solid var(--line)}
+.r:first-child{border-top:0}
+.ic{width:30px;height:30px;border-radius:8px;background:var(--ctl);display:flex;align-items:center;justify-content:center;flex:none;color:var(--dim)}
+.r .t{flex:1;min-width:0}
+.r .l{font-size:13.5px;font-weight:550;display:flex;align-items:center;gap:8px}
+.r .d{font-size:12.5px;color:var(--dim);margin-top:2px}
+.state{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;white-space:nowrap;min-width:150px;justify-content:flex-end}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.s-ok{color:var(--ok)}.s-ok .dot{background:var(--ok)}
+.s-wait{color:var(--dim)}.s-wait .dot{border:2px solid var(--dim);border-right-color:transparent;animation:spin 1s linear infinite;width:10px;height:10px}
+.s-warn{color:var(--warn)}.s-warn .dot{background:var(--warn)}
+.s-off{color:var(--mute)}.s-off .dot{border:1.5px solid var(--mute)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.chip{height:20px;padding:0 8px;border-radius:10px;font-size:11.5px;font-weight:650;display:inline-flex;align-items:center;background:var(--ctlon);color:var(--ctlonink)}
+.btn{height:28px;padding:0 13px;border-radius:8px;background:var(--ctl);color:var(--text);font:550 12.5px var(--font);border:0;cursor:pointer;white-space:nowrap}
+.summary{display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px;margin-top:20px}
+.summary b{font-size:15px;font-weight:650}
+.summary .d{font-size:12.5px;color:var(--dim);margin-top:1px}
+.big{width:12px;height:12px}
+.foot{font-size:12px;color:var(--mute);margin:10px 2px 0;line-height:1.5}
+.panel{background:var(--panel);border:1px solid var(--line2);border-radius:12px;padding:12px 12px 10px;box-shadow:0 18px 50px rgba(0,0,0,.4)}
+.ph{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650;padding:2px 4px 10px;border-bottom:1px solid var(--line)}
+.ph .sp{flex:1}.ph .st{font-size:12px;font-weight:550;display:flex;gap:6px;align-items:center}
+.pl{font-size:12px;color:var(--dim);padding:10px 4px 2px;line-height:1.7}
+.pl div{display:flex;align-items:center;gap:8px}
+.cap{font-size:12px;color:var(--mute);margin:8px 2px 0;line-height:1.5}
+.note{color:var(--dim);font-size:13px;margin-top:26px;max-width:1040px;line-height:1.55}
+.note b{color:var(--text)}
+.note li{margin:3px 0 3px 18px}
+</style></head><body>
+<div class="top">
+  <h1>Connection status: every link shows its own state</h1>
+  <p>Three ways to reach the board: the USB cable, Wi-Fi and Bluetooth. Each row says whether it's connected right now; the one carrying your usage says <b>In use</b>. The summary line at the top says the same thing in one sentence. Click through the situations.</p>
+  <div class="bar">
+    <div class="tabs" id="sc"></div>
+    <div class="tabs" id="th"><button class="on" data-t="dark">Dark</button><button data-t="light">Light</button></div>
+  </div>
+</div>
+<div class="stage">
+  <div class="win">
+    <div class="head">
+      <div class="tile"><svg width="24" height="24" viewBox="0 0 100 100"><rect x="21" y="21" width="58" height="58" rx="18" fill="none" stroke="currentColor" stroke-width="9"/><circle cx="72" cy="28" r="16" fill="var(--ctl)"/><circle cx="72" cy="28" r="9" fill="currentColor"/></svg></div>
+      <div><h2>Board</h2><div class="sub" id="sub"></div></div>
+    </div>
+    <div class="summary" id="sum"></div>
+    <h3>Connection</h3>
+    <div class="group" id="rows"></div>
+    <div class="foot" id="foot"></div>
+  </div>
+  <div>
+    <div class="panel">
+      <div class="ph"><svg width="14" height="14" viewBox="0 0 100 100"><rect x="21" y="21" width="58" height="58" rx="18" fill="none" stroke="currentColor" stroke-width="10"/><circle cx="72" cy="28" r="10" fill="currentColor"/></svg>Mini Display<span class="sp"></span><span class="st" id="pst"></span></div>
+      <div class="pl" id="pl"></div>
+    </div>
+    <div class="cap">The menu panel's header says the same: the path in use, or why there isn't one. The three lines under it list all three links, smaller.</div>
+  </div>
+</div>
+<div class="note">
+  <b>Rules</b>
+  <ul>
+    <li><b>Connected</b> means the board answered on that link in the last 20 s, not just that it's set up. Wi-Fi counts only after the board accepts the encrypted session.</li>
+    <li><b>In use</b>: Wi-Fi when it's set up and healthy, otherwise the cable when it's plugged into this Mac, otherwise Bluetooth. If the link in use drops, the next one takes over within a few seconds and the chip moves.</li>
+    <li><b>The cable carries usage too</b> (new): plugged into this Mac, it's the fastest and steadiest link. A plain charger isn't this Mac, so that shows as "Not plugged into this Mac".</li>
+    <li>Problems are amber with one plain sentence and one button. Nothing shows red unless all three are down while the Mac is awake.</li>
+  </ul>
+</div>
+<script>
+const I={
+usb:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v14M8 7l4-4 4 4M6 12v2a2 2 0 0 0 2 2h4M18 10v3a2 2 0 0 1-2 2h-4"/><circle cx="12" cy="19.5" r="1.8"/></svg>',
+wifi:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.3" r="1.2" fill="currentColor"/></svg>',
+bt:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></svg>'};
+const S={
+ wifi:{name:'On Wi-Fi',
+  sum:['ok','Sending usage over Wi-Fi','Last update 3 s ago · Bluetooth is ready if Wi-Fi drops'],
+  rows:[['usb','USB cable','Not plugged into this Mac','off','Not connected'],
+        ['wifi','Wi-Fi','Home network · strong signal','ok','Connected',1,'Change network…'],
+        ['bt','Bluetooth','Paired with this Mac','ok','Connected',0]],
+  panel:['ok','Wi-Fi']},
+ usb:{name:'Plugged into the Mac',
+  sum:['ok','Sending usage over the USB cable','Last update 1 s ago · Wi-Fi and Bluetooth are ready too'],
+  rows:[['usb','USB cable','Plugged into this Mac · charging','ok','Connected',1],
+        ['wifi','Wi-Fi','Home network · strong signal','ok','Connected',0,'Change network…'],
+        ['bt','Bluetooth','Paired with this Mac','ok','Connected',0]],
+  panel:['ok','USB cable']},
+ trouble:{name:'Wi-Fi trouble',
+  sum:['warn','Sending usage over Bluetooth','Wi-Fi is set up, but the app can\'t reach the board on it'],
+  rows:[['usb','USB cable','Not plugged into this Mac','off','Not connected'],
+        ['wifi','Wi-Fi','The board joined Home network, but isn\'t answering the app','warn','Can\'t reach',0,'Try again'],
+        ['bt','Bluetooth','Paired with this Mac','ok','Connected',1]],
+  panel:['warn','Bluetooth · Wi-Fi can\'t reach']},
+ joining:{name:'Connecting',
+  sum:['wait','Connecting to the board…','Trying Wi-Fi and Bluetooth'],
+  rows:[['usb','USB cable','Not plugged into this Mac','off','Not connected'],
+        ['wifi','Wi-Fi','Home network','wait','Connecting…',0,'Change network…'],
+        ['bt','Bluetooth','Paired with this Mac','wait','Connecting…']],
+  panel:['wait','Connecting…']},
+ nowifi:{name:'Wi-Fi not set up',
+  sum:['ok','Sending usage over Bluetooth','Set up Wi-Fi so the board works anywhere in your home'],
+  rows:[['usb','USB cable','Not plugged into this Mac','off','Not connected'],
+        ['wifi','Wi-Fi','Not set up','off','Not set up',0,'Set up Wi-Fi…'],
+        ['bt','Bluetooth','Paired with this Mac','ok','Connected',1]],
+  panel:['ok','Bluetooth']},
+ none:{name:'Nothing connected',
+  sum:['bad','Not connected to the board','Is it on and near this Mac? It shows the time until it hears from the app'],
+  rows:[['usb','USB cable','Not plugged into this Mac','off','Not connected'],
+        ['wifi','Wi-Fi','Home network · not answering','off','Not connected',0,'Try again'],
+        ['bt','Bluetooth','Paired · not in range','off','Not connected']],
+  panel:['bad','Not connected']}
+};
+const cls={ok:'s-ok',wait:'s-wait',warn:'s-warn',off:'s-off',bad:'s-warn'};
+function render(k){
+  const s=S[k];
+  const [st,title,detail]=s.sum;
+  const col=st==='ok'?'var(--ok)':st==='warn'?'var(--warn)':st==='bad'?'var(--bad)':'var(--dim)';
+  document.getElementById('sum').innerHTML=`<span class="dot big" style="background:${st==='wait'?'none':col};${st==='wait'?'border:2px solid var(--dim);border-right-color:transparent;animation:spin 1s linear infinite':''}"></span><div><b>${title}</b><div class="d">${detail}</div></div>`;
+  const inuse=s.rows.find(r=>r[5]);
+  document.getElementById('sub').innerHTML=(inuse?`Connected over ${inuse[1]==='USB cable'?'USB cable':inuse[1]}`:st==='wait'?'Connecting…':'Not connected')+' · AMOLED 2.16 · mini-2.9.2';
+  document.getElementById('rows').innerHTML=s.rows.map(([ic,l,d,c,txt,use,btn])=>
+    `<div class="r"><div class="ic">${I[ic]}</div><div class="t"><div class="l">${l}${use?'<span class="chip">In use</span>':''}</div><div class="d">${d}</div></div>${btn?`<button class="btn">${btn}</button>`:''}<div class="state ${cls[c]}"><span class="dot"></span>${txt}</div></div>`).join('');
+  document.getElementById('foot').textContent='The app uses Wi-Fi when it\'s healthy, then the cable when it\'s plugged into this Mac, then Bluetooth.';
+  const [pst,pt]=s.panel;
+  document.getElementById('pst').innerHTML=`<span class="dot" style="background:${pst==='ok'?'var(--ok)':pst==='warn'?'var(--warn)':pst==='bad'?'var(--bad)':'var(--dim)'}"></span><span style="color:var(--dim)">${pt}</span>`;
+  document.getElementById('pl').innerHTML=s.rows.map(([ic,l,d,c,txt,use])=>`<div><span style="display:inline-flex;width:16px;color:var(--mute)">${I[ic]}</span>${l}<span style="flex:1"></span><span class="${cls[c]}" style="font-weight:${use?650:500}">${use?'In use':txt}</span></div>`).join('');
+  document.querySelectorAll('#sc button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));
+}
+document.getElementById('sc').innerHTML=Object.entries(S).map(([k,v])=>`<button data-k="${k}">${v.name}</button>`).join('');
+document.getElementById('sc').onclick=e=>{if(e.target.dataset.k)render(e.target.dataset.k)};
+document.getElementById('th').onclick=e=>{const t=e.target.dataset.t;if(!t)return;document.documentElement.dataset.theme=t;document.querySelectorAll('#th button').forEach(b=>b.classList.toggle('on',b===e.target))};
+render('wifi');
+</script>
+</body></html>

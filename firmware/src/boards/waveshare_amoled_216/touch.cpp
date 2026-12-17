@@ -1,5 +1,7 @@
 #include "../../hal/touch_hal.h"
+#include "../../layout.h"
 #include "board.h"
+#include "touch_frame.h"
 #include "../../hal/imu_hal.h"
 #include <Arduino.h>
 #include <Wire.h>
@@ -25,26 +27,14 @@ void touch_hal_init(void) {
         return;
     }
     touch.setMaxCoordinates(LCD_WIDTH, LCD_HEIGHT);
-    touch.setSwapXY(true);
-    touch.setMirrorXY(true, false);
+    configure_touch_frame(touch);
     pinMode(TP_INT, INPUT_PULLUP);
     attachInterrupt(TP_INT, touch_isr, FALLING);
     Serial.println("Touch init OK");
 }
 
-// display.cpp rotates LVGL's strips in software (rotate_strip), but the
-// CST9220 keeps reporting in the panel's unrotated frame. Map the point back
-// through the inverse of rotate_strip so hit-tests line up in every quadrant.
-static void to_display_frame(uint16_t* x, uint16_t* y) {
-    const uint16_t N = LCD_WIDTH - 1;   // square panel
-    const uint16_t tx = *x > N ? N : *x, ty = *y > N ? N : *y;
-    switch (imu_hal_rotation_quadrant()) {
-    case 1: *x = ty;     *y = N - tx; break;   // drawn (x,y) -> (N-y, x)
-    case 2: *x = N - tx; *y = N - ty; break;   // drawn (x,y) -> (N-x, N-y)
-    case 3: *x = N - ty; *y = tx;     break;   // drawn (x,y) -> (y, N-x)
-    default: break;
-    }
-}
+// Use the rotation of the frame that is actually on the glass.
+extern uint8_t displayed_rotation();
 
 void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     if (touch_data_ready) {
@@ -60,6 +50,6 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     }
     *x = touch_x;
     *y = touch_y;
-    to_display_frame(x, y);
-    *pressed = touch_pressed;
+    glass_to_screen(x,y,displayed_rotation());
+    *pressed = touch_pressed && *x < LCD_WIDTH && *y < LCD_HEIGHT;
 }

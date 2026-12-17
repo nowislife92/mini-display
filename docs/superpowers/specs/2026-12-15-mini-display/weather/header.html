@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Clock and weather, separated</title><style>
+@font-face{font-family:Styrene;src:url(StyreneB-Regular.otf)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#121212;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 60px}
+h1{font-size:26px;color:#fff;font-weight:600}p.lead{color:#9a9a9a;max-width:980px;margin-top:6px}
+h2{font-size:17px;color:#fff;margin:34px 0 4px;font-weight:600}
+.row{display:flex;gap:30px;align-items:flex-start;margin-top:14px}
+.scr{width:480px;height:150px;border-radius:40px 40px 0 0;background:#000;position:relative;overflow:hidden;font-family:Styrene;color:#EEECE7;box-shadow:0 0 0 14px #e9e9e6}
+.small{transform:scale(.44);transform-origin:top left;margin-bottom:-84px;box-shadow:0 0 0 30px #e9e9e6}
+.a{position:absolute}.dim{color:#8F8D88}
+.clawd{width:50px;height:33px;background:url(Clawd-Still.png) no-repeat;background-size:115.5px auto;background-position:-30.8px -44.3px;image-rendering:pixelated}
+.cap{color:#aaa;max-width:420px;margin-top:26px}.cap b{color:#fff}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+</style></head><body>
+<h1>Clock and weather, clearly separate</h1>
+<p class="lead">Today the weather sits right against "PM", so it reads as part of the time. Three ways to set it apart without crowding Clawd or the desk status. Each is shown at full size and at about the size you see from your chair.</p>
+<div id="o"></div>
+<script>
+const cloud=(c,s=24)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"><path d="M7 18.5h10.2a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.2 11a3.75 3.75 0 0 0 .8 7.5z"/></svg>`;
+const base=(w,clawdX=262)=>`<div class="a" style="left:32px;top:12px;font-size:44px;line-height:1.2">1:48<span class="dim" style="font-size:18px;margin-left:6px">PM</span></div>${w}<div class="a clawd" style="left:${clawdX}px;top:24px"></div><div class="a" style="right:26px;top:22px;height:38px;display:flex;align-items:center;gap:10px;font-size:24px"><span style="width:14px;height:14px;border-radius:7px;background:#9FBF7A"></span>Here</div><div class="a" style="left:20px;right:20px;top:76px;height:1px;background:#1E1E1E"></div><div class="a" style="left:34px;top:92px;font-size:24px;color:#D8D6D0">Personal</div><div class="a" style="left:254px;top:92px;font-size:24px;color:#D8D6D0">Codex</div>`;
+const O=[
+['Today','',base(`<div class="a" style="left:150px;top:24px;height:34px;display:flex;align-items:center;gap:6px;font-size:22px;color:#8F8D88">${cloud('#A8A6A0',22)}41°</div>`),'For comparison: the weather touches "PM".'],
+['W1','A thin divider (Recommended)',base(`<div class="a" style="left:179px;top:26px;width:1px;height:30px;background:#3A3A38"></div><div class="a" style="left:195px;top:24px;height:34px;display:flex;align-items:center;gap:6px;font-size:20px;color:#A8A6A0">${cloud('#A8A6A0',20)}41°</div>`,288),'<b>A short vertical hairline</b> between the time and the weather, about 18 px from the time and 16 px from the weather; Clawd sits centred in the space between, and even "Phone" fits. The weather stays grey, so the time is still the hero.'],
+['W2','A soft chip',base(`<div class="a" style="left:181px;top:24px;height:34px;padding:0 10px 0 8px;border-radius:17px;background:#1A1A19;display:flex;align-items:center;gap:6px;font-size:19px;color:#B4B2AC">${cloud('#B4B2AC',19)}41°</div>`,288),'<b>The weather in its own soft dark chip</b>, so it reads as a separate little widget. The most clearly separate, and it hints that you can tap it for the forecast.'],
+['W3','More space, smaller',base(`<div class="a" style="left:189px;top:28px;height:28px;display:flex;align-items:center;gap:6px;font-size:19px;color:#8F8D88">${cloud('#8F8D88',19)}41°</div>`,284),'<b>Just more room</b> (about 28 px from "PM") and a slightly smaller, dimmer reading. The quietest option.'],
+];
+document.getElementById('o').innerHTML=O.map(([k,t,html,c])=>`<h2>${k=='Today'?'Today':`<span class="tag">${k}</span>${t}`}</h2><div class="row"><div><div class="scr">${html}</div><div class="cap">${c}</div></div><div><div class="scr small">${html}</div></div></div>`).join('');
+</script></body></html>

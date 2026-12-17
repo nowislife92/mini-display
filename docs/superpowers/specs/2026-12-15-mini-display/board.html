@@ -1,0 +1,197 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Mini Display · board mockups</title>
+<style>
+@font-face{font-family:Styrene;src:url(../../../../assets/StyreneB-Regular.otf)}
+:root{--bg:#000;--text:#EEECE7;--dim:#8F8D88;--faint:#55544F;--track:#1C1C1B;--orange:#D97757;--amber:#E0A458;--red:#E07060;--line:#1E1E1E}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#121212;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 80px}
+h1{font-size:26px;font-weight:600;color:#fff;margin-bottom:4px}
+h2{font-size:18px;font-weight:600;color:#fff;margin:48px 0 4px}
+p.lead{color:#9a9a9a;max-width:900px;margin-bottom:8px}
+.grid{display:flex;flex-wrap:wrap;gap:36px;margin-top:20px}
+.cell{width:508px}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEECE7;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+.cap{margin-top:12px;color:#bbb}
+.cap b{color:#fff}
+.cap ul{margin:6px 0 0 18px;color:#999}
+.dev{width:508px;height:508px;padding:14px;background:#262626;border-radius:56px;box-shadow:0 0 0 1px #333}
+.scr{width:480px;height:480px;background:var(--bg);border-radius:42px;position:relative;overflow:hidden;font-family:Styrene;color:var(--text)}
+.abs{position:absolute}
+.clawd{--s:.042;width:calc(1192px*var(--s));height:calc(796px*var(--s));background:url(Clawd-Still.png) no-repeat;background-size:calc(2750px*var(--s)) auto;background-position:calc(-733px*var(--s)) calc(-1054px*var(--s));image-rendering:pixelated}
+svg.i{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* header */
+.time{left:34px;top:14px;font-size:44px;letter-spacing:-.5px;color:var(--text)}
+.time small{font-size:18px;color:var(--dim);margin-left:6px;letter-spacing:.5px}
+.link{color:var(--faint)}
+.pill{right:34px;top:24px;height:32px;padding:0 14px;border-radius:16px;border:1.5px solid #4a4a48;color:#BDBBB5;font-size:16px;letter-spacing:1.5px;display:flex;align-items:center}
+.pill.away{border-color:#5a3b33;color:#D79A86}
+/* rows */
+.row{left:34px;right:34px;height:84px}
+.l1{display:flex;align-items:baseline;justify-content:space-between}
+.name{font-size:28px;display:flex;align-items:baseline;gap:8px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--orange);display:inline-block;transform:translateY(-4px)}
+.pct{font-size:36px;letter-spacing:-.5px}
+.pct small{font-size:18px;color:var(--dim);margin-left:4px;letter-spacing:0}
+.l2{display:flex;justify-content:space-between;font-size:18px;color:var(--dim);margin-top:2px}
+.amber{color:var(--amber)}.red{color:var(--red)}.white{color:var(--text)}
+.bar{height:8px;border-radius:4px;background:var(--track);margin-top:9px;position:relative}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--orange)}
+.bar i.gone{background:#3a2420}
+.bar b{position:absolute;top:-3px;width:2px;height:14px;background:#EEECE7;border-radius:1px}
+/* tiles */
+.tiles{left:22px;top:78px;width:436px;height:384px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
+.tile{padding:14px 14px 10px 14px;position:relative}
+.tile:nth-child(1),.tile:nth-child(2){border-bottom:1px solid var(--line)}
+.tile:nth-child(odd){border-right:1px solid var(--line)}
+.tile .tn{font-size:20px;color:#CFCDC8;display:flex;align-items:center;gap:7px}
+.tile .tp{font-size:48px;letter-spacing:-1px;margin-top:6px;line-height:1.05}
+.tile .tp small{font-size:18px;color:var(--dim);letter-spacing:0;margin-left:4px}
+.tile .bar{height:6px;margin-top:10px}
+.tile .tm{font-size:16px;color:var(--dim);margin-top:10px;line-height:1.35}
+/* states */
+.scrim{inset:0;background:rgba(0,0,0,.62)}
+.toast{left:50%;transform:translateX(-50%);background:#000;border:1px solid #333;border-radius:22px}
+.steps{display:flex;gap:6px}
+.steps i{width:26px;height:10px;border-radius:5px;background:#2A2A29}
+.steps i.on{background:#EEECE7}
+.opt{font-size:44px;display:flex;align-items:center;gap:16px;height:72px;color:#4A4946}
+.opt.sel{color:var(--text)}
+.opt .od{width:12px;height:12px;border-radius:50%;background:transparent}
+.opt.sel .od{background:var(--orange)}
+.capline{font-size:16px;letter-spacing:2.5px;color:var(--dim)}
+</style></head>
+<body>
+<h1>Mini Display · the board, dark only</h1>
+<p class="lead">Drawn at the board's real size (480 × 480, rounded corners) in its own font and sizes. Black background everywhere, since black pixels are off on AMOLED. Data is from this morning's screen.</p>
+
+<h2>1 · Home with four accounts</h2>
+<p class="lead">Each version shows the three things you named: when it resets, when it runs out, and the percentage.</p>
+<div class="grid">
+  <div class="cell"><div class="dev"><div class="scr" id="h1"></div></div>
+    <div class="cap"><span class="tag">H1</span><b>Rows, % used</b>: today's layout, cleaned up.
+      <ul><li>Big % is how much is used. Under it: "Resets" on the left; "Out in" or "Limit reached" on the right.</li><li>Clawd sits between the time and the pill and never walks over it.</li><li>The Wi-Fi mark after AM shows how the Mac is connected.</li></ul></div></div>
+  <div class="cell"><div class="dev"><div class="scr" id="h2"></div></div>
+    <div class="cap"><span class="tag">H2</span><b>Rows, % left</b>: the number is what's left, and the bar empties as you use it.
+      <ul><li>An account at its limit shows "0% left" and <b>"Back in 3d 18h"</b> in white, since that's the time that matters.</li><li>Everything else matches H1.</li></ul></div></div>
+  <div class="cell"><div class="dev"><div class="scr" id="h3"></div></div>
+    <div class="cap"><span class="tag">H3</span><b>Four tiles, % left</b>: a 2 × 2 grid split by thin lines, with no grey boxes.
+      <ul><li>Bigger numbers (48), and each tile gives reset and run-out their own line.</li><li>Names over about 11 characters shrink to fit.</li></ul></div></div>
+</div>
+
+<h2>2 · No connection: just the time</h2>
+<div class="grid">
+  <div class="cell"><div class="dev"><div class="scr" id="n1"></div></div>
+    <div class="cap"><span class="tag">N1</span><b>Time only.</b> When the Mac hasn't been heard from for 2 minutes, the board shows a big clock and the date. A faint line at the bottom says why. Usage returns the moment the Mac reconnects.</div></div>
+  <div class="cell"><div class="dev"><div class="scr" id="n2"></div></div>
+    <div class="cap"><span class="tag">N2</span><b>Time + Clawd.</b> The same, with Clawd resting under the clock so it's clearly still your board.</div></div>
+</div>
+
+<h2>3 · Pop-ups when a setting changes</h2>
+<div class="grid">
+  <div class="cell"><div class="dev"><div class="scr" id="t1"></div></div>
+    <div class="cap"><span class="tag">T1</span><b>Brightness.</b> A black card at the bottom while the home screen dims behind it. One big number and ten steps; it fades after 1.5 s.</div></div>
+  <div class="cell"><div class="dev"><div class="scr" id="t2"></div></div>
+    <div class="cap"><span class="tag">T2</span><b>Any other change</b> (from the app or a button): a pill with a check slides over the time for 2 s. It never covers the account rows.</div></div>
+  <div class="cell"><div class="dev"><div class="scr" id="t3"></div></div>
+    <div class="cap"><span class="tag">T3</span><b>Tap picker.</b> The first knock on the case opens it; each knock after moves down one. The orange line under the choices shrinks and saves when it runs out (3 s).</div></div>
+</div>
+
+<h2>4 · Wi-Fi on the board</h2>
+<div class="grid">
+  <div class="cell"><div class="dev"><div class="scr" id="w1"></div></div>
+    <div class="cap"><span class="tag">W1</span><b>Joining.</b> Shown once after you send the network from the app. After that the board joins on its own at every power-up, so it can sit on any USB charger in the house.</div></div>
+  <div class="cell"><div class="dev"><div class="scr" id="w2"></div></div>
+    <div class="cap"><span class="tag">W2</span><b>Link marks</b> beside the time: Wi-Fi, Bluetooth (the backup), or a crossed-out link before the board falls back to the clock.</div></div>
+</div>
+
+<h2>5 · Waiting chats, bigger text</h2>
+<p class="lead">The same whole-screen chat views as today, with larger text: the chat name is 48 on its own (wraps to two lines) and 44 in a list. The list shows three chats instead of four, so each line is bigger.</p>
+<div class="grid">
+  <div class="cell"><div class="dev"><div class="scr" id="c1"></div></div>
+    <div class="cap"><span class="tag">C1</span><b>One chat.</b> Who's asking goes from 24 to 28; the chat name stays 48 and wraps to a second line before it shrinks.</div></div>
+  <div class="cell"><div class="dev"><div class="scr" id="c2"></div></div>
+    <div class="cap"><span class="tag">C2</span><b>Several.</b> Three rows (was four). All rows share one size: the largest (44, then 36, never below 28) that fits every name on screen. Who's asking stays 24. "+N more" underneath.</div></div>
+</div>
+
+<script>
+const I={
+ wifi:'<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.86a10 10 0 0 1 14 0"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/>',
+ bt:'<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
+ off:'<path d="M12 20h.01"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2.01-1.53"/><path d="M2 8.82a15 15 0 0 1 4.18-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="m2 2 20 20"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+ check:'<path d="M20 6 9 17l-5-5"/>'};
+const svg=(n,s=18,c='')=>`<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" style="${c}">${I[n]}</svg>`;
+const A=[
+ {n:'Personal',u:92,r:'1d 0h',o:'Out in 12h',use:1,pace:85},
+ {n:'Side project',u:100,r:'3d 18h',lim:1,pace:46},
+ {n:'Client',u:100,r:'2d 17h',lim:1,pace:61},
+ {n:'Codex',u:4,r:'6d 9h',pace:8}];
+function header(link='wifi',pill='AWAY'){
+ return `<div class="abs time">10:15<small>AM</small><span class="link" style="margin-left:10px;vertical-align:2px">${svg(link,18)}</span></div>
+ <div class="abs clawd" style="left:262px;top:22px"></div>
+ <div class="abs pill away">${pill}</div>`}
+function rows(left){
+ return A.map((a,k)=>{
+  const top=78+k*99;
+  const pct=left?`${100-a.u}%<small>left</small>`:`${a.u}%`;
+  let lm, rm;
+  if(a.lim&&left){lm=`<span class="white">Back in ${a.r}</span>`;rm=''}
+  else{lm=`Resets ${a.r}`;rm=a.lim?'<span class="red">Limit reached</span>':(a.o?`<span class="amber">${a.o}</span>`:'')}
+  const w=left?100-a.u:a.u;
+  const fill=left&&a.lim?'<i class="gone" style="width:100%"></i>':`<i style="width:${w}%"></i>`;
+  const mark=left?100-a.pace:a.pace;
+  return `<div class="abs row" style="top:${top}px"><div class="l1"><div class="name">${a.n}${a.use?'<span class="dot"></span>':''}</div><div class="pct">${pct}</div></div>
+   <div class="l2"><span>${lm}</span><span>${rm}</span></div>
+   <div class="bar">${fill}${a.lim&&left?'':`<b style="left:${mark}%"></b>`}</div></div>`}).join('')}
+function tiles(){
+ return `<div class="abs tiles">${A.map(a=>{
+  const left=100-a.u;
+  const lines=a.lim?`<span class="white">Back in ${a.r}</span><br><span class="red">Limit reached</span>`:`Resets ${a.r}<br>${a.o?`<span class="amber">${a.o}</span>`:'<span style="color:#3d3c39">Won\'t run out</span>'}`;
+  return `<div class="tile"><div class="tn">${a.n}${a.use?'<span class="dot" style="transform:none"></span>':''}</div>
+   <div class="tp">${left}%<small>left</small></div>
+   <div class="bar">${a.lim?'<i class="gone" style="width:100%"></i>':`<i style="width:${left}%"></i><b style="left:${100-a.pace}%;top:-3px;height:12px"></b>`}</div>
+   <div class="tm">${lines}</div></div>`}).join('')}</div>`}
+const $=id=>document.getElementById(id);
+$('h1').innerHTML=header()+rows(false);
+$('h2').innerHTML=header()+rows(true);
+$('h3').innerHTML=header()+tiles();
+$('n1').innerHTML=`<div class="abs" style="left:0;right:0;top:138px;text-align:center;font-size:132px;letter-spacing:-3px;line-height:1">10:15</div>
+ <div class="abs" style="left:0;right:0;top:282px;text-align:center;font-size:24px;color:var(--dim)">Tuesday, December 15</div>
+ <div class="abs" style="left:0;right:0;bottom:44px;text-align:center;font-size:16px;color:var(--faint);display:flex;justify-content:center;gap:8px;align-items:center">${svg("off",16)} Mac is offline</div>`;
+$('n2').innerHTML=`<div class="abs" style="left:0;right:0;top:96px;text-align:center;font-size:132px;letter-spacing:-3px;line-height:1">10:15</div>
+ <div class="abs" style="left:0;right:0;top:240px;text-align:center;font-size:24px;color:var(--dim)">Tuesday, December 15</div>
+ <div class="abs clawd" style="--s:.07;left:198px;top:318px"></div>
+ <div class="abs" style="left:0;right:0;bottom:40px;text-align:center;font-size:16px;color:var(--faint)">Waiting for your Mac</div>`;
+$('t1').innerHTML=header()+rows(false)+`<div class="abs scrim"></div>
+ <div class="abs toast" style="bottom:40px;width:360px;padding:18px 22px 20px">
+  <div style="display:flex;align-items:center;justify-content:space-between"><span style="display:flex;gap:10px;align-items:center;font-size:20px;color:var(--dim)">${svg('sun',22)} Brightness</span><span style="font-size:44px;line-height:1">7</span></div>
+  <div class="steps" style="margin-top:14px">${[...Array(10)].map((_,i)=>`<i class="${i<7?'on':''}"></i>`).join('')}</div></div>`;
+$('t2').innerHTML=header('wifi','PHONE').replace('pill away','pill')+rows(false)+`<div class="abs" style="left:0;right:0;top:0;height:72px;background:#000"></div>
+ <div class="abs toast" style="top:12px;height:52px;padding:0 26px;display:flex;align-items:center;gap:10px;font-size:24px;white-space:nowrap">${svg('check',20,'color:#9FBF7A')} Desk status: Phone</div>`;
+$('t3').innerHTML=`<div class="abs capline" style="left:60px;top:70px">DESK STATUS</div>
+ <div class="abs" style="left:60px;top:116px">
+  <div class="opt"><span class="od"></span>Here</div>
+  <div class="opt sel"><span class="od"></span>Phone</div>
+  <div class="opt"><span class="od"></span>Away</div></div>
+ <div class="abs" style="left:60px;right:60px;top:368px;height:4px;border-radius:2px;background:#1E1E1E"><div style="width:62%;height:4px;border-radius:2px;background:var(--orange)"></div></div>
+ <div class="abs" style="left:60px;top:388px;font-size:18px;color:var(--dim)">Knock to change · saves in 2 s</div>`;
+$('w1').innerHTML=`<div class="abs" style="left:0;right:0;top:120px;text-align:center;color:var(--text)">${svg('wifi',64)}</div>
+ <div class="abs" style="left:0;right:0;top:214px;text-align:center;font-size:36px">Joining Wi-Fi</div>
+ <div class="abs" style="left:0;right:0;top:264px;text-align:center;font-size:24px;color:var(--dim)">Home Network</div>
+ <div class="abs" style="left:150px;right:150px;top:330px;height:4px;border-radius:2px;background:#1E1E1E"><div style="width:40%;height:4px;border-radius:2px;background:#EEECE7"></div></div>
+ <div class="abs" style="left:0;right:0;bottom:46px;text-align:center;font-size:16px;color:var(--faint)">Bluetooth stays on as a backup</div>`;
+$('w2').innerHTML=`<div class="abs" style="left:60px;top:70px" class="capline"><span class="capline">HOW THE MAC IS CONNECTED</span></div>
+ ${[['wifi','Wi-Fi','normal'],['bt','Bluetooth','backup'],['off','No link','clock in 2 min']].map((r,k)=>`
+ <div class="abs" style="left:60px;right:50px;top:${120+k*104}px;display:flex;gap:20px;align-items:flex-start">
+  <div style="color:${k==0?'#EEECE7':k==1?'#8F8D88':'#55544F'};margin-top:4px">${svg(r[0],34)}</div>
+  <div><div style="font-size:28px">10:15 <span style="font-size:18px;color:var(--dim)">AM</span> <span style="color:${k==2?'#55544F':'#8F8D88'}">${svg(r[0],18,'vertical-align:-1px')}</span></div><div style="font-size:18px;color:var(--dim);margin-top:4px">${r[1]} · ${r[2]}</div></div></div>`).join('')}`;
+
+const chathead=(n)=>`<div class="abs time" style="font-size:36px;top:18px">10:15<small>AM</small></div><div class="abs clawd" style="left:186px;top:22px"></div><div class="abs" style="left:250px;top:30px;font-size:18px;letter-spacing:1.5px;color:var(--orange)">${n}</div>`;
+const ico=(z,ch)=>`<div style="width:${z}px;height:${z}px;border-radius:${z/4}px;background:#1E1E1E;color:#EEECE7;display:flex;align-items:center;justify-content:center;font-size:${z*0.45}px">${ch}</div>`;
+$('c1').innerHTML=chathead('1 CHAT WAITING')+`<div class="abs" style="left:0;right:0;top:118px;display:flex;justify-content:center">${ico(72,'M')}</div>
+ <div class="abs" style="left:40px;right:40px;top:206px;text-align:center;font-size:28px;color:var(--dim)">Mini Display / dev</div>
+ <div class="abs" style="left:40px;right:40px;top:252px;text-align:center;font-size:48px;line-height:1.12">Fix the Wi-Fi setup sheet</div>`;
+$('c2').innerHTML=chathead('3 CHATS WAITING')+[['M','Mini Display / dev','Fix Wi-Fi setup',36],['P','Product Manager','Onboarding copy',36],['S','Side project / app','Push notification bug',36]].map((c,k)=>`
+ <div class="abs" style="left:34px;right:34px;top:${84+k*112}px;height:112px;display:flex;gap:16px;align-items:center;${k?'border-top:1px solid #2A2A2A':''}">${ico(44,c[0])}<div style="min-width:0"><div style="font-size:24px;color:var(--dim)">${c[1]}</div><div style="font-size:${c[3]}px;line-height:1.15;white-space:nowrap">${c[2]}</div></div></div>`).join('')+`<div class="abs" style="left:0;right:0;top:428px;text-align:center;font-size:24px;color:var(--dim)">+2 more on your Mac</div>`;
+</script>
+</body></html>

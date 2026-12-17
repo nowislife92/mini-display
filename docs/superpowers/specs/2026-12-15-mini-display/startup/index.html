@@ -1,0 +1,71 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mini Display · start-up screens</title><style>
+@font-face{font-family:Styrene;src:url(../../../../../assets/StyreneB-Regular.otf)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#121212;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 60px}
+h1{font-size:26px;color:#fff;font-weight:600}h2{font-size:18px;color:#fff;margin:44px 0 4px;font-weight:600}
+p.lead{color:#9a9a9a;max-width:900px;margin-top:4px}
+.grid{display:flex;flex-wrap:wrap;gap:30px;margin-top:18px}
+.cell{width:400px}
+.scr{width:400px;height:400px;border-radius:34px;background:#000;position:relative;overflow:hidden;font-family:Styrene;color:#EEECE7;box-shadow:0 0 0 12px #262626}
+.scr.l{background:#F5F4F1;color:#141413}
+.c{position:absolute;left:0;right:0;text-align:center}
+.cap{margin-top:22px;color:#aaa}.cap b{color:#fff}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+.mark{position:absolute;left:50%;transform:translateX(-50%)}
+/* animation: the line starts at the dot's place, runs round the square and comes back; the dot fills in as it arrives; then the name */
+.anim .frame{stroke-dasharray:100 100;stroke-dashoffset:100;opacity:0;animation:draw .9s cubic-bezier(.65,0,.35,1) .2s forwards}
+.anim .dot{transform-box:fill-box;transform-origin:center;transform:scale(0);animation:fill .38s cubic-bezier(.3,1.55,.5,1) 1.05s forwards}
+.anim .word{opacity:0;transform:translateY(6px);animation:rise .45s cubic-bezier(.2,.7,.2,1) 1.35s forwards}
+@keyframes draw{0%{opacity:1;stroke-dashoffset:100}100%{opacity:1;stroke-dashoffset:0}}
+@keyframes fill{to{transform:scale(1)}}
+@keyframes rise{to{opacity:1;transform:none}}
+.pulse{animation:pulse 1.6s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes pulse{50%{transform:scale(.7);opacity:.45}}
+.bar{position:absolute;left:100px;right:100px;height:4px;border-radius:2px;background:#1E1E1E}.l .bar{background:#E4E2DD}
+.bar i{display:block;height:4px;border-radius:2px;background:#EEECE7;width:42%}.l .bar i{background:#141413}
+button{margin-top:10px;background:#F2F2F2;border:none;border-radius:8px;padding:6px 14px;font-weight:600;cursor:pointer}
+</style></head><body>
+<h1>Start-up and connecting: the old Clawdmeter screens, replaced</h1>
+<p class="lead">Today the board shows the old Clawdmeter screens until the app's first data arrives (booting, "choose Clawdmeter" pairing, "Waiting for usage"). These replace every one of them, so the board only ever looks like Mini Display. Clawd stays on the home screen.</p>
+
+<h2>1 · Power on: your logo draws itself</h2>
+<div class="grid">
+ <div class="cell"><div class="scr anim" id="boot"></div><button onclick="replay()">▶ Play again</button>
+ <div class="cap"><span class="tag">S1</span><b>Boot, about 1.8 s.</b> A line starts where the dot sits, runs all the way round the square and comes back; the dot fills in as the line arrives, then "Mini Display" rises in underneath. It plays once at power-on, then goes to whichever screen fits (S2, S3 or home).</div></div>
+ <div class="cell"><div class="scr l anim" id="bootl"></div>
+ <div class="cap">The same in Light.</div></div>
+</div>
+
+<h2>Check: the boot's last frame against the agreed logo (A2)</h2>
+<div class="grid"><div class="cell" style="width:auto;display:flex;gap:24px;align-items:center">
+<div id="cmpA"></div><div id="cmpB"></div><span style="color:#aaa">left: boot's last frame · right: logo A2 (from logo.html)</span></div></div>
+<h2>2 · Connecting</h2>
+<div class="grid">
+ <div class="cell"><div class="scr" id="pair"></div><div class="cap"><span class="tag">S2</span><b>Ready to pair</b> (first time, or after "Forget this board"). In place of "choose Clawdmeter on your computer".</div></div>
+ <div class="cell"><div class="scr" id="conn"></div><div class="cap"><span class="tag">S3</span><b>Connecting.</b> Paired, waiting for the Mac. The dot breathes. After 2 minutes this becomes the offline clock (N1).</div></div>
+ <div class="cell"><div class="scr" id="read"></div><div class="cap"><span class="tag">S4</span><b>Reading your usage.</b> Connected, first numbers not in yet: the header is up and the tiles show "–". It's never a fake 0%.</div></div>
+</div>
+
+<h2>3 · Updating the board</h2>
+<div class="grid">
+ <div class="cell"><div class="scr" id="ask"></div><div class="cap"><span class="tag">S5</span><b>Confirm the update.</b> In place of "Update firmware?"</div></div>
+ <div class="cell"><div class="scr" id="upd"></div><div class="cap"><span class="tag">S6</span><b>Updating.</b> In place of "Updating firmware". It restarts into S1 when done.</div></div>
+</div>
+<script>
+const P="M72 40 V61 A11 11 0 0 1 61 72 H39 A11 11 0 0 1 28 61 V39 A11 11 0 0 1 39 28 H61 A11 11 0 0 1 72 39 Z";
+let mid=0;
+const M=(size,fg,extra='')=>{const id='ko'+(mid++);return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 100 100" style="${extra}"><mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><rect width="100" height="100" fill="#fff"/><circle cx="69" cy="31" r="13.5" fill="#000"/></mask><path class="frame" d="${P}" fill="none" stroke="${fg}" stroke-width="7" stroke-linecap="butt" stroke-linejoin="round" pathLength="100" mask="url(#${id})"/><circle class="dot" cx="69" cy="31" r="8.5" fill="${fg}"/></svg>`};
+const boot=(fg,dim)=>`${M(170,fg,'top:70px')}<div class="c word" style="top:262px;font-size:30px;letter-spacing:.5px">Mini Display</div>`;
+function replay(){for(const [id,fg,d] of [['boot','#EEECE7'],['bootl','#141413']]){const e=document.getElementById(id);e.classList.remove('anim');void e.offsetWidth;e.innerHTML=boot(fg);e.classList.add('anim')}}
+replay();
+document.getElementById('cmpA').innerHTML=`<div style="width:200px;height:200px;background:#111;border-radius:46px;position:relative">${M(200,'#F4F4F2','top:0')}</div>`;
+document.getElementById('cmpB').innerHTML=`<svg width="200" height="200" viewBox="0 0 100 100"><mask id="refk"><rect width="100" height="100" fill="#fff"/><circle cx="69" cy="31" r="13.5" fill="#000"/></mask><rect width="100" height="100" rx="23" fill="#111"/><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="#F4F4F2" stroke-width="7" mask="url(#refk)"/><circle cx="69" cy="31" r="8.5" fill="#F4F4F2"/></svg>`;
+const q=new URLSearchParams(location.search).get('t');if(q!==null)setTimeout(()=>document.getAnimations().forEach(a=>{a.pause();a.currentTime=+q}),50);
+document.getElementById('pair').innerHTML=`${M(110,'#EEECE7','top:64px')}<div class="c" style="top:196px;font-size:30px">Ready to pair</div><div class="c" style="top:242px;font-size:20px;color:#8F8D88">Open Mini Display on your Mac</div><div class="c" style="top:272px;font-size:20px;color:#8F8D88">and choose this board</div><div class="c" style="bottom:36px;font-size:14px;color:#55544F">Board name: Mini Display</div>`;
+document.getElementById('conn').innerHTML=`${M(110,"#EEECE7","top:96px").replace('class="dot"','class="pulse"')}<div class="c" style="top:228px;font-size:28px">Connecting to your Mac</div><div class="c" style="bottom:36px;font-size:14px;color:#55544F">Over Wi-Fi · Home Network</div>`;
+document.getElementById('read').innerHTML=`<div style="position:absolute;left:28px;top:14px;font-size:36px">10:15<span style="font-size:15px;color:#8F8D88;margin-left:5px">AM</span></div>
+<div style="position:absolute;left:18px;right:18px;top:74px;bottom:18px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr">${[0,1,2,3].map(i=>`<div style="padding:12px;${i<2?'border-bottom:1px solid #1E1E1E;':''}${i%2==0?'border-right:1px solid #1E1E1E;':''}"><div style="width:70px;height:12px;border-radius:6px;background:#1C1C1B;margin-top:4px"></div><div style="font-size:40px;color:#55544F;margin-top:10px">–</div><div style="height:5px;border-radius:3px;background:#1C1C1B;margin-top:8px"></div></div>`).join('')}</div>
+<div class="c" style="top:24px;font-size:13px;color:#8F8D88;left:150px;text-align:right;right:28px">Reading your usage…</div>`;
+document.getElementById('ask').innerHTML=`${M(90,'#EEECE7','top:62px')}<div class="c" style="top:172px;font-size:30px">Install the update?</div><div class="c" style="top:216px;font-size:20px;color:#8F8D88">Version mini-2.9.0</div><div class="c" style="top:282px;font-size:20px">Tap the screen to install</div><div class="c" style="top:310px;font-size:16px;color:#55544F">or wait 30 s to skip</div>`;
+document.getElementById('upd').innerHTML=`${M(90,'#EEECE7','top:70px')}<div class="c" style="top:180px;font-size:30px">Updating</div><div class="c" style="top:224px;font-size:44px">42%</div><div class="bar" style="top:290px"><i></i></div><div class="c" style="bottom:36px;font-size:14px;color:#55544F">Keep the board plugged in</div>`;
+</script></body></html>

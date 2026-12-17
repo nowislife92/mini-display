@@ -1,0 +1,4 @@
+{"name":"Connected without a reading","hold_ms":2800,"ok":false}
+{"name":"One account without a list","hold_ms":4000,"s":38,"sr":192,"w":45,"wr":3700,"st":"allowed","ok":true,"an":"Studio","t":1797342500,"tf":12}
+{"name":"No data again","hold_ms":2200,"ok":false}
+{"name":"Reading restored","hold_ms":3600,"s":39,"sr":191,"w":46,"wr":3699,"st":"allowed","ok":true,"an":"Studio","t":1797342506,"tf":12}

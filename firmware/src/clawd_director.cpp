@@ -7,7 +7,6 @@
 #include "ui.h"
 #include "ui_v2.h"
 #include "idle.h"
-#include "minimal_mode.h"
 #include "ota_ui.h"
 #include "hal/board_caps.h"
 #include "usage_rate.h"
@@ -45,7 +44,6 @@ static bool     notice_wake = false;  // B_FACE_HOME: blink first (he noticed yo
 // Attention
 static bool     attention_on = false;
 static bool     attention_dismissed = false;  // ended here; the app hasn't heard
-static bool     pairing_touch = false;        // director_set_pairing_touch
 static uint32_t attention_since = 0;
 static bool     attn_anim_done = false;       // Clawd's part of the alert is over; it stays up
 static AttnFrom attn_from = ATTN_FROM_HOME;   // what it interrupted
@@ -170,7 +168,7 @@ static void end_attention(AttnEnd how) {
     if (attention_end_tells_host(how)) attention_dismissed = true;
     const bool engaged = attn_engaged || (int32_t)(last_engagement - attn_mark) > 0;
     resume_screensaver = clawd_tuning().screensaver && attention_resumes_screensaver(attn_from, how, engaged);
-    ui_set_alert_text(NULL);
+
     mascot_attention(false, !resume_screensaver);
     Serial.printf("[%lu] director: attention over (%s)%s\n", (unsigned long)now_ms(),
                   how == ATTN_END_TAP ? "tap" : how == ATTN_END_CLEAR ? "cleared" : "timeout",
@@ -197,7 +195,7 @@ void director_alert(const char* message) {
     attn_mark = last_engagement;
     attention_since = now_ms();
     attn_anim_done = false;                   // a new alert gets its animation again
-    ui_set_alert_text(message);
+    (void)message;
     if (attention_on) return;                 // refresh text + timers only
     attention_on = true;
     if (beat == B_ATTENTION) { step = 0; return; }
@@ -254,7 +252,6 @@ void director_tap(int x) {
     resume_screensaver = false;                   // "show me the meters" wins
     if (minimal) return;
     if (beat == B_HOME || beat == B_CORNER) {
-        if (pairing_touch) return;                // the hint is the control now
         tap_home(x);
         return;
     }
@@ -271,7 +268,6 @@ void director_tap(int x) {
     to_meters(false);
 }
 
-void director_set_pairing_touch(bool on) { pairing_touch = on; }
 
 bool director_button(bool main_button) {
     engage();
@@ -392,11 +388,16 @@ static void apply_minimal(bool on) {
     Serial.printf("director: minimal %s\n", on ? "on" : "off");
 }
 
-static bool night_on = false;
+static bool night_on = false, scene_blocked = false;
+void director_block_scene(bool on) {
+    if (on == scene_blocked) return;
+    scene_blocked = on;
+    if (!night_on) apply_minimal(on);
+}
 void director_set_night(bool on) {
     if (on == night_on) return;
     night_on = on;
-    apply_minimal(minimal_mode() || on);
+    if (!scene_blocked) apply_minimal(on);
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────
@@ -406,7 +407,7 @@ void director_init(void) {
     turn_clear(&turn);
     clawd_rng_seed(&rng, now_ms() ^ 0xD1EC7u);
     last_engagement = now_ms();
-    apply_minimal(minimal_mode());
+    apply_minimal(false);
     go(B_HOME);
     // Every press on the panel, wherever it lands, is a tap for the
     // director. PRESSED (not CLICKED) so the reaction starts on the next frame.

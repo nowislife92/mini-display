@@ -32,7 +32,6 @@ struct SignalsUpdate {
     char     event;           // 'p' prompt, 's' stop, 'b' back after a gap,
                               // or a future char; valid when event_fired
     uint32_t event_seq;       // the `es` that fired
-    bool     sessions_changed;// `n` changed (including first sight)
     int      group_before;    // usage_rate group before this payload
     int      group_after;     // ... and after (activity lift included)
 };
@@ -54,8 +53,6 @@ SignalsUpdate signals_ingest_at(const UsageData* d, uint32_t now_ms);
 bool     signals_hooks_seen(void);
 
 int      signals_activity_at(uint32_t now_ms);    // 0-3, -1 unknown/expired
-int      signals_sessions(void);                  // -1 unknown
-char     signals_last_event(void);                // '\0' none since boot
 
 // ---- millis() wrappers (usage_rate_clock.cpp) ----
 SignalsUpdate signals_ingest(const UsageData* d);

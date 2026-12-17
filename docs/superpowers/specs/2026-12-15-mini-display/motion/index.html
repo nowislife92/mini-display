@@ -1,0 +1,198 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mini Display · playful motion</title><style>
+@font-face{font-family:Styrene;src:url(StyreneB-Regular.otf)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#121212;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 80px}
+h1{font-size:26px;color:#fff;font-weight:600}h2{font-size:18px;color:#fff;margin:44px 0 4px;font-weight:600}
+p.lead{color:#9a9a9a;max-width:1040px;margin-top:4px}
+.bar0{display:flex;gap:6px;align-items:center;margin-top:18px;position:sticky;top:0;background:#121212;padding:10px 0;z-index:5}
+.bar0 span{color:#888;margin-right:6px}
+.bar0 button{background:#232323;color:#bbb;border:0;border-radius:8px;padding:7px 14px;font:600 13px -apple-system,system-ui;cursor:pointer}
+.bar0 button.on{background:#eee;color:#111}
+.bar0 .all{margin-left:14px;background:#3a2a22;color:#f0c4b0}
+.vdesc{color:#bbb;max-width:1040px;margin-top:4px;min-height:42px}.vdesc b{color:#fff}
+.grid{display:flex;flex-wrap:wrap;gap:40px;margin-top:16px;align-items:flex-start}
+.cell{width:480px}
+.scr{width:480px;height:480px;border-radius:40px;background:#000;position:relative;overflow:hidden;font-family:Styrene;color:#EEECE7;box-shadow:0 0 0 14px #e9e9e6}
+.cap{margin-top:24px;color:#aaa}.cap b{color:#fff}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+.pb{margin-top:12px;background:#2a2a2a;color:#eee;border:0;border-radius:8px;padding:7px 14px;font:600 13px -apple-system,system-ui;cursor:pointer}
+.a{position:absolute}
+.clawd{--s:.042;width:calc(1192px*var(--s));height:calc(796px*var(--s));background:url(Clawd-Still.png) no-repeat;background-size:calc(2750px*var(--s)) auto;background-position:calc(-733px*var(--s)) calc(-1054px*var(--s));image-rendering:pixelated}
+.dim{color:#8F8D88}.amb{color:#E0A458}.red{color:#E07060}.faint{color:#55544F}
+.pill{height:34px;padding:0 14px;border-radius:17px;border:1.5px solid #4a4a48;color:#BDBBB5;font-size:17px;letter-spacing:1.5px;display:flex;align-items:center}
+.bar{position:relative;height:7px;border-radius:5px;background:#1C1C1B}.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:#D97757}.bar i.sp{background:#3A2420}.bar b{position:absolute;top:-3px;bottom:-3px;width:3px;border-radius:2px;background:#EEECE7}
+.dot{display:inline-block;width:10px;height:10px;border-radius:5px;background:#D97757;margin-left:8px;vertical-align:5px}
+.scrim{inset:0;background:#000;opacity:0;pointer-events:none}
+.toast{background:#000;border:1px solid #333;border-radius:22px;left:50px;width:380px;padding:20px 24px 22px;opacity:0}
+.px{position:absolute;width:8px;height:8px;background:#D97757;border-radius:1px;pointer-events:none}
+.notes{background:#1a1a1a;border-radius:10px;padding:14px 18px;margin-top:30px;max-width:1040px;color:#aaa}.notes b{color:#fff}
+</style></head><body>
+<h1>Playful motion: three takes</h1>
+<p class="lead">Notifications keep today's full-screen design (the chat screen takes over the whole screen under the header; "Back" is the header pill). Only how things arrive, leave and change gets the playful treatment. Each take below covers the same six moments, including start-up into home (the one that's choppy now). Pick a take at the top, then press Play on any moment or "Play all". Everything here is moves, scales and fades of pieces that are already drawn, which the board can do smoothly (§28).</p>
+<div class="bar0"><span>Take:</span><button data-v="bounce" class="on">P1 · Bouncy</button><button data-v="clawd">P2 · Clawd delivers</button><button data-v="spring">P3 · Springy</button><button class="all" id="all">Play all</button></div>
+<p class="vdesc" id="vdesc"></p>
+
+<h2>1. Start-up into home</h2>
+<div class="grid"><div class="cell"><div class="scr" id="s1"></div><button class="pb" onclick="startup()">Play</button>
+<div class="cap" id="c1"></div></div>
+<div class="cell"><div class="scr" id="s2"></div><button class="pb" onclick="notify(false)">Play: 1 chat</button> <button class="pb" onclick="notify(true)">Play: 3 chats</button>
+<div class="cap"><span class="tag">2</span><b>A chat needs you</b> (today's full-screen chat screens, unchanged). <span id="c2"></span></div></div></div>
+
+<h2>3–4. "Back", and numbers changing</h2>
+<div class="grid"><div class="cell"><div class="scr" id="s3"></div><button class="pb" onclick="back()">Play</button>
+<div class="cap"><span class="tag">3</span><b>An account is back</b> (today's header pill). <span id="c3"></span></div></div>
+<div class="cell"><div class="scr" id="s4"></div><button class="pb" onclick="numbers()">Play</button>
+<div class="cap"><span class="tag">4</span><b>A % changes.</b> <span id="c4"></span></div></div></div>
+
+<h2>5–6. Tile detail, and home ↔ night clock</h2>
+<div class="grid"><div class="cell"><div class="scr" id="s5"></div><button class="pb" onclick="detail()">Play</button>
+<div class="cap"><span class="tag">5</span><b>Tap a tile.</b> <span id="c5"></span></div></div>
+<div class="cell"><div class="scr" id="s6"></div><button class="pb" onclick="night()">Play</button>
+<div class="cap"><span class="tag">6</span><b>Mac away or night.</b> <span id="c6"></span></div></div></div>
+
+<div class="notes"><b>Ground rules for every take.</b> Nothing takes longer than about 0.7 s, and leaving is always faster than arriving. A new event cancels a running animation from where it is, never with a jump. Clawd moves as his official sprite does, never redrawn. Notifications keep today's full-screen screens, copy and sounds; only the way they arrive and leave changes. Every screen is fully drawn before it moves, so no old frame can show.</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const A=[{n:'Personal',l:5,use:1,r:'Resets 23h 8m',o:'Out in 7h 37m',st:'warn',pace:15},{n:'Side project',l:0,r:'Back in 3d 17h',st:'lim'},{n:'Client',l:0,r:'Back in 2d 16h',st:'lim'},{n:'Codex',l:94,use:1,r:'Resets 6d 8h',o:"Won't run out",st:'ok',pace:88}];
+const header=()=>`<div class="a hd clk" style="left:32px;top:12px;font-size:44px;line-height:1.2">1:34<span class="dim" style="font-size:18px;margin-left:6px">PM</span></div>
+ <div class="a clawd" style="left:262px;top:24px"></div><div class="a pill hd" style="right:32px;top:24px">HERE</div>`;
+const tile=(a,i)=>{const two=a.st=='lim'?`<span class="dim">${a.r}</span><br><span class="red">Limit reached</span>`:`<span class="dim">${a.r}</span><br><span class="${a.st=='warn'?'amb':'faint'}">${a.o}</span>`;
+ return `<div class="tl" data-i="${i}" style="padding:14px 14px 0;${i<2?'border-bottom:1px solid #1E1E1E;':''}${i%2==0?'border-right:1px solid #1E1E1E;':''}">
+ <div style="font-size:24px;color:#D8D6D0;white-space:nowrap">${a.n}${a.use?'<span class="dot"></span>':''}</div>
+ <div class="pct ${a.st=='warn'?'amb':''}" style="font-size:52px;line-height:1;margin-top:6px;letter-spacing:-1px;display:inline-block">${a.l}%</div>
+ <div style="margin-top:12px"><div class="bar">${a.st=='lim'?'<i class="sp" style="width:100%"></i>':`<i style="width:${a.l}%"></i><b style="left:${a.pace}%"></b>`}</div></div>
+ <div class="ln" style="font-size:20px;line-height:1.25;margin-top:10px">${two}</div></div>`};
+const tiles=()=>`<div class="a tg" style="left:20px;right:20px;top:76px;bottom:16px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr">${A.map(tile).join('')}</div>`;
+const home=()=>`<div class="a home" style="inset:0">${header()+tiles()}</div>`;
+const toast=(inner,id='')=>`<div class="a scrim"></div><div class="a toast" ${id} style="bottom:40px">${inner}</div>`;
+const chat=`<div style="display:flex;align-items:center;gap:14px"><div style="width:44px;height:44px;border-radius:12px;background:#1c1c1b;display:flex;align-items:center;justify-content:center;font-size:20px" class="dim">C</div><div><div style="font-size:28px;line-height:1.1">Codex needs you</div><div class="dim" style="font-size:20px;margin-top:6px">mini-display-build · 2 min</div></div></div>`;
+const backCard=`<div style="display:flex;align-items:center;gap:16px"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#9FBF7A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><div><div style="font-size:30px;line-height:1.1">Side project is back</div><div class="dim" style="font-size:22px;margin-top:6px"><span class="cnt">100</span>% left</div></div></div>`;
+const mark=(sz)=>`<svg width="${sz}" height="${sz}" viewBox="14 14 72 72"><defs><mask id="mm"><rect width="100" height="100" fill="white"/><circle cx="69" cy="31" r="13.5" fill="black"/></mask></defs><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="#EEECE7" stroke-width="7" mask="url(#mm)"/><circle class="mdot" cx="69" cy="31" r="8.5" fill="#EEECE7"/></svg>`;
+const startScr=()=>`<div class="a st" style="inset:0;background:#000"><div class="a mk" style="left:155px;top:92px">${mark(170)}</div><div class="a nm" style="left:0;right:0;top:279px;text-align:center;font-size:28px">Mini Display</div><div class="a dim sl" style="left:0;right:0;top:330px;text-align:center;font-size:22px">Reading your usage</div><div class="a faint" style="left:0;right:0;top:426px;text-align:center;font-size:16px">Over Wi-Fi</div></div>`;
+
+const V={
+bounce:{d:'<b>P1 · Bouncy.</b> Things land with a real bounce and settle. Clawd hops when something arrives, and good news bursts a few orange pixels. The closest to what you liked.',
+ c1:'<span class="tag">1</span><b>The mark shrinks into home.</b> The logo pops smaller and fades while the four tiles drop in one after another (60 ms apart) and bounce once. Clawd hops as the last tile lands.',
+ c2:'The header stays. The tiles drop away, "1 CHAT WAITING" pops in where HERE was, and Clawd hops. The project tile pops in with a bounce and the title bounces up line by line (three chats: the rows bounce in one after another). On a tap or when answered, it all drops away and the tiles bounce back in.',
+ c3:'The pill bounces down into the header and bursts a few orange pixels from the check. The tile flashes, its bar fills with a little overshoot and its % counts up to 100 with a bump.',
+ c4:'The number counts to its new value, then the digits do one small jump. The bar slides and overshoots a hair.',
+ c5:'The tile grows into the page with a slight overshoot, and the others tuck away. Closing shrinks it back into its own spot with a little bounce.',
+ c6:'The tiles fall away with gravity, one after another, and the clock bounces into the middle as it grows. Coming back, the tiles drop back in.'},
+clawd:{d:'<b>P2 · Clawd delivers.</b> Clawd is the messenger: he jumps down to bring each notification, and goes back to his corner after. The calmest of the three, but it has the most character.',
+ c1:'<span class="tag">1</span><b>Clawd arrives last.</b> The logo fades as the tiles fade up in a quick wave, then Clawd drops into his corner from above and lands with a little squash.',
+ c2:'The tiles fade, and Clawd jumps down into the middle of the screen. The project tile pops out of him, then he jumps back to his corner as the title rises in. "1 CHAT WAITING" fades in beside him.',
+ c3:'Clawd does a happy double hop and the pill pops out beside him. The tile flashes and fills.',
+ c4:'Clawd glances (a small hop) toward the tile whose number changed, while the number counts.',
+ c5:'The tile grows into the page; Clawd slides out of the way to the top edge and comes back when you close it.',
+ c6:'Clawd waves goodbye (a hop) as the tiles fade, and the clock glides to the middle. He stays on the night screen only if the night style shows him.'},
+spring:{d:'<b>P3 · Springy.</b> Everything is on springs: cards drop in from the top with a squash, tiles ripple when something lands, and numbers roll like an odometer. The most energetic of the three.',
+ c1:'<span class="tag">1</span><b>The dot pops, then the screen ripples in.</b> The logo\'s dot pops, the mark shrinks away, and the tiles spring in from the centre outwards with a squash-and-stretch.',
+ c2:'The whole chat screen drops in from the top like a blind, squashes as it lands, and pushes the tiles down out of the way. It flies back up to leave, and the tiles spring back.',
+ c3:'The pill drops into the header and squashes as it lands. The % rolls up like an odometer and the bar springs.',
+ c4:'The digits roll like an odometer to the new value, and the bar springs.',
+ c5:'The tile springs open, stretching a little past full size before it settles. Closing snaps it back into place.',
+ c6:'The tiles shrink away from the centre, and the clock springs up into the middle with a stretch.'}
+};
+let VV='bounce';
+const ease={bounce:'cubic-bezier(.2,1.5,.35,1)',out:'cubic-bezier(.2,.8,.2,1)',inq:'cubic-bezier(.4,0,1,1)',spring:'cubic-bezier(.25,1.8,.4,.9)'};
+function setV(v){VV=v;document.querySelectorAll('.bar0 [data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v==v));$('vdesc').innerHTML=V[v].d;for(let i=1;i<=6;i++)$('c'+i).innerHTML=V[v]['c'+i];reset()}
+document.querySelectorAll('.bar0 [data-v]').forEach(b=>b.onclick=()=>setV(b.dataset.v));
+const TK={s1:0,s2:0,s3:0,s4:0,s5:0,s6:0};
+const tm=id=>{const k=TK[id];return (fn,ms)=>window.setTimeout(()=>{if(TK[id]===k)fn()},ms)};
+const BUILD={s1:()=>home()+startScr(),s2:()=>home(),s3:()=>home()+backBand(),s4:()=>home(),s5:()=>home()+'<div class="a zoom" style="display:none;background:#000;overflow:hidden"></div>',
+ s6:()=>home()+`<div class="a nd dim" style="left:0;right:0;top:232px;text-align:center;font-size:24px;opacity:0">Tuesday, December 15</div><div class="a nw faint" style="left:0;right:0;bottom:30px;text-align:center;font-size:16px;opacity:0">Waiting for your Mac</div>`};
+function reset(id){for(const k of id?[id]:Object.keys(BUILD)){TK[k]++;$(k).innerHTML=BUILD[k]();if(k=='s1'){$('s1').querySelectorAll('.tl').forEach(t=>t.style.opacity=0);$('s1').querySelector('.clawd').style.opacity=0}}}
+const an=(el,k,o)=>el.animate(k,Object.assign({fill:'forwards'},o));
+const hop=(c,n=1,h=14)=>an(c,[{transform:'translateY(0)'},{transform:`translateY(-${h}px)`,offset:.4},{transform:'translateY(0)'}],{duration:420,easing:ease.out,iterations:n});
+function burst(s,x,y){for(let i=0;i<16;i++){const p=document.createElement('i');p.className='px';p.style.left=x+'px';p.style.top=y+'px';s.appendChild(p);const a=Math.random()*Math.PI*2,d=50+Math.random()*80;
+ p.animate([{transform:'translate(0,0) scale(1)',opacity:1},{transform:`translate(${Math.cos(a)*d}px,${Math.sin(a)*d}px) scale(.6)`,opacity:0}],{duration:750,easing:ease.out}).onfinish=()=>p.remove()}}
+function count(el,from,to,ms,roll){const t0=performance.now();const f=t=>{const k=Math.max(0,Math.min(1,(t-t0)/ms)),e=1-Math.pow(1-k,3);el.textContent=Math.round(from+(to-from)*e)+(el.classList.contains('pct')?'%':'');
+ if(roll)el.style.transform=`translateY(${(k<1?Math.sin(k*40)*3:0)}px)`;if(k<1)requestAnimationFrame(f)};requestAnimationFrame(f)}
+// 1 startup
+function startup(){reset('s1');const setTimeout=tm('s1');const s=$('s1'),st=s.querySelector('.st'),tl=[...s.querySelectorAll('.tl')],cl=s.querySelector('.clawd'),mk=s.querySelector('.mk');
+ setTimeout(()=>{
+ if(VV=='bounce'){an(mk,[{transform:'scale(1)',opacity:1},{transform:'scale(1.08)',offset:.25},{transform:'scale(.3)',opacity:0}],{duration:420,easing:ease.out});an(st,[{opacity:1},{opacity:0}],{duration:380,delay:120});
+  tl.forEach((t,i)=>{t.style.opacity=1;an(t,[{transform:'translateY(-40px)',opacity:0},{transform:'translateY(0)',opacity:1}],{duration:520,delay:200+i*60,easing:ease.bounce})});
+  cl.style.opacity=1;an(cl,[{opacity:0},{opacity:1}],{duration:200,delay:300});setTimeout(()=>hop(cl),200+3*60+500)}
+ if(VV=='clawd'){an(st,[{opacity:1},{opacity:0}],{duration:400});tl.forEach((t,i)=>{t.style.opacity=1;an(t,[{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],{duration:380,delay:120+i*50,easing:ease.out})});
+  cl.style.opacity=1;an(cl,[{transform:'translateY(-90px)'},{transform:'translateY(0) scale(1.15,.82)',offset:.75},{transform:'translateY(0) scale(1)'}],{duration:620,delay:520,easing:ease.inq})}
+ if(VV=='spring'){const d=s.querySelector('.mdot');an(d,[{transform:'scale(1)'},{transform:'scale(1.6)'},{transform:'scale(0)'}],{duration:380,easing:ease.out});d.style.transformOrigin='69px 31px';d.style.transformBox='view-box';
+  an(mk,[{transform:'scale(1)',opacity:1},{transform:'scale(.2)',opacity:0}],{duration:380,delay:200,easing:ease.inq});an(st,[{opacity:1},{opacity:0}],{duration:300,delay:350});
+  const ord=[0,1,2,3];ord.forEach((i)=>{const t=tl[i];t.style.opacity=1;an(t,[{transform:'scale(.4)',opacity:0},{transform:'scale(1.08,.92)',opacity:1,offset:.6},{transform:'scale(.97,1.03)',offset:.8},{transform:'scale(1)'}],{duration:560,delay:420+[0,40,40,80][i],easing:ease.out})});
+  cl.style.opacity=1;an(cl,[{transform:'scale(0)'},{transform:'scale(1.2)',offset:.7},{transform:'scale(1)'}],{duration:420,delay:760,easing:ease.out})}
+ },500)}
+// 2 notify
+// takeover pieces (as on the board today: header stays, the body becomes the chat)
+const cw=(n)=>`<div class="a cw" style="right:32px;top:33px;font-size:17px;letter-spacing:1.5px;color:#D97757;opacity:0">${n} CHAT${n>1?'S':''} WAITING</div>`;
+const oneChat=()=>`<div class="a nb" style="left:0;right:0;top:72px;bottom:0;pointer-events:none">
+ <div class="a av" style="left:204px;top:44px;width:72px;height:72px;border-radius:14px;background:#1c1c1b;display:flex;align-items:center;justify-content:center;font-size:32px;opacity:0">M</div>
+ <div class="a rp dim" style="left:0;right:0;top:142px;text-align:center;font-size:24px;opacity:0">mini-display-build / main</div>
+ <div class="a t1" style="left:0;right:0;top:184px;text-align:center;font-size:44px;line-height:1.15;opacity:0">Polish the start-up</div>
+ <div class="a t2" style="left:0;right:0;top:235px;text-align:center;font-size:44px;line-height:1.15;opacity:0">fade</div></div>`;
+const rows=[['M','mini-display-build','Polish the start-up fade'],['S','side project / app','Fix the sign-up flow'],['D','Docs','Release notes']];
+const manyChats=()=>`<div class="a nb" style="left:0;right:0;top:72px;bottom:0;pointer-events:none">${rows.map((r,i)=>`<div class="a rw" style="left:28px;right:24px;top:${10+i*104}px;height:96px;display:flex;align-items:center;gap:22px;opacity:0;${i<2?'border-bottom:1px solid #1E1E1E':''}"><div style="width:40px;height:40px;border-radius:10px;background:#1c1c1b;display:flex;align-items:center;justify-content:center;font-size:20px" class="dim">${r[0]}</div><div><div class="dim" style="font-size:20px">${r[1]}</div><div style="font-size:32px;line-height:1.2">${r[2]}</div></div></div>`).join('')}<div class="a rw dim" style="left:0;right:0;top:340px;text-align:center;font-size:20px;opacity:0">+2 more on your Mac</div></div>`;
+const backBand=()=>`<div class="a band" style="left:0;right:0;top:0;height:72px;background:#000;opacity:0"></div><div class="a bp" style="left:50%;top:12px;height:52px;padding:0 26px;display:flex;align-items:center;gap:10px;font-size:24px;white-space:nowrap;background:#000;border:1px solid #333;border-radius:26px;opacity:0;transform:translateX(-50%)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9FBF7A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Side project is back</div>`;
+function takeIn(s,many){const tl=[...s.querySelectorAll('.tl')],cl=s.querySelector('.clawd'),pl=s.querySelector('.pill'),c=s.querySelector('.cw'),nb=s.querySelector('.nb');
+ const parts=many?[...nb.querySelectorAll('.rw')]:[nb.querySelector('.av'),nb.querySelector('.rp'),nb.querySelector('.t1'),nb.querySelector('.t2')];
+ an(pl,[{opacity:1},{opacity:0}],{duration:160});
+ if(VV!='clawd')an(cl,[{transform:'translateX(0)'},{transform:'translateX(-62px)'}],{duration:360,delay:60,easing:VV=='bounce'?ease.bounce:ease.spring});
+ if(VV=='bounce'){tl.forEach((t,i)=>an(t,[{transform:'none',opacity:1},{transform:'translateY(40px)',opacity:0}],{duration:220,delay:i*35,easing:ease.inq}));
+  an(c,[{opacity:0,transform:'scale(.6)'},{opacity:1,transform:'scale(1)'}],{duration:420,delay:120,easing:ease.bounce});setTimeout(()=>an(cl,[{transform:'translate(-62px,0)'},{transform:'translate(-62px,-14px)',offset:.4},{transform:'translate(-62px,0)'}],{duration:420,easing:ease.out}),440);
+  parts.forEach((e,i)=>an(e,i==0&&!many?[{opacity:0,transform:'scale(0)'},{opacity:1,transform:'scale(1)'}]:[{opacity:0,transform:'translateY(36px)'},{opacity:1,transform:'none'}],{duration:i==0&&!many?480:520,delay:200+i*(many?80:70),easing:ease.bounce}))}
+ if(VV=='clawd'){tl.forEach(t=>an(t,[{opacity:1},{opacity:0}],{duration:220}));an(c,[{opacity:0},{opacity:1}],{duration:300,delay:500});
+  an(cl,[{transform:'translate(0,0)'},{transform:'translate(-30px,-26px)',offset:.35},{transform:'translate(-42px,128px)'}],{duration:460,easing:ease.inq});
+  setTimeout(()=>{parts.forEach((e,i)=>an(e,i==0&&!many?[{opacity:0,transform:'translateY(-30px) scale(.1)'},{opacity:1,transform:'scale(1.1)',offset:.7},{opacity:1,transform:'none'}]:[{opacity:0,transform:'translateY(18px)'},{opacity:1,transform:'none'}],{duration:400,delay:i*70,easing:ease.out}));
+   an(cl,[{transform:'translate(-42px,128px)'},{transform:'translate(-52px,-30px)',offset:.55},{transform:'translate(-62px,0)'}],{duration:560,delay:120,easing:ease.out})},440)}
+ if(VV=='spring'){an(nb,[{transform:'translateY(-480px)'},{transform:'translateY(0) scaleY(.9)',offset:.6},{transform:'scaleY(1.03)',offset:.8},{transform:'none'}],{duration:620,easing:ease.inq});nb.style.transformOrigin='50% 0';parts.forEach(e=>e.style.opacity=1);
+  tl.forEach((t,i)=>an(t,[{transform:'none',opacity:1},{transform:'translateY(14px) scale(1.04,.9)',opacity:1,offset:.5},{transform:'translateY(60px) scale(.9)',opacity:0}],{duration:420,delay:200+i*30,easing:ease.out}));
+  an(c,[{opacity:0,transform:'translateY(-30px)'},{opacity:1,transform:'none'}],{duration:420,delay:300,easing:ease.spring})}}
+function takeOut(s,many){const tl=[...s.querySelectorAll('.tl')],cl=s.querySelector('.clawd'),pl=s.querySelector('.pill'),c=s.querySelector('.cw'),nb=s.querySelector('.nb');
+ const parts=[...nb.children];an(c,[{opacity:1},{opacity:0}],{duration:150});an(cl,[{transform:'translateX(-62px)'},{transform:'translateX(0)'}],{duration:380,delay:120,easing:VV=='bounce'?ease.bounce:ease.out});an(pl,[{opacity:0},{opacity:1}],{duration:200,delay:150});
+ if(VV=='spring')an(nb,[{transform:'none'},{transform:'translateY(-480px)'}],{duration:280,easing:ease.inq});
+ else parts.forEach((e,i)=>an(e,[{opacity:1,transform:'none'},{opacity:0,transform:VV=='bounce'?'translateY(24px)':'none'}],{duration:180,delay:i*20,easing:ease.inq}));
+ tl.forEach((t,i)=>an(t,VV=='bounce'?[{transform:'translateY(-40px)',opacity:0},{transform:'none',opacity:1}]:VV=='spring'?[{transform:'scale(.6)',opacity:0},{transform:'scale(1.05)',opacity:1,offset:.7},{transform:'none',opacity:1}]:[{opacity:0},{opacity:1}],{duration:VV=='clawd'?260:480,delay:160+i*55,easing:VV=='bounce'?ease.bounce:ease.out}))}
+function notify(many){reset('s2');const setTimeout=tm('s2');const s=$('s2');s.querySelector('.nb')?.remove();s.querySelector('.cw')?.remove();s.insertAdjacentHTML('beforeend',(many?manyChats():oneChat())+cw(many?3:1));setTimeout(()=>takeIn(s,many),300);setTimeout(()=>takeOut(s,many),3300)}
+// 3 back: today's header pill, the tile flashes and fills
+function back(){reset('s3');const setTimeout=tm('s3');const s=$('s3'),t=s.querySelector('[data-i="1"]'),cl=s.querySelector('.clawd'),band=s.querySelector('.band'),bp=s.querySelector('.bp');
+ setTimeout(()=>{an(band,[{opacity:0},{opacity:1}],{duration:160});
+  if(VV=='bounce'){an(bp,[{opacity:0,transform:'translate(-50%,-70px)'},{opacity:1,transform:'translate(-50%,0)'}],{duration:520,easing:ease.bounce});setTimeout(()=>{const r=bp.getBoundingClientRect(),sb=s.getBoundingClientRect();burst(s,r.left-sb.left+34,r.top-sb.top+26)},380)}
+  if(VV=='clawd'){bp.style.zIndex=1;cl.style.zIndex=2;an(cl,[{transform:'none'},{transform:'translateY(-16px)'},{transform:'none'}],{duration:380,iterations:2,easing:ease.out});an(bp,[{opacity:0,transform:'translate(-50%,0) scale(.1)',transformOrigin:'60% 50%'},{opacity:1,transform:'translate(-50%,0) scale(1.06)',offset:.7},{opacity:1,transform:'translate(-50%,0) scale(1)'}],{duration:460,delay:300,easing:ease.out})}
+  if(VV=='spring')an(bp,[{opacity:1,transform:'translate(-50%,-80px)'},{opacity:1,transform:'translate(-50%,0) scale(1.08,.85)',offset:.6},{opacity:1,transform:'translate(-50%,0) scale(.97,1.04)',offset:.8},{opacity:1,transform:'translate(-50%,0)'}],{duration:560,easing:ease.inq});
+  const p=t.querySelector('.pct'),b=t.querySelector('.bar i');b.className='';b.style.width='0%';
+  setTimeout(()=>{an(b,[{width:'0%'},{width:VV=='spring'?'104%':'102%',offset:.8},{width:'100%'}],{duration:600,easing:ease.out});p.classList.add('pct');count(p,0,100,600,VV=='spring');
+   an(p,[{opacity:1},{opacity:.25},{opacity:1}],{duration:500,delay:600});if(VV=='bounce')an(p,[{transform:'scale(1)'},{transform:'scale(1.12)',offset:.5},{transform:'scale(1)'}],{duration:420,delay:550,easing:ease.bounce});
+   t.querySelector('.ln').innerHTML='<span class="dim">Resets 7d 0h</span><br><span class="faint">Won\'t run out</span>'},350);
+  setTimeout(()=>{an(bp,[{opacity:1},{opacity:0,transform:VV=='spring'?'translate(-50%,-80px)':'translate(-50%,-12px)'}],{duration:200,easing:ease.inq});an(band,[{opacity:1},{opacity:0}],{duration:200,delay:120})},4000)},300)}
+// 4 numbers
+let nUp=false;function numbers(){const s=$('s4'),t=s.querySelector('[data-i="3"]'),p=t.querySelector('.pct'),b=t.querySelector('.bar i'),cl=s.querySelector('.clawd');
+ nUp=!nUp;const from=parseInt(p.textContent),to=nUp?19:94;count(p,from,to,450,VV=='spring');
+ const w=parseFloat(b.style.width);an(b,[{width:w+'%'},{width:(to+(to>w?3:-3))+'%',offset:.8},{width:to+'%'}],{duration:500,easing:ease.out});b.style.width=to+'%';
+ p.style.transition='color .45s';p.style.color=to<20?'#E0A458':'';t.querySelector('.ln').innerHTML=to<20?'<span class="dim">Resets 6d 8h</span><br><span class="amb">Out in 9h 10m</span>':'<span class="dim">Resets 6d 8h</span><br><span class="faint">Won\'t run out</span>';
+ if(VV=='bounce')setTimeout(()=>an(p,[{transform:'translateY(0)'},{transform:'translateY(-8px)'},{transform:'translateY(0)'}],{duration:300,easing:ease.out}),450);
+ if(VV=='clawd')an(cl,[{transform:'translateX(0)'},{transform:'translate(14px,-10px)',offset:.4},{transform:'translateX(0)'}],{duration:500,easing:ease.out})}
+// 5 detail
+function detail(){reset('s5');const setTimeout=tm('s5');const s=$('s5'),z=s.querySelector('.zoom'),tg=s.querySelector('.tg'),cl=s.querySelector('.clawd');
+ z.style.display='block';z.innerHTML=`<div style="padding:36px"><div style="font-size:28px;color:#D8D6D0">Personal<span class="dot"></span></div><div class="amb" style="font-size:96px;line-height:1;margin-top:10px;letter-spacing:-2px">5%</div><div style="font-size:26px;margin-top:16px" class="dim">Resets Wed 12:42 PM</div><div style="font-size:26px;margin-top:4px" class="amb">Out in 7h 37m</div><div style="font-size:22px;margin-top:26px" class="dim">Weekly · 5% left</div><div class="bar" style="margin-top:10px;width:408px"><i style="width:5%"></i><b style="left:15%"></b></div></div>`;
+ const from='inset(76px 240px 210px 20px round 0px)',to='inset(0px 0px 0px 0px round 0px)';
+ const k=VV=='bounce'?[{clipPath:from,opacity:.2},{clipPath:to,opacity:1}]:VV=='spring'?[{clipPath:from,opacity:.2,transform:'scale(1)'},{clipPath:to,opacity:1,transform:'scale(1.04)',offset:.7},{clipPath:to,opacity:1,transform:'scale(1)'}]:[{clipPath:from,opacity:.2},{clipPath:to,opacity:1}];
+ setTimeout(()=>{an(z,k,{duration:VV=='spring'?520:380,easing:VV=='bounce'?ease.bounce:ease.out});an(tg,[{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.92)'}],{duration:240});
+  if(VV=='clawd')an(cl,[{transform:'translateY(0)'},{transform:'translateY(-80px)'}],{duration:300,easing:ease.inq})},300);
+ setTimeout(()=>{an(z,[{clipPath:to,opacity:1},{clipPath:from,opacity:0}],{duration:VV=='spring'?220:260,easing:VV=='bounce'?ease.out:ease.inq});an(tg,[{opacity:0,transform:'scale(.92)'},{opacity:1,transform:'scale(1)'}],{duration:VV=='bounce'?420:300,delay:80,easing:VV=='bounce'?ease.bounce:ease.out});
+  if(VV=='clawd')an(cl,[{transform:'translateY(-80px)'},{transform:'translateY(0) scale(1.15,.85)',offset:.8},{transform:'none'}],{duration:420,delay:100,easing:ease.out})},2900)}
+// 6 night
+function night(){reset('s6');const setTimeout=tm('s6');const s=$('s6'),tl=[...s.querySelectorAll('.tl')],ck=s.querySelector('.clk'),hd=[...s.querySelectorAll('.hd.pill')],cl=s.querySelector('.clawd'),nd=s.querySelector('.nd'),nw=s.querySelector('.nw');
+ const am=ck.querySelector('span');const go=(rev)=>{
+ const big={transform:'translate(54px,74px) scale(3)'},small={transform:'translate(0,0) scale(1)'};ck.style.transformOrigin='0 0';
+ if(!rev){an(am,[{opacity:1},{opacity:0}],{duration:200});hd.forEach(h=>an(h,[{opacity:1},{opacity:0}],{duration:200}));
+  if(VV=='clawd'){hop(cl,1,16);an(cl,[{opacity:1},{opacity:0}],{duration:250,delay:420})}else an(cl,[{opacity:1},{opacity:0}],{duration:250});
+  tl.forEach((t,i)=>an(t,VV=='bounce'?[{transform:'none',opacity:1},{transform:'translateY(260px) rotate('+(i%2?6:-6)+'deg)',opacity:0}]:VV=='spring'?[{transform:'scale(1)',opacity:1},{transform:'scale(.3)',opacity:0}]:[{opacity:1},{opacity:0}],{duration:VV=='bounce'?520:300,delay:i*50,easing:VV=='bounce'?ease.inq:ease.out}));
+  an(ck,[small,VV=='clawd'?big:{transform:'translate(54px,74px) scale(3.15)',offset:.75},big],{duration:VV=='spring'?620:560,delay:200,easing:VV=='bounce'?ease.bounce:ease.out});
+  an(nd,[{opacity:0},{opacity:1}],{duration:300,delay:620});an(nw,[{opacity:0},{opacity:1}],{duration:300,delay:700})}
+ else{an(nd,[{opacity:1},{opacity:0}],{duration:160});an(nw,[{opacity:1},{opacity:0}],{duration:160});an(ck,[big,small],{duration:420,easing:ease.out});
+  an(am,[{opacity:0},{opacity:1}],{duration:200,delay:300});hd.forEach(h=>an(h,[{opacity:0},{opacity:1}],{duration:200,delay:300}));an(cl,[{opacity:0},{opacity:1}],{duration:250,delay:320});
+  tl.forEach((t,i)=>an(t,VV=='bounce'?[{transform:'translateY(-60px)',opacity:0},{transform:'none',opacity:1}]:VV=='spring'?[{transform:'scale(.3)',opacity:0},{transform:'scale(1.06)',opacity:1,offset:.7},{transform:'none',opacity:1}]:[{opacity:0},{opacity:1}],{duration:480,delay:260+i*60,easing:VV=='bounce'?ease.bounce:ease.out}))}};
+ go(false);setTimeout(()=>go(true),2800)}
+$('all').onclick=()=>{startup();setTimeout(()=>notify(false),0);setTimeout(back,0);setTimeout(numbers,300);setTimeout(detail,0);setTimeout(night,0)};
+setV('bounce');setTimeout(startup,600);
+</script></body></html>

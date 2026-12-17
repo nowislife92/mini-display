@@ -183,7 +183,7 @@ static void test_gate_cools_down_after_no_answer(void) {
 }
 
 // The whole exchange over a link that loses chunks: a host that keeps a
-// window and rewinds on RESEND or silence (clawdmeter-ble's ota::Sender
+// window and rewinds on RESEND or silence (mini-display-ble's ota::Sender
 // behaves the same) against the device's receive path and a slow flash.
 static void test_lossy_link_delivers_the_image_intact(void) {
     const uint32_t size = 50000, chunk = 244, cap = 4096;

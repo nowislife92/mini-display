@@ -1,0 +1,13 @@
+# SIM_CMDS="6150:preview weather;8900:preview weather-rain"
+{"name":"Home","hold_ms":300,"s":47,"sr":196,"w":83,"wr":1700,"st":"allowed","t":1797342500,"tf":12,"ok":true,"an":"Work"}
+{"name":"Tiles","hold_ms":2700,"ma":[{"n":"Work","w":72,"s":42,"wr":1460,"e":70,"u":1},{"n":"Side project","w":0,"wr":9060,"s":3,"e":0},{"n":"Client","w":100,"wr":1740,"e":70},{"n":"Codex","w":4,"wr":3750,"s":34,"e":48,"cx":1}]}
+{"name":"Studio brightness","hold_ms":500,"br":{"d":9,"n":9}}
+{"name":"Time and date","hold_ms":2400,"nc":{"on":1,"t":1797329700,"z":0,"f":24,"q":0}}
+{"name":"Phone","hold_ms":350,"dk":"phone"}
+{"name":"Three waiting","hold_ms":400,"wc":{"r":1,"n":3,"c":[["deadbee0","Mini Display","main","Chat 0","","MD","505048"],["deadbee1","Mini Display","main","Chat 1","","MD","505048"],["deadbee2","Mini Display","main","Chat 2","","MD","505048"]]}}
+{"name":"Up","hold_ms":1150,"nc":{"on":1,"t":2137948980,"z":-345,"f":12,"q":1}}
+{"name":"Left","hold_ms":1150,"nc":{"on":1,"t":2485074480,"z":150,"f":12,"q":1}}
+{"name":"Right","hold_ms":1150,"nc":{"on":1,"t":1790734380,"z":645,"f":12,"q":1}}
+{"name":"Down","hold_ms":1150,"nc":{"on":1,"t":1790749680,"z":390,"f":12,"q":1}}
+{"name":"Back above clock","hold_ms":4600,"md":{"alert":[1,1,"Side project"]}}
+{"name":"Limit above clock","hold_ms":4900,"md":{"alert":[2,3,"Client"]}}

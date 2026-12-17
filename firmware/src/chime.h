@@ -5,7 +5,7 @@
 // a plain I2S amp. A board's sound.cpp fills in a
 // ChimeConfig (its I2S pins, codec address, volume, and a power-amp enable
 // hook) and calls chime_init() once; the ding (ding.h) is rendered in the
-// background after setup and streamed over I2S by a one-shot FreeRTOS
+// background after setup and streamed over I2S by a dedicated FreeRTOS
 // task, so the LVGL loop never blocks. It plays once at boot. Any sample rate
 // the ES8311 table has works; 16-bit stereo out.
 //
@@ -43,16 +43,15 @@ struct ChimeConfig {
 // engine inert (chime_play becomes a no-op). Wire/I2C must already be up.
 bool chime_init(const ChimeConfig& cfg);
 
-// Queue one ding (non-blocking). No-op if not ready or already playing;
-// before the render is done, it plays when the render finishes.
-void chime_play(void);
+// Queue one ding (non-blocking). A new request replaces the previous
+// sound at a chunk boundary. Uncached sounds jump ahead of background rendering.
+void chime_play(unsigned pick = 0, bool preview = false);
 // A ding is playing (or about to).
 bool chime_busy(void);
 
 // Call every loop: the first call starts the background render.
-void chime_tick(void);
+void chime_tick(bool allowed = true);
 
 // Speaker tuning: set the ding's gain (0..1 of its own level) and, when volume >= 0, the
-// codec volume (0..100) until reboot, then play it (after a background
-// re-render when the gain changed).
+// codec volume (0..100) until reboot, then play it.
 void chime_tune(float gain, int volume);

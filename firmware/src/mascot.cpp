@@ -16,6 +16,7 @@ static lv_obj_t*      big_img = NULL;    // lurk + attention Clawd (PSRAM only)
 static uint8_t*       big_buf = NULL;
 static lv_image_dsc_t big_dsc;
 
+static int header_limit = 0;
 static int cell = 3, slot_x = 0, feet_y = 0, screen_w = 480, screen_h = 480;
 static bool round_panel = false;
 static int lurk_cell = 8, lurk_feet_y = 384;
@@ -87,19 +88,30 @@ static const char* const CORNER_ANIMS[] = {
 static void render(const ClawdAnim* a, uint16_t f, bool mirror, lv_image_dsc_t* d,
                    uint8_t* b, lv_obj_t* o, int c, int px, int feet) {
     if (!a || !b || !o) return;
-    const int w = a->w * c, h = a->h * c;
+    const int full_w = a->w * c, full_h = a->h * c;
+    const bool header = o == img && header_limit && feet - full_h < 72;
+    const int w = header && full_w > header_limit ? header_limit : full_w;
+    const int h = (full_h * w + full_w / 2) / full_w;
+    if (header) {
+        px = slot_x + 24 - w / 2;
+        feet -= (full_h - h) / 2;
+    }
     uint16_t* color = (uint16_t*)b;
     uint8_t*  alpha = b + (size_t)w * h * 2;
     const uint8_t* src = clawd_frame(a, f);
-    for (int gy = 0; gy < a->h; gy++) {
-        for (int gx = 0; gx < a->w; gx++) {
+    if (!src) return;
+    for (int y = 0; y < h; ++y) {
+        const int gy = (2 * y + 1) * a->h / (2 * h);
+        // Use the ordinary pixel grid for full-size frames. In a narrow
+        // header sample cell centres so the figure keeps its proportions.
+        for (int x0 = 0; x0 < w; ) {
+            const int gx = (2 * x0 + 1) * a->w / (2 * w);
+            const int stop = w == full_w ? x0 + c : x0 + 1;
             uint8_t code = src[gy * a->w + (mirror ? a->w - 1 - gx : gx)];
             uint16_t col = (code && code < CLAWD_PALETTE_SIZE) ? a->palette[code] : 0;
-            uint8_t  al  = code ? 255 : 0;
-            for (int dy = 0; dy < c; dy++) {
-                uint16_t* cp = &color[(gy * c + dy) * w + gx * c];
-                uint8_t*  ap = &alpha[(gy * c + dy) * w + gx * c];
-                for (int dx = 0; dx < c; dx++) { cp[dx] = col; ap[dx] = al; }
+            for (; x0 < stop; ++x0) {
+                color[y * w + x0] = col;
+                alpha[y * w + x0] = code ? 255 : 0;
             }
         }
     }
@@ -114,10 +126,23 @@ static void render(const ClawdAnim* a, uint16_t f, bool mirror, lv_image_dsc_t* 
     lv_obj_invalidate(o);
 }
 
+// Keep animation state running under a modal, even if the actor changes sprites.
+static bool covered = false;
+static bool corner_visible = false, big_visible = false;
+
 static void show(lv_obj_t* o, bool on) {
     if (!o) return;
-    if (on) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
-    else               lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    if (o == img) corner_visible = on;
+    if (o == big_img) big_visible = on;
+    if (on && !covered) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+void mascot_cover(bool on) {
+    if (covered == on) return;
+    covered = on;
+    show(img, corner_visible);
+    show(big_img, big_visible);
 }
 
 // Where the glass ends on a row: the panel's edge, or the circle's on a round
@@ -336,7 +361,7 @@ void mascot_leave(uint16_t spd) {
         return;
     }
     // Out through the nearest edge (he may be on his way back from the right).
-    const int target = x > screen_w / 2 ? off_right_x() : off_left_x();
+    const int target = !header_limit && x > screen_w / 2 ? off_right_x() : off_left_x();
     walk_to(target, spd, AFTER_AWAY);
 }
 
@@ -571,4 +596,13 @@ void mascot_tick(void) {
         }
     }
     draw_corner();
+}
+
+void mascot_header(int seat_x, int limit) {
+    if (!img || (slot_x == seat_x && limit == header_limit)) return;
+    header_limit = limit;
+    if (mode == M_SEATED || mode == M_ACT) x = seat_x;
+    if (mode == M_WALK && after == AFTER_SEAT) walk_target = seat_x;
+    slot_x = seat_x;
+    if (mode == M_SEATED || mode == M_ACT) draw_corner();
 }

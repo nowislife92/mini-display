@@ -1,0 +1,233 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Mini Display · the Mac app, streamlined</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0B0B0B;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 80px;-webkit-font-smoothing:antialiased}
+h1{font-size:26px;font-weight:600;color:#fff}
+h2{font-size:18px;font-weight:600;color:#fff;margin:56px 0 4px}
+p.lead{color:#9a9a9a;max-width:980px;margin-top:4px}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+table.map{border-collapse:collapse;margin-top:16px;width:1020px;font-size:13.5px}
+table.map th{text-align:left;color:#fff;font-weight:600;padding:8px 12px;border-bottom:1px solid #2a2a2a}
+table.map td{padding:8px 12px;border-bottom:1px solid #1d1d1d;vertical-align:top;color:#bbb}
+table.map td:first-child{color:#eee;width:250px}
+.cut{color:#E57A6A}.mv{color:#9a9a9a}.new{color:#9CC27A}
+.win{width:1020px;border-radius:12px;overflow:hidden;display:flex;background:#141414;border:1px solid #2a2a2a;box-shadow:0 30px 80px rgba(0,0,0,.6);margin-top:22px}
+.side{width:210px;background:#0E0E0E;border-right:1px solid #222;padding:14px 12px;display:flex;flex-direction:column}
+.lights{display:flex;gap:8px;margin:2px 4px 22px}.lights i{width:12px;height:12px;border-radius:50%;background:#3a3a3a}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 18px;font-weight:600;font-size:15px;color:#fff}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav div{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:#A8A8A8;font-size:13.5px}
+.nav div.on{background:#222;color:#fff}
+.badge{margin-left:auto;font-size:11px;background:#F2F2F2;color:#000;border-radius:9px;padding:0 6px;font-weight:600}
+.main{flex:1;padding:28px 36px 32px;position:relative}
+.h{font-size:22px;font-weight:600;color:#fff;letter-spacing:-.3px}
+.sub{color:#8a8a8a;margin-top:2px;font-size:13px}
+.seg{display:inline-flex;background:#1E1E1E;border-radius:9px;padding:3px;gap:2px}
+.seg span{padding:5px 13px;border-radius:7px;font-size:13px;color:#A8A8A8;white-space:nowrap}
+.seg span.on{background:#F2F2F2;color:#000;font-weight:600}
+.card{background:#191919;border:1px solid #242424;border-radius:12px}
+.grp{font-size:12px;color:#7a7a7a;margin:24px 0 8px 2px;letter-spacing:.3px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:13px 18px;border-top:1px solid #222;min-height:56px}
+.row:first-child{border-top:none}
+.rl{font-size:14px;color:#fff}.rs{font-size:12.5px;color:#8a8a8a;margin-top:1px;max-width:460px}
+.acc{display:grid;grid-template-columns:240px 1fr 100px;align-items:center;gap:20px;padding:15px 20px;border-top:1px solid #222}
+.acc:first-child{border-top:none}
+.an{font-size:14.5px;color:#fff;font-weight:500;display:flex;align-items:center;gap:8px}
+.am{font-size:12.5px;color:#8a8a8a;margin-top:2px}
+.track{height:6px;border-radius:3px;background:#2A2A2A;position:relative}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#EDEDED}
+.track b{position:absolute;top:-3px;width:2px;height:12px;background:#777;border-radius:1px}
+.ap{text-align:right;font-size:22px;color:#fff;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
+.ap small{font-size:12px;color:#8a8a8a;font-weight:400;margin-left:3px}
+.chip{font-size:11px;border-radius:9px;padding:1px 8px;font-weight:500;background:#262626;color:#ddd;white-space:nowrap}
+.ok{color:#9CC27A}.warn{color:#E3A857}.bad{color:#E57A6A}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 13px;border-radius:8px;font-size:13px;font-weight:500;background:#262626;color:#eee;border:1px solid #303030;white-space:nowrap}
+.btn.p{background:#F2F2F2;color:#000;border-color:#F2F2F2}
+.btn.q{background:transparent;border-color:transparent;color:#aaa;padding:0 6px}
+.tog{width:36px;height:21px;border-radius:11px;background:#3a3a3a;position:relative;flex:none}
+.tog::after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#bbb}
+.tog.on{background:#F2F2F2}.tog.on::after{left:17px;background:#111}
+.sel{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 10px 0 12px;border-radius:8px;background:#222;border:1px solid #303030;color:#eee;font-size:13px;white-space:nowrap}
+.chat{display:flex;gap:14px;align-items:center;padding:14px 18px;border-top:1px solid #222}
+.chat:first-child{border-top:none}
+.ico{width:36px;height:36px;border-radius:9px;background:#262626;display:flex;align-items:center;justify-content:center;color:#ddd;font-weight:600;font-size:15px;flex:none}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.note{color:#aaa;margin-top:12px;max-width:1020px}.note b{color:#fff}
+.steps{display:flex;gap:4px}.steps i{width:14px;height:8px;border-radius:4px;background:#2c2c2c}.steps i.on{background:#EDEDED}
+.panel{width:340px;background:rgba(28,28,28,.97);border:1px solid #363636;border-radius:12px;padding:12px;color:#eee;box-shadow:0 20px 50px rgba(0,0,0,.6)}
+.pl{font-size:11px;color:#7d7d7d;letter-spacing:.4px;margin:12px 4px 6px}
+.prow{display:flex;justify-content:space-between;align-items:center;padding:6px 6px;font-size:13px}
+.flex{display:flex;gap:44px;align-items:flex-start;flex-wrap:wrap}
+</style></head><body>
+<h1>The Mac app, streamlined</h1>
+<p class="lead">The same foundation (usage, chats, desk status, board settings), now on four pages instead of seven. Settings that do nothing on a dark-only, one-board setup are gone; everything else is in plain words.</p>
+
+<h2>What moves where</h2>
+<table class="map">
+<tr><th>Today</th><th>New home</th></tr>
+<tr><td>Overview</td><td><b style="color:#fff">Usage</b>: chats waiting for you, every account, desk status.</td></tr>
+<tr><td>Device</td><td><b style="color:#fff">Board</b>: connection, screen, Clawd, buttons, sound, board software.</td></tr>
+<tr><td>Flash (board catalog, every board)</td><td class="mv">Gone as a page. Board → Board software: "Update" over the air, "Reinstall over USB" for rescue.</td></tr>
+<tr><td>Accounts + Hooks</td><td><b style="color:#fff">Accounts</b>: one page. Hooks become <i>"Instant updates"</i>, with one switch per account.</td></tr>
+<tr><td>Settings</td><td><b style="color:#fff">Settings</b>: open at login, menu bar, Mac chime, updates, help.</td></tr>
+<tr><td>Theme: colour cards, custom colours, "system" theme</td><td class="cut">Removed: dark only.</td></tr>
+<tr><td>Accounts on the board: All / One at a time</td><td class="cut">Removed: the board always shows all accounts as tiles.</td></tr>
+<tr><td>Attention animation length, Face on tap</td><td class="cut">Removed: fixed at sensible values (30 s; a knock opens Desk status now).</td></tr>
+<tr><td>Animation silliness 1–5</td><td class="mv">Clawd's energy: Calm / Normal / Lively.</td></tr>
+<tr><td>Usage checks (poll interval), Claude Code executable, config and log paths</td><td class="mv">Automatic. Settings → Help has "Open log" and "Open settings file".</td></tr>
+<tr><td>Clear saved device, Clear the board's pairing</td><td class="mv">Board → "Forget this board" (one button, both actions).</td></tr>
+<tr><td>Setup guide: Welcome, Your board, Flash, Pair, Hooks, Done</td><td class="mv">3 steps: Connect the board → Add accounts → Done (Wi-Fi offered in step 1).</td></tr>
+<tr><td>—</td><td class="new">New: Wi-Fi, "Number on the board", "When your Mac is away", the offline status line.</td></tr>
+</table>
+
+<h2>Usage</h2>
+<div class="win"><div class="side" data-on="Usage"></div><div class="main">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start">
+    <div><div class="h">Usage</div><div class="sub" style="display:flex;align-items:center;gap:7px"><span class="dot" style="background:#9CC27A"></span>Board connected over Wi-Fi · updated 10:15</div></div>
+    <div style="text-align:right"><div class="seg"><span>Here</span><span>Phone</span><span class="on">Away</span></div><div class="sub" style="font-size:11.5px;margin-top:6px">Desk status · shown on the board and sent to your PM chat</div></div>
+  </div>
+  <div class="grp">WAITING FOR YOU</div>
+  <div class="card">
+    <div class="chat"><div class="ico">M</div><div style="flex:1"><div style="font-size:12.5px;color:#8a8a8a">Mini Display / dev</div><div style="font-size:15px;color:#fff;margin-top:1px">Fix the Wi-Fi setup sheet</div></div><span style="color:#8a8a8a;font-size:12.5px;margin-right:6px">2 min</span><span class="btn">Open in Orca</span><span class="btn q">Hide</span></div>
+    <div class="chat"><div class="ico">P</div><div style="flex:1"><div style="font-size:12.5px;color:#8a8a8a">Product Manager</div><div style="font-size:15px;color:#fff;margin-top:1px">Onboarding copy</div></div><span style="color:#8a8a8a;font-size:12.5px;margin-right:6px">9 min</span><span class="btn">Open in Orca</span><span class="btn q">Hide</span></div>
+  </div>
+  <div class="grp">ACCOUNTS</div>
+  <div class="card" id="accs"></div>
+  <div style="display:flex;justify-content:flex-end;margin-top:16px"><span class="btn">${refresh} Check now</span></div>
+</div></div>
+<p class="note"><span class="tag">U1</span><b>Usage.</b> The first thing you see is what needs you, then how much is left. "Open in Orca" jumps to the chat. If usage can't be read, the status dot turns amber: "Offline · trying again in 10 s".</p>
+
+<h2>Board</h2>
+<div class="win"><div class="side" data-on="Board"></div><div class="main">
+  <div class="h">Board</div><div class="sub">Waveshare AMOLED 2.16</div>
+  <div class="grp">CONNECTION</div>
+  <div class="card">
+    <div class="row"><div style="display:flex;gap:14px;align-items:center"><span>${wifi}</span><div><div class="rl">Wi-Fi</div><div class="rs">Home Network · connected</div></div></div><span class="btn">Change network</span></div>
+    <div class="row"><div style="display:flex;gap:14px;align-items:center"><span style="color:#8a8a8a">${bt}</span><div><div class="rl">Bluetooth</div><div class="rs">Backup when Wi-Fi is down</div></div></div><span class="chip ok" style="background:#1f2a18">Paired</span></div>
+  </div>
+  <div class="grp">SCREEN</div>
+  <div class="card">
+    <div class="row"><div><div class="rl">Big number</div><div class="rs">On each account's tile</div></div><div class="seg"><span class="on">% left</span><span>% used</span></div></div>
+    <div class="row"><div><div class="rl">Brightness</div></div><div style="display:flex;gap:18px;align-items:center"><span class="sub" style="margin:0">Day</span><div class="steps">${steps7}</div><span class="sub" style="margin:0 0 0 8px">Night</span><div class="steps">${steps3}</div></div></div>
+    <div class="row"><div><div class="rl">Clock</div></div><div class="seg"><span class="on">Like this Mac</span><span>12-hour</span><span>24-hour</span></div></div>
+    <div class="row"><div><div class="rl">Night clock</div><div class="rs">While your Mac is locked, the board shows just the time, dimmed</div></div><div class="tog on"></div></div>
+    <div class="row"><div><div class="rl">When your Mac is off or asleep</div><div class="rs">After 2 minutes without word from your Mac</div></div><div class="seg"><span class="on">Show the time</span><span>Keep last usage</span></div></div>
+  </div>
+  <div class="grp">CLAWD</div>
+  <div class="card">
+    <div class="row"><div><div class="rl">Energy</div><div class="rs">How much he moves around</div></div><div class="seg"><span>Calm</span><span class="on">Normal</span><span>Lively</span></div></div>
+    <div class="row"><div><div class="rl">Big face when idle</div><div class="rs">His face fills the screen after a quiet stretch</div></div><span class="sel">After 15 min ${chev}</span></div>
+  </div>
+  <div class="grp">BUTTONS AND KNOCKS</div>
+  <div class="card">
+    <div class="row"><div class="rl">Left button</div><span class="sel">Brightness ${chev}</span></div>
+    <div class="row"><div class="rl">Middle button</div><span class="sel">Desk status ${chev}</span></div>
+    <div class="row"><div class="rl">Right button</div><span class="sel">Next account ${chev}</span></div>
+    <div class="row"><div><div class="rl">Knock on the case</div><div class="rs">One knock opens Desk status; each knock after moves to the next</div></div><div class="tog on"></div></div>
+  </div>
+  <div class="grp">SOUND</div>
+  <div class="card">
+    <div class="row"><div><div class="rl">Chime when a chat needs you</div></div><div class="tog on"></div></div>
+    <div class="row"><div><div class="rl">Chime when an account is back</div><div class="rs">When a limit resets and the account can be used again</div></div><div class="tog on"></div></div>
+    <div class="row"><div><div class="rl">Quiet hours</div><div class="rs">No chimes, every day</div></div><div style="display:flex;gap:8px;align-items:center"><span class="sel">10:00 PM</span><span class="sub" style="margin:0">to</span><span class="sel">8:00 AM</span></div></div>
+  </div>
+  <div class="grp">BOARD SOFTWARE</div>
+  <div class="card">
+    <div class="row"><div><div class="rl">Version mini-2.9.0</div><div class="rs ok">Up to date</div></div><span class="btn">Check for update</span></div>
+    <div class="row"><div><div class="rl">Reinstall over USB</div><div class="rs">If the board won't start or connect. Plug it into this Mac first.</div></div><span class="btn">Reinstall…</span></div>
+    <div class="row"><div><div class="rl">Forget this board</div><div class="rs">Unpairs it and clears its Wi-Fi, so you can set it up again</div></div><span class="btn" style="color:#E57A6A">Forget…</span></div>
+  </div>
+</div></div>
+<p class="note"><span class="tag">B1</span><b>Board.</b> Every board setting is on one page, in the order you'd reach for it. The three buttons get a simple menu each; the full keyboard-shortcut editor is gone (see question 3).</p>
+
+<h2>Accounts</h2>
+<div class="win"><div class="side" data-on="Accounts"></div><div class="main">
+  <div style="display:flex;justify-content:space-between;align-items:center"><div><div class="h">Accounts</div><div class="sub">Every Claude and Codex account whose usage you follow</div></div><span class="btn p">${plus} Add account</span></div>
+  <div class="card" style="margin-top:22px" id="acclist"></div>
+  <div class="grp">IN USE</div>
+  <div class="card">
+    <div class="row"><div><div class="rl">The account in use</div><div class="rs">Marked with a dot on the board and first in the menu</div></div><div class="seg"><span class="on">Same as Orca</span><span>Most recent</span></div></div>
+  </div>
+  <div class="grp">ORCA</div>
+  <div class="card">
+    <div class="row"><div><div class="rl">Show waiting chats</div><div class="rs">On the board and in the menu, by project and chat name</div></div><div class="tog on"></div></div>
+    <div class="row"><div><div class="rl">Send desk status to your PM chat</div></div><div class="tog on"></div></div>
+  </div>
+</div></div>
+<p class="note"><span class="tag">AC1</span><b>Accounts.</b> "Hooks" become <b>Instant updates</b>: a switch on each account. Turning it on shows the exact change to Claude Code's settings file before saving, as today.</p>
+
+<h2>Settings</h2>
+<div class="win"><div class="side" data-on="Settings"></div><div class="main">
+  <div class="h">Settings</div>
+  <div class="grp">GENERAL</div>
+  <div class="card">
+    <div class="row"><div class="rl">Open at login</div><div class="tog on"></div></div>
+    <div class="row"><div><div class="rl">Menu bar</div><div class="rs">Beside the icon</div></div><div class="seg"><span class="on">Icon only</span><span>% left (in use)</span></div></div>
+    <div class="row"><div><div class="rl">Chime on this Mac</div><div class="rs">When a chat needs you, as well as on the board</div></div><div class="tog"></div></div>
+  </div>
+  <div class="grp">UPDATES</div>
+  <div class="card">
+    <div class="row"><div><div class="rl">Mini Display 2.9.0</div><div class="rs ok">Up to date</div></div><span class="btn">Check now</span></div>
+    <div class="row"><div class="rl">Check automatically</div><div class="tog on"></div></div>
+  </div>
+  <div class="grp">HELP</div>
+  <div class="card">
+    <div class="row"><div><div class="rl">Set up again</div><div class="rs">Connect a board, add accounts</div></div><span class="btn">Start</span></div>
+    <div class="row"><div class="rl">Activity log</div><span class="btn">Open log</span></div>
+    <div class="row"><div class="rl">Settings file</div><span class="btn">Show in Finder</span></div>
+  </div>
+  <div style="margin-top:24px"><span class="btn">Quit Mini Display</span></div>
+</div></div>
+<p class="note"><span class="tag">S1</span><b>Settings.</b> Only what's about the app itself. The usage-check timing is automatic, with no "Usage checks" choice.</p>
+
+<h2>Menu bar</h2>
+<div class="flex" style="margin-top:22px">
+  <div class="panel">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:2px 4px 4px"><span style="display:flex;gap:9px;align-items:center;font-weight:600">${mark} Mini Display</span><span style="font-size:12px;color:#9a9a9a;display:flex;gap:6px;align-items:center"><span class="dot" style="background:#9CC27A"></span>Wi-Fi</span></div>
+    <div class="pl">WAITING FOR YOU</div>
+    <div style="background:#232323;border-radius:9px;padding:10px 12px;display:flex;gap:10px;align-items:center"><div class="ico" style="width:28px;height:28px;font-size:12px">M</div><div style="flex:1"><div style="font-size:11.5px;color:#8a8a8a">Mini Display / dev</div><div style="font-size:13.5px">Fix the Wi-Fi setup sheet</div></div><span style="font-size:11.5px;color:#8a8a8a">+1</span></div>
+    <div class="pl">ACCOUNTS</div>
+    <div id="mrows"></div>
+    <div class="pl">DESK STATUS</div>
+    <div class="seg" style="width:100%;display:flex"><span style="flex:1;text-align:center">Here</span><span style="flex:1;text-align:center">Phone</span><span class="on" style="flex:1;text-align:center">Away</span></div>
+    <div style="height:1px;background:#363636;margin:12px 0 8px"></div>
+    <div style="display:flex;justify-content:space-between"><span class="btn q" style="color:#eee">Open Mini Display</span><span style="display:flex;gap:2px"><span class="btn q">${refresh}</span><span class="btn q">${gear}</span><span class="btn q">${power}</span></span></div>
+  </div>
+  <p class="note" style="max-width:460px;margin-top:30px"><span class="tag">MB1</span><b>Menu bar.</b> The panel you have today, in the new order: chats first, then each account's % left and its next time, then desk status. The "Show on device" and "Keep awake" items stay gone.</p>
+</div>
+
+<h2>Words</h2>
+<p class="lead">Every label says what happens, in everyday words. A sample:</p>
+<table class="map">
+<tr><th>Today</th><th>New</th></tr>
+<tr><td>Claude needs you</td><td>A chat is waiting for you</td></tr>
+<tr><td>Hooks · Review install · Legacy hooks</td><td>Instant updates · Turn on · Needs an update</td></tr>
+<tr><td>Usage out of date / Waiting for usage</td><td>Offline · trying again in 10 s</td></tr>
+<tr><td>Signed out of Claude Code</td><td>Signed out. Open Claude Code to sign in again.</td></tr>
+<tr><td>Looking for Clawdmeter</td><td>Looking for your board…</td></tr>
+<tr><td>Animation silliness</td><td>Energy</td></tr>
+<tr><td>Screensaver</td><td>Big face when idle</td></tr>
+<tr><td>Ding / Usage-reset ding</td><td>Chime when a chat needs you / Chime when an account is back</td></tr>
+<tr><td>Flash · Firmware</td><td>Reinstall · Board software</td></tr>
+<tr><td>Clear saved device / Clear the board's pairing</td><td>Forget this board</td></tr>
+<tr><td>Session · Weekly · Spend</td><td>5-hour limit · Weekly limit · Monthly spend</td></tr>
+<tr><td>Add account folder…</td><td>Add account</td></tr>
+</table>
+
+<script>
+const P={wifi:'<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.86a10 10 0 0 1 14 0"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/>',bt:'<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',chev:'<path d="m6 9 6 6 6-6"/>',gauge:'<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',tablet:'<rect width="16" height="20" x="4" y="2" rx="2"/><path d="M12 18h.01"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',set:'<circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M1 12h3M20 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/>',ref:'<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',pow:'<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',plus:'<path d="M5 12h14M12 5v14"/>',more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'};
+const s=(n,z=18)=>`<svg class="i" width="${z}" height="${z}" viewBox="0 0 24 24">${P[n]}</svg>`;
+const mark=(z,fg='#F4F4F2',tile='#111')=>`<svg width="${z}" height="${z}" viewBox="0 0 100 100"><mask id="mk${z}"><rect width="100" height="100" fill="#fff"/><circle cx="69" cy="31" r="14.5" fill="#000"/></mask><rect width="100" height="100" rx="23" fill="${tile}" stroke="#333" stroke-width="2"/><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="${fg}" stroke-width="7" mask="url(#mk${z})"/><circle cx="69" cy="31" r="9.5" fill="${fg}"/></svg>`;
+const steps=n=>[...Array(10)].map((_,i)=>`<i class="${i<n?'on':''}"></i>`).join('');
+let b=document.body.innerHTML;
+b=b.replaceAll('${wifi}',s('wifi',20)).replaceAll('${bt}',s('bt',20)).replaceAll('${chev}',s('chev',14)).replaceAll('${refresh}',s('ref',15)).replaceAll('${gear}',s('set',15)).replaceAll('${power}',s('pow',15)).replaceAll('${plus}',s('plus',15)).replaceAll('${mark}',mark(20)).replace('${steps7}',steps(7)).replace('${steps3}',steps(3));
+document.body.innerHTML=b;
+document.querySelectorAll('.side').forEach(e=>{const on=e.dataset.on;
+ e.innerHTML=`<div class="lights"><i></i><i></i><i></i></div><div class="brand">${mark(22)}Mini Display</div><div class="nav">${[['gauge','Usage'],['tablet','Board'],['users','Accounts']].map(([i,n])=>`<div class="${n==on?'on':''}">${s(i,16)}${n}${n=='Usage'?'<span class="badge">2</span>':''}</div>`).join('')}</div><div style="flex:1"></div><div class="nav"><div class="${on=='Settings'?'on':''}">${s('set',16)}Settings</div></div>`});
+const A=[['Personal',8,'Resets in 1d 0h','<span class="warn">Out in 12h</span>',1,85],['Side project',0,'Back in 3d 18h','<span class="bad">Limit reached</span>',0,46],['Client',0,'Back in 2d 17h','<span class="bad">Limit reached</span>',0,61],['Codex',96,'Resets in 6d 9h','',0,8]];
+document.getElementById('accs').innerHTML=A.map(([n,l,r,o,u,p])=>`<div class="acc"><div><div class="an">${n}${u?'<span class="chip">In use</span>':''}</div><div class="am">${r}${o?' · '+o:''}</div></div><div class="track"><i style="width:${l}%"></i>${l?`<b style="left:${100-p}%"></b>`:''}</div><div class="ap">${l}%<small>left</small></div></div>`).join('');
+document.getElementById('acclist').innerHTML=[['Personal','Claude · Orca profile 1',1,1],['Side project','Claude · Orca profile 2',0,1],['Client','Claude · Orca profile 3',0,1],['Codex','Codex · ~/.codex',0,null]].map(([n,w,u,h])=>`<div class="row"><div style="display:flex;gap:14px;align-items:center"><div class="ico">${n[0]}</div><div><div class="rl" style="display:flex;gap:8px;align-items:center">${n}${u?'<span class="chip">In use</span>':''}</div><div class="rs">${w}</div></div></div><div style="display:flex;gap:18px;align-items:center">${h===null?'<span class="rs" style="margin:0">Instant updates not needed</span>':`<span class="rs" style="margin:0">Instant updates</span><div class="tog ${h?'on':''}"></div>`}<span class="btn q">${s('more',16)}</span></div></div>`).join('');
+document.getElementById('mrows').innerHTML=A.map(([n,l,r,o,u])=>`<div class="prow"><span style="display:flex;gap:7px;align-items:center">${n}${u?'<span class="dot" style="background:#D97757;width:6px;height:6px"></span>':''}</span><span style="color:#9a9a9a;font-variant-numeric:tabular-nums"><b style="color:#fff;font-weight:500">${l}%</b> left · ${l==0?r.toLowerCase():(o?o.replace(/<[^>]+>/g,''):r.replace('Resets in ','resets '))}</span></div>`).join('');
+</script></body></html>

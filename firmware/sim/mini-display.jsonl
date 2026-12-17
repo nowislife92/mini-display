@@ -1,0 +1,9 @@
+{"name":"Week","hold_ms":400,"s":47,"sr":196,"w":83,"wr":1700,"st":"allowed","acct":"week","t":1797342500,"tf":12,"ok":true,"an":"Work","al":1}
+{"name":"Desk","hold_ms":350,"dk":"here"}
+{"name":"Tiles","hold_ms":300,"ma":[{"n":"Side project","w":72,"s":42,"wf":22,"wr":1460,"e":70,"u":1},{"n":"Codex","w":83,"wr":3750,"s":34,"e":48,"o":551,"cx":1},{"n":"Work","w":100,"wr":5400,"e":80,"o":0},{"n":"Personal","w":100,"wr":1620,"e":75,"o":0}]}
+{"name":"Details","hold_ms":10000,"md":{"used":false,"clock":true,"sounds":[1,2,3],"rows":[["Side project",1797428900,[10,34,32,64,51,90,80]]]}}
+{"name":"Back","hold_ms":4600,"md":{"alert":[0,1,"Side project"]}}
+{"name":"One","hold_ms":950,"wc":{"r":1,"n":1,"c":[["deadbeef","Mini Display","main","Board layout review","","MD","505048"]]}}
+{"name":"Several","hold_ms":1150,"wc":{"r":2,"n":5,"c":[["deadbeef","Mini Display","main","Board layout review","","MD","505048"],["abcde123","Status","test","Design check","","S","ab344d"],["b1b2b3b4","Dev","api","Final results","","D","527694"]]}}
+{"name":"Clear","hold_ms":250,"wc":{"r":3,"n":0,"c":[]}}
+{"name":"Light","hold_ms":8500,"th":"f5f4f1ffffff1414136b6964c8603f4f7a2ea86a12b8432fe4e2ddd97757141413","s":47,"sr":196,"w":83,"wr":1700,"st":"allowed","acct":"week","t":1797342500,"tf":12,"ok":true,"an":"Work","al":1}

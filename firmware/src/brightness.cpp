@@ -1,3 +1,6 @@
+#include "weather.h"
+#include <time.h>
+#include "auto_brightness.h"
 #include "brightness.h"
 #include "idle.h"
 #include "night.h"
@@ -15,6 +18,7 @@
 
 static uint8_t day_idx = DAY_DEFAULT_IDX;
 static uint8_t night_idx = NIGHT_DEFAULT_IDX;
+static AutoBrightness automatic;
 static bool    night_mode = false;
 
 static void apply(void) {
@@ -33,6 +37,8 @@ void brightness_init(void) {
     prefs.begin("clawdmeter", true);
     const uint8_t d = prefs.getUChar(KEY_DAY, 0xFF);
     const uint8_t n = prefs.getUChar(KEY_NIGHT, 0xFF);
+    const uint8_t source = prefs.getUChar("light_mode", 2);
+    if (source<=2) automatic.mode=source;
     prefs.end();
     if (d < BRIGHT_LEVELS) day_idx = d;
     if (n < BRIGHT_LEVELS) night_idx = n;
@@ -45,6 +51,11 @@ void brightness_cycle(void) {
         night_idx = (night_idx + 1) % BRIGHT_LEVELS;
         save(KEY_NIGHT, night_idx);
     } else {
+        if (automatic.mode!=2) {
+            automatic.press((brightness_index()+1)%BRIGHT_LEVELS);
+            apply();
+            return;
+        }
         day_idx = (day_idx + 1) % BRIGHT_LEVELS;
         save(KEY_DAY, day_idx);
     }
@@ -54,7 +65,7 @@ void brightness_cycle(void) {
 }
 
 uint8_t brightness_get(void) { return bright_level(night_mode, brightness_index()); }
-uint8_t brightness_index(void) { return night_mode ? night_idx : day_idx; }
+uint8_t brightness_index(void) { return automatic.resolve(day_idx,night_idx,night_mode); }
 bool brightness_night(void) { return night_mode; }
 
 void brightness_set_night(bool on) {
@@ -62,6 +73,22 @@ void brightness_set_night(bool on) {
     night_mode = on;
     apply();
 }
+
+static int source_step = -1;
+void brightness_source(uint8_t mode, int mac) {
+    if (automatic.mode != mode) save("light_mode", mode);
+    source_step=mac;
+    automatic.update(mode,mac,automatic.day);
+    apply();
+}
+void brightness_tick(bool online,int day,int minute) {
+    const uint8_t old = brightness_index();
+    const int solar = weather_sun(weather_reading(), time(nullptr));
+    const bool light = solar >= 0 ? solar != 0 : (day < 0 ? automatic.day : daylight_at(day, minute));
+    automatic.update(automatic.mode, online ? source_step : -1, light);
+    if (old!=brightness_index()) apply();
+}
+bool brightness_override() { return !night_mode && automatic.mode != 2; }
 
 void brightness_set_levels(int8_t day, int8_t night) {
     if (day >= 0 && day < BRIGHT_LEVELS && (uint8_t)day != day_idx) {

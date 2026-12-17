@@ -10,8 +10,8 @@
  * are recovered by sampling cell centers after fitting the grid phase per
  * file — never by block averaging. See research/clawd-official/CLAUDE.md.
  *
- * Output format (v2): per-animation bounding-box-cropped frames, one byte per
- * cell indexing a ≤16-entry RGB565 palette (index 0 = background), per-frame
+ * Output format (v3): deduplicated, run-length-coded bounding-box crops.
+ * Each byte stores (count - 1, palette index) in two nibbles. Per-frame
  * hold in ms with consecutive duplicate frames collapsed.
  *
  * Requires ImageMagick (`convert`, `identify`) on PATH for GIF decoding.
@@ -426,7 +426,8 @@ function main() {
   out += '    uint16_t loop_start, loop_end; // loopable region (defaults to whole file)\n';
   out += '    uint8_t  palette_count;\n';
   out += '    const uint16_t *palette;   // RGB565; index 0 = background\n';
-  out += '    const uint8_t  *frames;    // frame_count x (w*h) cells\n';
+  out += '    const uint16_t *offsets;   // run offset by frame\n';
+  out += '    const uint8_t  *frames;    // runs for unique poses\n';
   out += '    const uint16_t *holds;     // ms per frame\n';
   out += '} splash_anim_def_t;\n\n';
 
@@ -550,7 +551,24 @@ function main() {
 
   const emitted = entries.filter(e => e.meta.emit !== false);
   for (const { ident, meta, anim } of emitted) {
-    const cellBytes = anim.frames.length * anim.w * anim.h;
+    // Keep the timing and loop indices of repeated poses, storing their
+    // cells once. Skip the redundant transparent padding in each row.
+    const offsets = [], runs = [], known = new Map();
+    for (const frame of anim.frames) {
+      const key = Buffer.from(frame).toString('base64');
+      if (!known.has(key)) {
+        known.set(key, runs.length);
+        for (let i = 0; i < frame.length;) {
+          const v = frame[i++];
+          let n = 1;
+          while (n < 16 && i < frame.length && frame[i] === v) { i++; n++; }
+          runs.push(((n - 1) << 4) | v);
+        }
+      }
+      offsets.push(known.get(key));
+    }
+    if (runs.length > 65535) throw new Error(meta.name + ': offset overflow');
+    const cellBytes = runs.length + offsets.length * 2;
     totalBytes += cellBytes;
     console.log(`${meta.name.padEnd(14)} ${String(anim.w).padStart(2)}x${String(anim.h).padEnd(2)} ` +
       `${String(anim.frames.length).padStart(3)} frames (${meta.kind === 'lottie' ? 'lottie' : 'gif'}, ` +
@@ -564,8 +582,9 @@ function main() {
     out += pal565.map(c => `0x${c.toString(16).toUpperCase().padStart(4, '0')}`).join(',');
     out += '};\n';
 
-    out += `static const uint8_t splash_${ident}_frames[${cellBytes}] = {\n`;
-    for (const f of anim.frames) out += '    ' + Array.from(f).join(',') + ',\n';
+    out += `static const uint16_t splash_${ident}_offsets[] = {${offsets.join(',')}};\n`;
+    out += `static const uint8_t splash_${ident}_frames[${runs.length}] = {\n`;
+    for (let i = 0; i < runs.length; i += 32) out += '    ' + runs.slice(i, i + 32).join(',') + ',\n';
     out += '};\n';
 
     out += `static const uint16_t splash_${ident}_holds[${anim.frames.length}] = {`;
@@ -581,7 +600,7 @@ function main() {
     out += `    {"${meta.name}", "${meta.category}", ${anim.w}, ${anim.h}, ` +
       `${anim.ox}, ${anim.oy}, ${anim.frames.length}, ${anim.loop[0]}, ${anim.loop[1]}, ` +
       `${anim.palette.length}, ` +
-      `splash_${ident}_palette, splash_${ident}_frames, splash_${ident}_holds},\n`;
+      `splash_${ident}_palette, splash_${ident}_offsets, splash_${ident}_frames, splash_${ident}_holds},\n`;
   }
   out += '};\n';
 

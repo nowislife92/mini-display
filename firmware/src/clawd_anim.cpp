@@ -2,6 +2,7 @@
 #include "clawd_anim.h"
 #include "splash_animations.h"
 #include "theme_palette.h"
+#include <stdlib.h>
 #include <string.h>
 
 static_assert(SPLASH_PALETTE_SIZE == CLAWD_PALETTE_SIZE, "palette size drifted");
@@ -31,6 +32,7 @@ static void build(void) {
         a.loop_start = s.loop_start;
         a.loop_end = s.loop_end;
         a.palette = palettes[i];
+        a.offsets = s.offsets;
         a.frames = s.frames;
         a.holds = s.holds;
     }
@@ -59,4 +61,21 @@ int clawd_anim_index(const char* name) {
 
 const ClawdAnim* clawd_anim(const char* name) {
     return clawd_anim_at(clawd_anim_index(name));
+}
+
+// Only one mascot is drawn at a time. Decode one pose directly by index,
+// so switching scenes does not touch any of the other frames.
+const uint8_t* clawd_frame(const ClawdAnim* a, uint16_t frame) {
+    if (!a || frame >= a->frame_count || a->w > CLAWD_ART_W || a->h > CLAWD_ART_H) return nullptr;
+    static auto* cells = static_cast<uint8_t*>(malloc(CLAWD_ART_W * CLAWD_ART_H));
+    if (!cells) return nullptr;
+    const uint8_t* run = a->frames + a->offsets[frame];
+    const unsigned count = a->w * a->h;
+    for (unsigned i = 0; i < count; ) {
+        const unsigned byte = *run++, length = (byte >> 4) + 1;
+        if (length > count - i) return nullptr;
+        memset(cells + i, byte & 15, length);
+        i += length;
+    }
+    return cells;
 }

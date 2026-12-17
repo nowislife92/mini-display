@@ -1,0 +1,4 @@
+{"name":"Codex session only","hold_ms":3200,"s":37,"sr":84,"w":0,"wr":-1,"pv":"codex","acct":"pro","t":1797342500,"tf":12,"ok":true,"an":"Codex"}
+{"name":"Stale measured","hold_ms":1500,"ma":[{"n":"Codex","w":69,"wr":78,"st":1,"cx":1}]}
+{"name":"Fresh measured","hold_ms":1500,"ma":[{"n":"Codex","w":69,"wr":78,"cx":1}]}
+{"name":"Overage","hold_ms":1300,"ma":[{"n":"Codex","w":112,"wr":78,"cx":1}]}

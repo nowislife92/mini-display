@@ -1,0 +1,2 @@
+{"name":"No clock requested","hold_ms":400,"md":{"used":false,"clock":false,"sounds":[1,2,3],"rows":[["Codex",0,[]]]}}
+{"name":"Client gone","hold_ms":10000,"ma":[{"n":"Codex","w":75,"wr":78,"cx":1}]}

@@ -2,3 +2,6 @@
 
 // No I2C bus, no IO expander — nothing to bring up before the HAL inits.
 extern "C" void board_init(void) {}
+
+bool board_parallel(void (*)()) { return false; }
+void board_join() {}

@@ -1,0 +1,186 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mini Display · usage with CodexBar</title><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0B0B0B;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 80px;-webkit-font-smoothing:antialiased}
+h1{font-size:26px;font-weight:600;color:#fff}
+h2{font-size:18px;font-weight:600;color:#fff;margin:56px 0 4px}
+p.lead{color:#9a9a9a;max-width:980px;margin-top:4px}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+table.map{border-collapse:collapse;margin-top:16px;width:1020px;font-size:13.5px}
+table.map th{text-align:left;color:#fff;font-weight:600;padding:8px 12px;border-bottom:1px solid #2a2a2a}
+table.map td{padding:8px 12px;border-bottom:1px solid #1d1d1d;vertical-align:top;color:#bbb}
+table.map td:first-child{color:#eee;width:250px}
+.cut{color:#E57A6A}.mv{color:#9a9a9a}.new{color:#9CC27A}
+.win{width:1020px;border-radius:12px;overflow:hidden;display:flex;background:#141414;border:1px solid #2a2a2a;box-shadow:0 30px 80px rgba(0,0,0,.6);margin-top:22px}
+.side{width:210px;background:#0E0E0E;border-right:1px solid #222;padding:14px 12px;display:flex;flex-direction:column}
+.lights{display:flex;gap:8px;margin:2px 4px 22px}.lights i{width:12px;height:12px;border-radius:50%;background:#3a3a3a}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 18px;font-weight:600;font-size:15px;color:#fff}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav div{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:#A8A8A8;font-size:13.5px}
+.nav div.on{background:#222;color:#fff}
+.badge{margin-left:auto;font-size:11px;background:#F2F2F2;color:#000;border-radius:9px;padding:0 6px;font-weight:600}
+.main{flex:1;padding:28px 36px 32px;position:relative}
+.h{font-size:22px;font-weight:600;color:#fff;letter-spacing:-.3px}
+.sub{color:#8a8a8a;margin-top:2px;font-size:13px}
+.seg{display:inline-flex;background:#1E1E1E;border-radius:9px;padding:3px;gap:2px}
+.seg span{padding:5px 13px;border-radius:7px;font-size:13px;color:#A8A8A8;white-space:nowrap}
+.seg span.on{background:#F2F2F2;color:#000;font-weight:600}
+.card{background:#191919;border:1px solid #242424;border-radius:12px}
+.grp{font-size:12px;color:#7a7a7a;margin:24px 0 8px 2px;letter-spacing:.3px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:13px 18px;border-top:1px solid #222;min-height:56px}
+.row:first-child{border-top:none}
+.rl{font-size:14px;color:#fff}.rs{font-size:12.5px;color:#8a8a8a;margin-top:1px;max-width:460px}
+.acc{display:grid;grid-template-columns:240px 1fr 100px;align-items:center;gap:20px;padding:15px 20px;border-top:1px solid #222}
+.acc:first-child{border-top:none}
+.an{font-size:14.5px;color:#fff;font-weight:500;display:flex;align-items:center;gap:8px}
+.am{font-size:12.5px;color:#8a8a8a;margin-top:2px}
+.track{height:6px;border-radius:3px;background:#2A2A2A;position:relative}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#EDEDED}
+.track b{position:absolute;top:-3px;width:2px;height:12px;background:#777;border-radius:1px}
+.ap{text-align:right;font-size:22px;color:#fff;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
+.ap small{font-size:12px;color:#8a8a8a;font-weight:400;margin-left:3px}
+.chip{font-size:11px;border-radius:9px;padding:1px 8px;font-weight:500;background:#262626;color:#ddd;white-space:nowrap}
+.ok{color:#9CC27A}.warn{color:#E3A857}.bad{color:#E57A6A}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 13px;border-radius:8px;font-size:13px;font-weight:500;background:#262626;color:#eee;border:1px solid #303030;white-space:nowrap}
+.btn.p{background:#F2F2F2;color:#000;border-color:#F2F2F2}
+.btn.q{background:transparent;border-color:transparent;color:#aaa;padding:0 6px}
+.tog{width:36px;height:21px;border-radius:11px;background:#3a3a3a;position:relative;flex:none}
+.tog::after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#bbb}
+.tog.on{background:#F2F2F2}.tog.on::after{left:17px;background:#111}
+.sel{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 10px 0 12px;border-radius:8px;background:#222;border:1px solid #303030;color:#eee;font-size:13px;white-space:nowrap}
+.chat{display:flex;gap:14px;align-items:center;padding:14px 18px;border-top:1px solid #222}
+.chat:first-child{border-top:none}
+.ico{width:36px;height:36px;border-radius:9px;background:#262626;display:flex;align-items:center;justify-content:center;color:#ddd;font-weight:600;font-size:15px;flex:none}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.note{color:#aaa;margin-top:12px;max-width:1020px}.note b{color:#fff}
+.steps{display:flex;gap:4px}.steps i{width:14px;height:8px;border-radius:4px;background:#2c2c2c}.steps i.on{background:#EDEDED}
+.panel{width:340px;background:rgba(28,28,28,.97);border:1px solid #363636;border-radius:12px;padding:12px;color:#eee;box-shadow:0 20px 50px rgba(0,0,0,.6)}
+.pl{font-size:11px;color:#7d7d7d;letter-spacing:.4px;margin:12px 4px 6px}
+.prow{display:flex;justify-content:space-between;align-items:center;padding:6px 6px;font-size:13px}
+.flex{display:flex;gap:44px;align-items:flex-start;flex-wrap:wrap}
+</style></head><body><style>
+.pace{font-size:12.5px;color:#8a8a8a;margin-top:3px}
+.sub2{display:grid;grid-template-columns:240px 1fr 100px;gap:20px;align-items:center;margin-top:10px}
+.track.fable{height:4px}
+.track.fable i{background:#9a9a9a}
+.exp{background:#151515;border-top:1px solid #222;padding:18px 20px 20px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.stat .k{font-size:12px;color:#8a8a8a}.stat .v{font-size:19px;color:#fff;font-weight:500;font-variant-numeric:tabular-nums;margin-top:2px}
+.stat .v small{font-size:12px;color:#8a8a8a;font-weight:400;margin-left:4px}
+.chart{display:flex;align-items:flex-end;gap:3px;height:90px;margin-top:16px}
+.chart i{flex:1;border-radius:2px 2px 0 0;display:flex;flex-direction:column-reverse;overflow:hidden}
+.chart i b{display:block}
+.legend{display:flex;gap:16px;font-size:12px;color:#9a9a9a;margin-top:10px}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend em{width:10px;height:10px;border-radius:2px;display:inline-block}
+.wins{margin-top:16px;font-size:13px}
+.wins div{display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid #222;color:#bbb}
+.wins div b{color:#fff;font-weight:500;font-variant-numeric:tabular-nums}
+.chev{color:#777;transform:rotate(0deg)}
+.mrow{padding:8px 6px 9px;border-top:1px solid #2c2c2c}
+.mrow:first-child{border-top:none}
+.mtop{display:flex;justify-content:space-between;align-items:baseline;font-size:13px}
+.mtop b{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.mbar{height:5px;border-radius:3px;background:#333;margin-top:6px;position:relative}
+.mbar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#EDEDED}
+.mbar s{position:absolute;top:-2px;width:2px;height:9px;background:#888}
+.msub{display:flex;justify-content:space-between;font-size:11.5px;color:#8f8f8f;margin-top:5px}
+</style>
+<h1>Usage, with the best of CodexBar</h1>
+<p class="lead">What CodexBar does well (pace, Fable reserve, spend at API prices, a daily chart, recent windows), for <b style="color:#fff">every account at once</b>, so you never click a tab to switch. Spend is worked out on this Mac from each account's own Claude and Codex logs, the same way CodexBar does it; nothing is sent anywhere.</p>
+
+<h2>Usage page</h2>
+<div class="win"><div class="side" data-on="Usage"></div><div class="main">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start">
+    <div><div class="h">Usage</div><div class="sub" style="display:flex;align-items:center;gap:7px"><span class="dot" style="background:#9CC27A"></span>Board connected over Wi-Fi · updated just now</div></div>
+    <div style="text-align:right"><div class="seg"><span>Here</span><span>Phone</span><span class="on">Away</span></div><div class="sub" style="font-size:11.5px;margin-top:6px">Desk status</div></div>
+  </div>
+
+  <div class="grp">WAITING FOR YOU</div>
+  <div class="card"><div class="chat"><div class="ico">M</div><div style="flex:1"><div style="font-size:12.5px;color:#8a8a8a">Mini Display / dev</div><div style="font-size:15px;color:#fff;margin-top:1px">Fix the Wi-Fi setup sheet</div></div><span style="color:#8a8a8a;font-size:12.5px;margin-right:6px">2 min</span><span class="btn">Open in Orca</span><span class="btn q">Hide</span></div></div>
+  <div class="grp">ACCOUNTS</div>
+  <div class="card" style="overflow:hidden">
+    <div class="acc" style="border-top:none;align-items:start">
+      <div><div class="an">${chevd} Personal <span class="chip">In use</span></div><div class="am" style="margin-left:22px">Max 20x · renews Jan 13</div></div>
+      <div><div class="track" style="margin-top:8px"><i style="width:7%"></i><b style="left:85%"></b></div><div class="pace">Resets in 1d 0h · <span class="warn">8% over pace · out in 10h 49m</span></div></div>
+      <div class="ap">7%<small>left</small></div>
+    </div>
+    <div class="acc" style="border-top:none;padding-top:0;align-items:start">
+      <div class="am" style="margin-left:22px;margin-top:0">Fable, its own weekly limit</div>
+      <div><div class="track fable" style="margin-top:6px"><i style="width:24%"></i><b style="left:85%;height:10px"></b></div><div class="pace"><span class="ok">9% under pace · lasts until reset</span></div></div>
+      <div class="ap" style="font-size:16px">24%<small>left</small></div>
+    </div>
+    <div class="exp">
+      <div class="stats">
+        <div class="stat"><div class="k">Today</div><div class="v">$194.97<small>525M</small></div></div>
+        <div class="stat"><div class="k">This window</div><div class="v">$6,530<small>19B</small></div></div>
+        <div class="stat"><div class="k">Last 30 days</div><div class="v">$21,085<small>64B</small></div></div>
+        <div class="stat"><div class="k">Window ends</div><div class="v" style="font-size:16px;margin-top:5px">Wed 11:00 AM</div></div>
+      </div>
+      <div class="chart" id="chartP" style="height:70px"></div>
+      <div class="wins">
+        <div><span>This window <span style="color:#777">· Dec 9 – Dec 16</span></span><b>$6,530.68 · 19B</b></div>
+        <div><span>Last window <span style="color:#777">· Dec 2 – Dec 9</span></span><b>$7,102.58 · 20B</b></div>
+        <div><span>2 windows ago <span style="color:#777">· Nov 25 – Dec 2</span></span><b>$6,603.82 · 22B</b></div>
+      </div>
+    </div>
+    <div class="acc" style="align-items:start"><div><div class="an">${chevr} Side project</div><div class="am" style="margin-left:22px">Max 20x · $8,940 this window</div></div><div><div class="track" style="margin-top:8px"></div><div class="pace"><span class="bad">Limit reached</span> · back in 3d 18h</div></div><div class="ap">0%<small>left</small></div></div>
+    <div class="acc" style="align-items:start"><div><div class="an">${chevr} Client</div><div class="am" style="margin-left:22px">Max 20x · $7,310 this window</div></div><div><div class="track" style="margin-top:8px"></div><div class="pace"><span class="bad">Limit reached</span> · back in 2d 17h</div></div><div class="ap">0%<small>left</small></div></div>
+    <div class="acc" style="align-items:start"><div><div class="an">${chevr} Codex</div><div class="am" style="margin-left:22px">Pro · $310 this window</div></div><div><div class="track" style="margin-top:8px"><i style="width:96%"></i><b style="left:92%"></b></div><div class="pace">Resets in 6d 9h · <span class="ok">on pace</span></div></div><div class="ap">96%<small>left</small></div></div>
+  </div>
+  <div class="grp">SPEND, ALL ACCOUNTS <span style="color:#555">· estimated at API prices</span></div>
+  <div class="card" style="padding:18px 20px">
+    <div class="stats">
+      <div class="stat"><div class="k">Today</div><div class="v">$412.60</div></div>
+      <div class="stat"><div class="k">This week</div><div class="v">$14,236</div></div>
+      <div class="stat"><div class="k">Last 30 days</div><div class="v">$48,912<small>142B tokens</small></div></div>
+      <div class="stat"><div class="k">Most used model</div><div class="v" style="font-size:16px;margin-top:5px">Opus 5.5</div></div>
+    </div>
+    <div class="chart" id="chartAll"></div>
+    <div class="legend"><span><em style="background:#EDEDED"></em>Personal</span><span><em style="background:#9B9B9B"></em>Side project</span><span><em style="background:#5E5E5E"></em>Client</span><span><em style="background:#D97757"></em>Codex</span><span style="margin-left:auto">Last 30 days</span></div>
+  </div>
+
+</div></div>
+<p class="note"><span class="tag">U2</span><b>Usage, merged.</b> Accounts come first; spend for all accounts sits under them, split by account in the chart. Each account row has the pace line CodexBar shows ("8% over pace · out in 10h 49m"); Fable gets its own thin bar. Click any account to open its detail (spend, tokens, recent windows), as Personal is here, with no tabs.</p>
+
+<h2>Menu bar</h2>
+<div class="flex" style="margin-top:22px">
+  <div>
+    <div style="width:340px;height:26px;border-radius:6px;background:#1d1d1f;display:flex;align-items:center;justify-content:flex-end;gap:14px;padding:0 10px;font-size:12px;color:#eee;margin-bottom:6px"><span style="display:flex;gap:5px;align-items:center">${mark16} 7%</span><span style="opacity:.6">Tue 10:15</span></div>
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:2px 4px 6px"><span style="display:flex;gap:9px;align-items:center;font-weight:600">${mark} Mini Display</span><span style="font-size:12px;color:#9a9a9a">Today $412 · 30 days $48.9k</span></div>
+      <div style="background:#232323;border-radius:9px;padding:9px 12px;display:flex;gap:10px;align-items:center;margin:4px 0 8px"><div class="ico" style="width:26px;height:26px;font-size:12px">M</div><div style="flex:1"><div style="font-size:11.5px;color:#8a8a8a">Mini Display / dev · waiting</div><div style="font-size:13.5px">Fix the Wi-Fi setup sheet</div></div><span style="font-size:11.5px;color:#8a8a8a">+1</span></div>
+      <div id="mrows3"></div>
+      <div class="seg" style="width:100%;display:flex;margin-top:10px"><span style="flex:1;text-align:center">Here</span><span style="flex:1;text-align:center">Phone</span><span class="on" style="flex:1;text-align:center">Away</span></div>
+      <div style="height:1px;background:#363636;margin:12px 0 8px"></div>
+      <div style="display:flex;justify-content:space-between"><span class="btn q" style="color:#eee">Open Mini Display</span><span style="display:flex;gap:2px"><span class="btn q">${refresh}</span><span class="btn q">${gear}</span><span class="btn q">${power}</span></span></div>
+    </div>
+  </div>
+  <div class="note" style="max-width:470px;margin-top:34px"><span class="tag">MB2</span><b>Menu bar, all accounts at once.</b> Every account is stacked with its bar, pace tick, reset and run-out time, so there are no tabs to click. The menu bar shows the in-use account's % left. Spend totals sit in the header; the full breakdown is one click away in the app.
+    <ul style="margin:10px 0 0 18px;color:#999"><li>CodexBar shows % used ("W 93%"); this shows % left, to match the board. One switch in Settings flips both.</li></ul></div>
+</div>
+<script>
+const P={wifi:'<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.86a10 10 0 0 1 14 0"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/>',bt:'<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',chev:'<path d="m6 9 6 6 6-6"/>',gauge:'<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',tablet:'<rect width="16" height="20" x="4" y="2" rx="2"/><path d="M12 18h.01"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',set:'<circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M1 12h3M20 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/>',ref:'<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',pow:'<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',plus:'<path d="M5 12h14M12 5v14"/>',more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'};
+const s=(n,z=18)=>`<svg class="i" width="${z}" height="${z}" viewBox="0 0 24 24">${P[n]}</svg>`;
+const mark=(z,fg='#F4F4F2',tile='#111')=>`<svg width="${z}" height="${z}" viewBox="0 0 100 100"><mask id="mk${z}"><rect width="100" height="100" fill="#fff"/><circle cx="69" cy="31" r="14.5" fill="#000"/></mask><rect width="100" height="100" rx="23" fill="${tile}" stroke="#333" stroke-width="2"/><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="${fg}" stroke-width="7" mask="url(#mk${z})"/><circle cx="69" cy="31" r="9.5" fill="${fg}"/></svg>`;
+const steps=n=>[...Array(10)].map((_,i)=>`<i class="${i<n?'on':''}"></i>`).join('');
+let b=document.body.innerHTML;
+b=b.replaceAll('${wifi}',s('wifi',20)).replaceAll('${bt}',s('bt',20)).replaceAll('${chev}',s('chev',14)).replaceAll('${refresh}',s('ref',15)).replaceAll('${gear}',s('set',15)).replaceAll('${power}',s('pow',15)).replaceAll('${plus}',s('plus',15)).replaceAll('${mark}',mark(20)).replace('${steps7}',steps(7)).replace('${steps3}',steps(3));
+document.body.innerHTML=b;
+document.querySelectorAll('.side').forEach(e=>{const on=e.dataset.on;
+ e.innerHTML=`<div class="lights"><i></i><i></i><i></i></div><div class="brand">${mark(22)}Mini Display</div><div class="nav">${[['gauge','Usage'],['tablet','Board'],['users','Accounts']].map(([i,n])=>`<div class="${n==on?'on':''}">${s(i,16)}${n}${n=='Usage'?'<span class="badge">2</span>':''}</div>`).join('')}</div><div style="flex:1"></div><div class="nav"><div class="${on=='Settings'?'on':''}">${s('set',16)}Settings</div></div>`});
+
+b=document.body.innerHTML;
+b=b.replaceAll('${chevd}',s('chev',14)).replaceAll('${chevr}','<span style="display:inline-block;transform:rotate(-90deg)">'+s('chev',14)+'</span>').replaceAll('${mark16}',mark(15,'#111','#EEE'));
+document.body.innerHTML=b;
+document.querySelectorAll('.side').forEach(e=>{const on=e.dataset.on;
+ e.innerHTML=`<div class="lights"><i></i><i></i><i></i></div><div class="brand">${mark(22)}Mini Display</div><div class="nav">${[['gauge','Usage'],['tablet','Board'],['users','Accounts']].map(([i,n])=>`<div class="${n==on?'on':''}">${s(i,16)}${n}${n=='Usage'?'<span class="badge">1</span>':''}</div>`).join('')}</div><div style="flex:1"></div><div class="nav"><div>${s('set',16)}Settings</div></div>`});
+let seed=7;const rnd=()=>{seed=(seed*9301+49297)%233280;return seed/233280};
+const cols=['#EDEDED','#9B9B9B','#5E5E5E','#D97757'];
+let bars='';for(let d=0;d<30;d++){const ramp=d<9?0.25:1;const v=[rnd()*ramp*0.9+0.1,rnd()*ramp*0.8,rnd()*ramp*0.7,rnd()*0.12];const tot=v.reduce((a,c)=>a+c,0);bars+=`<i style="height:${Math.min(100,tot*34)}%;display:flex;flex-direction:column-reverse">${v.map((x,k)=>`<b style="height:${x/tot*100}%;background:${cols[k]}"></b>`).join('')}</i>`}
+document.getElementById('chartAll').innerHTML=bars;
+let pb='';seed=3;for(let d=0;d<30;d++){const h=(d<9?0.15:0.5)+rnd()*0.5;pb+=`<i style="height:${h*100}%;background:${d==29?'#EDEDED':'#5a5a5a'}"></i>`}
+document.getElementById('chartP').innerHTML=pb;
+const M=[['Personal',7,85,'Resets 1d 0h','<span class="warn">Out in 10h 49m</span>',1],['Side project',0,46,'Back in 3d 18h','<span class="bad">Limit reached</span>',0],['Client',0,61,'Back in 2d 17h','<span class="bad">Limit reached</span>',0],['Codex',96,8,'Resets 6d 9h','<span class="ok">On pace</span>',0]];
+document.getElementById('mrows3').innerHTML=M.map(([n,l,p,r,o,u])=>`<div class="mrow"><div class="mtop"><span style="display:flex;gap:7px;align-items:center">${n}${u?'<span class="dot" style="background:#D97757;width:6px;height:6px"></span>':''}</span><span><b>${l}%</b> <span style="color:#8f8f8f;font-size:12px">left</span></span></div><div class="mbar"><i style="width:${l}%"></i>${l?`<s style="left:${100-p}%"></s>`:''}</div><div class="msub"><span>${r}</span><span>${o}</span></div></div>`).join('');
+</script></body></html>

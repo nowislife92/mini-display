@@ -97,6 +97,7 @@ static const uint8_t* compose(const ClawdAnim* a, uint16_t f, int ax, bool mirro
     if (!a) return stage_cells;
     const int ay = ANCHOR_Y + a->oy;
     const uint8_t* src = clawd_frame(a, f);
+    if (!src) return stage_cells;
     for (int r = 0; r < a->h; r++) {
         const int dy = ay + r;
         if (dy < 0 || dy >= GRID) continue;

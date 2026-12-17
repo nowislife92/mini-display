@@ -5,24 +5,14 @@
 #include <string.h>
 #include <esp_heap_caps.h>
 #include <soc/soc_caps.h>
-#include "ding.h"
+#include "chime_queue.h"
 
 // Shared chime engine. See chime.h. Every board with sound shares one copy of
 // the codec setup (ES8311 boards) and the non-blocking playback task.
 //
-// The ding is rendered once into a mono buffer and streamed from there, so
-// nothing is computed while the DMA waits: computing it live starved the DMA
-// (ESP_I2S keeps I2S_DMA_FRAMES of buffers, ~33 ms at 44.1 kHz, and doesn't
-// let us grow them) and crackled. The render runs in a background task started on the first
-// chime_tick(), after setup() has made its own allocations, so boot never
-// waits for it. A ding asked for during the render plays when it finishes;
-// that is also how the boot ding plays.
-//
-// The buffer lives in PSRAM where there is some. Without PSRAM (the C6) it
-// takes internal RAM only while CHIME_RAM_RESERVE stays free, and a ding that
-// doesn't fit is cut short with a fade. Live synthesis is left as a last
-// resort for chips with an FPU; without one (the C6) it can't keep up, so a
-// ding with no buffer is skipped and logged.
+// Render each chime once after setup in the background. Immutable mono
+// clips live in PSRAM. A change of sound or volume never blocks the UI or
+// competes with the audio DMA deadline. Only the driver needs internal DMA RAM.
 //
 // A board with no amp-enable line (amp_enable null) keeps the codec's DAC
 // muted between dings instead, so its always-on amp doesn't hiss. With
@@ -42,12 +32,6 @@
 // NimBLE host and radio on core 0.
 #define CHIME_TASK_PRIORITY 10
 #define CHIME_TASK_CORE (portNUM_PROCESSORS > 1 ? 1 : 0)
-// Internal RAM left free when the buffer can't go to PSRAM.
-#define CHIME_RAM_RESERVE (48 * 1024)
-// A buffer shorter than this isn't worth it.
-#define CHIME_MIN_S 0.5f
-// Fade over the end of a ding cut short.
-#define CHIME_FADE_S 0.03f
 
 static I2SClass      i2s;
 static ChimeConfig   cfg;
@@ -57,15 +41,12 @@ static es8311_handle_t es    = nullptr;
 
 static float    gain       = DING_GAIN;
 static float    sample_vol = 1.0f;      // volume applied to the samples (no codec only)
-static int16_t* pcm        = nullptr;   // mono samples of the rendered ding
-static uint32_t pcm_frames = 0;         // how many fit (may be < ding_frames)
-static float    pcm_gain   = -1.0f;     // gain `pcm` was rendered at
-// The level the ding renders at: its gain, times the volume when there's no codec.
-static float level(void) { return gain * sample_vol; }
-static volatile bool render_started = false;
-static volatile bool rendering = false;  // the background render is running
-static volatile bool pending   = false;  // play when the render finishes
-static portMUX_TYPE  state_lock = portMUX_INITIALIZER_UNLOCKED;  // rendering, pending, playing
+// Publish only complete clips. The worker receives the newest selection,
+// including a mute while another clip is playing, at the next chunk boundary.
+static int16_t* clips[DING_CHORD + 1] = {};
+static TaskHandle_t player;
+static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
+static ChimeQueue queue;
 
 static bool es8311_setup(void) {
     es = es8311_create(0, cfg.es8311_addr);   // I2C port 0 (shared Wire bus)
@@ -102,96 +83,70 @@ static void i2s_park(void) {
     }
 }
 
-static int16_t chunk[CHUNK_FRAMES * 2];      // stereo frames, off the task stack
+static int16_t* chunk;  // copied into the I2S driver’s DMA ring
 
-// Find room for the buffer: PSRAM, else internal RAM above the reserve
-// (possibly fewer frames than the whole ding). Sets pcm / pcm_frames.
-static bool allocate(void) {
-    const uint32_t rate = (uint32_t)cfg.sample_rate, want = ding_frames(rate);
-    pcm = (int16_t*)heap_caps_malloc((size_t)want * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (pcm) {
-        pcm_frames = want;
-        return true;
-    }
-    const size_t block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    const size_t room = block > CHIME_RAM_RESERVE ? (block - CHIME_RAM_RESERVE) / sizeof(int16_t) : 0;
-    const uint32_t frames = room < want ? (uint32_t)room : want;
-    Serial.printf("chime: largest internal block %u bytes, room for %u of %u frames\n",
-                  (unsigned)block, (unsigned)frames, (unsigned)want);
-    if (frames < (uint32_t)(CHIME_MIN_S * rate)) return false;
-    pcm = (int16_t*)heap_caps_malloc((size_t)frames * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!pcm) return false;
-    pcm_frames = frames;
-    return true;
-}
-
-// Render the ding at the current gain into `pcm` (allocated on first use).
-// False when there's no room.
-static bool render(void) {
-    if (!pcm && !allocate()) return false;
-    const uint32_t rate = (uint32_t)cfg.sample_rate, full = ding_frames(rate), frames = pcm_frames;
-    const uint32_t fade = frames < full ? (uint32_t)(CHIME_FADE_S * rate) : 0;
-    const float g = level();                    // chime_tune may change it meanwhile
-    const uint32_t t0 = millis();
-    for (uint32_t n = 0; n < frames; n++) {
-        float s = (float)ding_sample_style(n, rate, g, (DingStyle)cfg.style);
-        if (n + fade >= frames) s *= (float)(frames - n) / (float)(fade + 1);
-        pcm[n] = (int16_t)s;
-        if ((n & 2047) == 2047) vTaskDelay(1);  // let the idle task (and its watchdog) run
-    }
-    pcm_gain = g;
-    Serial.printf("chime: rendered %u frames at %d Hz, gain %.2f x volume %.2f, in %lu ms (at %lu ms since boot)\n",
-                  (unsigned)frames, cfg.sample_rate, gain, sample_vol, (unsigned long)(millis() - t0),
-                  (unsigned long)millis());
-    return true;
-}
-
-static void start_playback(void);
-
-static void render_task(void* arg) {
+static void render_task(void*) {
+    const uint32_t rate = cfg.sample_rate, frames = ding_frames(rate);
+    uint32_t cursor[DING_CHORD + 1] = {};
+    uint32_t chunks = 0;
     for (;;) {
-        const bool ok = render();
-        if (!ok) Serial.println("chime: no room to pre-render the ding");
         portENTER_CRITICAL(&state_lock);
-        // Again if chime_tune changed the gain meanwhile (checked under the
-        // lock, so a tune can't land between this and `rendering = false`).
-        if (ok && pcm_gain != level()) {
-            portEXIT_CRITICAL(&state_lock);
-            continue;
-        }
-        rendering = false;
-        const bool play = pending;
-        pending = false;
+        const int i = queue.next_clip(cfg.style == DING_SOFT);
         portEXIT_CRITICAL(&state_lock);
-        if (play) start_playback();
-        break;
-    }
-    vTaskDelete(nullptr);
-}
-
-// Stream `pcm` (mono) as stereo frames.
-static void stream_buffer(void) {
-    for (uint32_t n = 0; n < pcm_frames;) {
-        uint32_t k = 0;
-        for (; k < CHUNK_FRAMES && n < pcm_frames; k++, n++) {
-            chunk[2 * k] = pcm[n];
-            chunk[2 * k + 1] = pcm[n];
+        if (i < 0) break;
+        const auto style = (DingStyle)i;
+        auto& pcm = clips[i];
+        if (!pcm)
+            pcm = static_cast<int16_t*>(heap_caps_malloc(frames * sizeof(int16_t),
+                                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (pcm) {
+            auto& n = cursor[i];
+            const uint32_t end = n + CHUNK_FRAMES < frames ? n + CHUNK_FRAMES : frames;
+            for (; n < end; ++n) pcm[n] = ding_sample_style(n, rate, DING_GAIN, style);
+            if (++chunks % 4 == 0) vTaskDelay(1);
+            if (n < frames) continue;
+        } else {
+            Serial.printf("chime: no PSRAM for sound %d\n", i);
         }
-        i2s.write((uint8_t*)chunk, k * 2 * sizeof(int16_t));
+        portENTER_CRITICAL(&state_lock);
+        queue.finish(style, pcm != nullptr);
+        portEXIT_CRITICAL(&state_lock);
+        if (pcm) Serial.printf("chime: clip %d ready at %lu ms\n", i, (unsigned long)millis());
     }
+    vTaskDeleteWithCaps(nullptr);
 }
 
-// Compute and stream the ding as it plays (no buffer; FPU chips only).
-static void stream_live(void) {
-    const uint32_t rate = (uint32_t)cfg.sample_rate, frames = ding_frames(rate);
+static void started_or_aborted() {
+    portENTER_CRITICAL(&state_lock);
+    queue.started_or_aborted();
+    portEXIT_CRITICAL(&state_lock);
+}
+
+static void stream_buffer(const int16_t* pcm, const ChimeRequest& req) {
+    const auto frames = ding_frames(cfg.sample_rate);
     for (uint32_t n = 0; n < frames;) {
+        portENTER_CRITICAL(&state_lock);
+        const bool interrupted = queue.stop_playback();
+        portEXIT_CRITICAL(&state_lock);
+        if (interrupted) return;
         uint32_t k = 0;
         for (; k < CHUNK_FRAMES && n < frames; k++, n++) {
-            const int16_t s = ding_sample_style(n, rate, level(), (DingStyle)cfg.style);
-            chunk[2 * k] = s;
-            chunk[2 * k + 1] = s;
+            const int16_t s = ding_scaled(pcm[n], req.volume);
+            const int sample = (int)(s * req.scale);
+            chunk[2 * k] = chunk[2 * k + 1] = (int16_t)constrain(sample, -32768, 32767);
         }
-        i2s.write((uint8_t*)chunk, k * 2 * sizeof(int16_t));
+        const auto written = i2s.write((uint8_t*)chunk, k * 2 * sizeof(int16_t));
+        if (n == k) {
+            started_or_aborted();
+            if (!written) {
+                Serial.println("chime: first I2S write failed");
+                return;
+            }
+            const auto now = millis();
+            Serial.printf("chime: first I2S write +%lu ms, level %u%%, style %d, preview %d, request %lu ms, start %lu ms\n",
+                          (unsigned long)(now - req.at), req.volume, (int)req.style, req.preview,
+                          (unsigned long)req.at, (unsigned long)now);
+        }
     }
 }
 
@@ -219,46 +174,32 @@ static void output_on(bool on) {
     }
 }
 
-static void chime_task(void* arg) {
-    // Never renders here: this runs above the loop, and on a chip without an
-    // FPU a render would hold the CPU for seconds. render_task does it.
-    const bool buffered = pcm != nullptr;
-#if !SOC_CPU_HAS_FPU
-    if (!buffered) {
-        Serial.println("chime: no ding buffer (not enough internal RAM), skipped");
+static void chime_task(void*) {
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        portENTER_CRITICAL(&state_lock);
+        ChimeRequest req;
+        const bool play = queue.begin(req);
+        const auto* pcm = play ? clips[req.style] : nullptr;
+        playing = play;
+        portEXIT_CRITICAL(&state_lock);
+        if (!play) continue;
+        if (cfg.idle_off && !start_i2s()) {
+            started_or_aborted();
+            Serial.println("chime: I2S restart failed, ding skipped");
+            playing = false;
+            continue;
+        }
+        output_on(true);
+        delay(8);
+        stream_buffer(pcm, req);
+        memset(chunk, 0, CHUNK_FRAMES * 2 * sizeof(*chunk));
+        i2s.write((uint8_t*)chunk, CHUNK_FRAMES * 2 * sizeof(*chunk));
+        delay(I2S_DMA_FRAMES * 1000 / cfg.sample_rate + 5);
+        output_on(false);
+        if (cfg.idle_off) i2s_park();
         playing = false;
-        vTaskDelete(nullptr);
     }
-#endif
-    if (cfg.idle_off && !start_i2s()) {
-        Serial.println("chime: I2S restart failed, ding skipped");
-        playing = false;
-        vTaskDelete(nullptr);
-    }
-    output_on(true);
-    delay(8);                                  // let the amp settle (avoids turn-on pop)
-    if (buffered) stream_buffer();
-#if SOC_CPU_HAS_FPU
-    else stream_live();
-#endif
-    memset(chunk, 0, sizeof(chunk));           // a little silence, then let the
-    i2s.write((uint8_t*)chunk, sizeof(chunk)); // whole DMA queue play out
-    delay(I2S_DMA_FRAMES * 1000 / cfg.sample_rate + 5);
-    output_on(false);
-    if (cfg.idle_off) i2s_park();
-    playing = false;
-    vTaskDelete(nullptr);
-}
-
-static void start_playback(void) {
-    portENTER_CRITICAL(&state_lock);
-    const bool busy = playing;
-    playing = true;
-    portEXIT_CRITICAL(&state_lock);
-    if (busy) return;
-    if (xTaskCreatePinnedToCore(chime_task, "chime", 4096, nullptr, CHIME_TASK_PRIORITY, nullptr,
-                                CHIME_TASK_CORE) != pdPASS)
-        playing = false;   // couldn't spawn — stay silent rather than wedge the flag
 }
 
 static bool setup_codec(void) {
@@ -272,6 +213,10 @@ static bool setup_codec(void) {
 }
 
 bool chime_init(const ChimeConfig& c) {
+    if (!chunk)
+        chunk = static_cast<int16_t*>(heap_caps_malloc(CHUNK_FRAMES * 2 * sizeof(int16_t),
+                                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!chunk) return false;
     cfg = c;
     if (cfg.amp_enable) cfg.amp_enable(false);   // amp off until we play
 
@@ -285,41 +230,60 @@ bool chime_init(const ChimeConfig& c) {
     if (cfg.idle_off) i2s_park();
     if (!ok) return false;
     ready = true;
-    pending = true;   // the boot ding, once the render is done
     Serial.println(es ? "chime: ES8311 ready" : "chime: I2S amp ready (no codec)");
     return true;
 }
 
-void chime_play(void) {
-    if (!ready) return;
+// A clip becomes visible to the playback task only after the final sample.
+// The loop polls cold requests. A warm request dispatches on the same call.
+static void dispatch(bool allowed) {
     portENTER_CRITICAL(&state_lock);
-    const bool wait = !render_started || rendering;
-    if (wait) pending = true;
+    const bool wake = queue.dispatch(allowed);
     portEXIT_CRITICAL(&state_lock);
-    if (!wait) start_playback();
+    if (wake) xTaskNotifyGive(player);
 }
 
-// Run render_task in the background at the lowest priority (the loop and the
-// BLE host keep the CPU). The caller has set `rendering`.
-static void start_render(void) {
-    if (xTaskCreatePinnedToCore(render_task, "chime-render", 4096, nullptr, tskIDLE_PRIORITY, nullptr, 0) != pdPASS) {
-        portENTER_CRITICAL(&state_lock);
-        rendering = false;   // play what there is (or nothing) instead
-        const bool play = pending;
-        pending = false;
-        portEXIT_CRITICAL(&state_lock);
-        if (play) start_playback();
+void chime_play(unsigned pick, bool preview) {
+    if (!ready) {
+        Serial.println("chime: audio unavailable");
+        return;
     }
+    const auto style = pick ? ding_style(pick) : (DingStyle)cfg.style;
+    const uint8_t volume = preview && !pick ? 0 : ding_volume();
+    const ChimeRequest req{style, volume, gain * sample_vol / DING_GAIN, millis(), preview};
+    portENTER_CRITICAL(&state_lock);
+    const bool accepted = queue.submit(req);
+    portEXIT_CRITICAL(&state_lock);
+    if (accepted && player) dispatch(true);
+    if (!preview) return;
+    portENTER_CRITICAL(&state_lock);
+    const bool pending = queue.waiting();
+    portEXIT_CRITICAL(&state_lock);
+    if (!accepted) Serial.println("preview: clip unavailable");
+    else if (pending)
+        Serial.printf("preview: waiting for clip %d at %lu ms\n", (int)style, (unsigned long)req.at);
 }
 
-void chime_tick(void) {
-    // First tick: setup() is done, so render now.
-    if (!ready || render_started) return;
-    portENTER_CRITICAL(&state_lock);
-    render_started = true;
-    rendering = true;
-    portEXIT_CRITICAL(&state_lock);
-    start_render();
+void chime_tick(bool allowed) {
+    if (!ready) return;
+    if (player) {
+        dispatch(allowed && ding_volume());
+        return;
+    }
+    if (xTaskCreatePinnedToCore(chime_task, "chime", 4096, nullptr, CHIME_TASK_PRIORITY, &player,
+                                CHIME_TASK_CORE) != pdPASS) {
+        ready = false;
+        Serial.println("chime: unable to start player");
+        return;
+    }
+    if (!queue.waiting() && allowed) chime_play();
+    if (xTaskCreatePinnedToCoreWithCaps(render_task, "chime-render", 2560, nullptr, tskIDLE_PRIORITY, nullptr,
+                                       0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        ready = false;
+        vTaskDelete(player);
+        player = nullptr;
+        Serial.println("chime: unable to start clip render");
+    }
 }
 
 void chime_tune(float g, int volume) {
@@ -330,17 +294,7 @@ void chime_tune(float g, int volume) {
         if (es) es8311_voice_volume_set(es, v, NULL);
         else    sample_vol = v / 100.0f;
     }
-    // A new gain renders again in the background and plays when it's done
-    // (a render already running picks the new gain up itself).
-    portENTER_CRITICAL(&state_lock);
-    const bool rerender = render_started && !rendering && !playing && pcm_gain != level();
-    if (rerender) {
-        rendering = true;
-        pending = true;
-    }
-    portEXIT_CRITICAL(&state_lock);
-    if (rerender) start_render();
-    else chime_play();
+    chime_play();
 }
 
 bool chime_busy(void) { return playing; }

@@ -74,8 +74,47 @@ static float ding_value_soft(uint32_t n, uint32_t rate) {
     return y;
 }
 
+// Shifted notes use the board clock. Suppress any partial at or above Nyquist.
+static float pitched(float t, float hz, float attack, float ring, float fast, float p2, float p3, float side,
+                     float mix, uint32_t rate) {
+    if (t < 0 || hz >= rate * 0.5f) return 0;
+    const float ph = TWO_PI_F * hz * t;
+    float y = sinf(ph);
+    if (p2 && hz * 2 < rate * 0.5f) y += p2 * sinf(ph * 2);
+    if (p3 && hz * 3 < rate * 0.5f) y += p3 * sinf(ph * 3);
+    if (mix && hz * side < rate * 0.5f) y += mix * sinf(ph * side);
+    float env = expf(-t / ring);
+    if (fast > 0) env = 0.6f * env + 0.4f * expf(-t / fast);
+    return y * env * fminf(1, t / attack) * fminf(1, (DING_LENGTH_S - t) / 0.02f);
+}
+
 float ding_value_style(uint32_t n, uint32_t rate, DingStyle style) {
-    return style == DING_SOFT ? ding_value_soft(n, rate) : ding_value(n, rate);
+    if (!rate || n >= ding_frames(rate)) return 0;
+    const float t = (float)n / (float)rate;
+    switch (style) {
+    case 2:
+        return 0.7f * pitched(t - 0.0f, 659.3f, 0.008f, 0.22f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate) +
+               0.7f * pitched(t - 0.13f, 987.8f, 0.008f, 0.22f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate);
+    case 3:
+        return 0.7f * pitched(t - 0.0f, 987.8f, 0.008f, 0.22f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate) +
+               0.7f * pitched(t - 0.13f, 659.3f, 0.008f, 0.22f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate);
+    case 4:
+        return 0.86f * pitched(t - 0.0f, 784.0f, 0.002f, 0.09f, 0.012f, 0.25f, 0.08f, 0.0f, 0.0f, rate);
+    case 5:
+        return 0.78f * pitched(t - 0.0f, 1760.0f, 0.003f, 0.55f, 0.0f, 0.0f, 0.0f, 2.76f, 0.18f, rate) +
+               0.039f * pitched(t - 0.0f, 9504.0f, 0.003f, 0.55f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rate);
+    case 6:
+        return 0.91f * pitched(t - 0.0f, 1046.5f, 0.002f, 0.05f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rate) +
+               0.91f * pitched(t - 0.14f, 1046.5f, 0.002f, 0.05f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rate);
+    case 7:
+        return 0.8f * pitched(t - 0.0f, 440.0f, 0.001f, 0.06f, 0.008f, 0.29f, 0.12f, 4.2f, 0.08f, rate);
+    case 8:
+        return 0.39f * pitched(t - 0.0f, 523.25f, 0.01f, 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rate) +
+               0.39f * pitched(t - 0.06f, 659.3f, 0.01f, 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rate) +
+               0.39f * pitched(t - 0.12f, 784.0f, 0.01f, 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rate);
+    default:
+        return style == DING_SOFT ? ding_value_soft(n, rate) : ding_value(n, rate);
+    }
 }
 
 int16_t ding_sample_style(uint32_t n, uint32_t rate, float gain, DingStyle style) {

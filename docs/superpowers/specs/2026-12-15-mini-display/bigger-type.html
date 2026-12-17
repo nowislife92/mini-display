@@ -1,0 +1,74 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Bigger type</title><style>
+@font-face{font-family:Styrene;src:url(StyreneB-Regular.otf)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#121212;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 60px}
+h1{font-size:26px;color:#fff;font-weight:600}h2{font-size:18px;color:#fff;margin:44px 0 4px;font-weight:600}
+p.lead{color:#9a9a9a;max-width:980px;margin-top:4px}
+.grid{display:flex;flex-wrap:wrap;gap:34px;margin-top:18px;align-items:flex-start}
+.cell{width:480px}
+.scr{width:480px;height:480px;border-radius:40px;background:#000;position:relative;overflow:hidden;font-family:Styrene;color:#EEECE7;box-shadow:0 0 0 14px #e9e9e6}
+.small{transform:scale(.44);transform-origin:top left;margin-bottom:-266px;box-shadow:0 0 0 30px #e9e9e6}
+.real{display:flex;gap:18px;margin-top:22px;align-items:flex-start;color:#888;font-size:12px}
+.cap{margin-top:20px;color:#aaa}.cap b{color:#fff}.cap ul{margin:6px 0 0 18px;color:#999}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+.a{position:absolute}
+.clawd{--s:.042;width:calc(1192px*var(--s));height:calc(796px*var(--s));background:url(Clawd-Still.png) no-repeat;background-size:calc(2750px*var(--s)) auto;background-position:calc(-733px*var(--s)) calc(-1054px*var(--s));image-rendering:pixelated}
+.dim{color:#8F8D88}.amb{color:#E0A458}.red{color:#E07060}.faint{color:#55544F}
+.pill{height:34px;padding:0 14px;border-radius:17px;border:1.5px solid #4a4a48;color:#BDBBB5;font-size:17px;letter-spacing:1.5px;display:flex;align-items:center}
+.bar{position:relative;border-radius:5px;background:#1C1C1B}.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:#D97757}.bar i.sp{background:#3A2420}.bar b{position:absolute;top:-3px;bottom:-3px;width:3px;border-radius:2px;background:#EEECE7}
+.dot{display:inline-block;width:10px;height:10px;border-radius:5px;background:#D97757;margin-left:8px;vertical-align:5px}
+.now{font-size:11px;color:#666;margin-top:6px}
+</style></head><body>
+<h1>Bigger type on the board</h1>
+<p class="lead">Today's tiles use 20 for names, 48 for the %, and 16 for the two small lines, which is about 2 mm tall on the glass and hard to read from your chair. Three ways to make everything bigger. Each is shown at full size and, below it, at about the size you'll see it on your desk. The thin white Fable line under each bar is gone; Fable lives on the detail screen.</p>
+
+<h2>Home: four accounts</h2>
+<div class="grid">
+ <div class="cell"><div class="scr" id="today"></div><div class="real"><div class="scr small" id="today_s"></div></div>
+ <div class="cap"><span class="tag">Today</span><b>What's on your board now</b>, for comparison (name 20, % 48, lines 16).</div></div>
+
+ <div class="cell"><div class="scr" id="f1"></div><div class="real"><div class="scr small" id="f1_s"></div></div>
+ <div class="cap"><span class="tag">F1</span><b>One line that matters (Recommended).</b> Name 26, % 64, and <b>one status line at 24</b>, showing whichever matters most:
+ <ul><li>at its limit: "Back in 3d 17h" in red;</li><li>running out: "Out in 7h 37m" in amber;</li><li>otherwise: "Resets 6d 8h" in grey.</li></ul>The full detail is one tap away.</div></div>
+
+ <div class="cell"><div class="scr" id="f2"></div><div class="real"><div class="scr small" id="f2_s"></div></div>
+ <div class="cap"><span class="tag">F2</span><b>Both lines, bigger.</b> Name 24, % 52, both lines at 20. It keeps everything you see today, about 25% bigger. Tighter, but nothing is hidden.</div></div>
+
+ <div class="cell"><div class="scr" id="f3"></div><div class="real"><div class="scr small" id="f3_s"></div></div>
+ <div class="cap"><span class="tag">F3</span><b>Numbers first.</b> The % at 80 is the hero, the name at 24 sits above it, and one status line at 22. Readable across the room, but the least detail.</div></div>
+</div>
+
+<h2>Account detail (a tap on a tile)</h2>
+<div class="grid">
+ <div class="cell"><div class="scr" id="dt"></div><div class="real"><div class="scr small" id="dt_s"></div></div><div class="cap"><span class="tag">Today</span>What your board shows now.</div></div>
+ <div class="cell"><div class="scr" id="d1"></div><div class="real"><div class="scr small" id="d1_s"></div></div><div class="cap"><span class="tag">D1</span><b>Bigger detail.</b> % at 96, the reset and run-out at 26, and labelled bars at 22 ("Weekly", "Fable"). The 7-day line is taller, with day letters.</div></div>
+</div>
+
+<script>
+const A=[{n:'Personal',l:5,use:1,r:'Resets 23h 8m',o:'Out in 7h 37m',st:'warn',pace:15},{n:'Side project',l:0,r:'Back in 3d 17h',st:'lim'},{n:'Client',l:0,r:'Back in 2d 16h',st:'lim'},{n:'Codex',l:94,r:'Resets 6d 8h',o:"Won't run out",st:'ok',pace:88}];
+const head=(t=44)=>`<div class="a" style="left:32px;top:14px;font-size:${t}px">11:52<span class="dim" style="font-size:18px;margin-left:6px">AM</span></div><div class="a clawd" style="left:262px;top:24px"></div><div class="a pill" style="right:32px;top:24px">HERE</div>`;
+const bar=(a,h)=>`<div class="bar" style="height:${h}px">${a.st=='lim'?'<i class="sp" style="width:100%"></i>':`<i style="width:${a.l}%"></i><b style="left:${a.pace}%"></b>`}</div>`;
+function tiles(o){return `<div class="a" style="left:20px;right:20px;top:76px;bottom:16px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr">${A.map((a,i)=>{
+ const pc=a.st=='warn'?'amb':'';const one=a.st=='lim'?`<span class="red">${a.r}</span>`:a.st=='warn'?`<span class="amb">${a.o}</span>`:`<span class="dim">${a.r}</span>`;
+ const two=a.st=='lim'?`<span class="dim">${a.r}</span><br><span class="red">Limit reached</span>`:`<span class="dim">${a.r}</span><br><span class="${a.st=='warn'?'amb':'faint'}">${a.o}</span>`;
+ const lines=o.two?`<div style="font-size:${o.ls}px;line-height:1.25;margin-top:${o.lg}px">${two}</div>`:`<div style="font-size:${o.ls}px;margin-top:${o.lg}px">${one}</div>`;
+ return `<div style="padding:${o.pad}px ${o.pad}px 0 ${o.pad}px;${i<2?'border-bottom:1px solid #1E1E1E;':''}${i%2==0?'border-right:1px solid #1E1E1E;':''}">
+ <div style="font-size:${o.ns}px;color:#D8D6D0;white-space:nowrap">${a.n}${a.use?'<span class="dot"></span>':''}</div>
+ <div class="${pc}" style="font-size:${o.ps}px;line-height:1;margin-top:${o.pg}px;letter-spacing:-1px">${a.l}%${o.left?`<span class="dim" style="font-size:${o.left}px;letter-spacing:0;margin-left:5px">left</span>`:''}</div>
+ <div style="margin-top:${o.bg}px">${bar(a,o.bh)}</div>${lines}</div>`}).join('')}</div>`}
+const cfg={
+ today:{ns:20,ps:48,left:18,ls:16,two:1,pad:14,pg:6,bg:10,bh:6,lg:8},
+ f1:{ns:26,ps:64,left:0,ls:24,two:0,pad:14,pg:8,bg:12,bh:8,lg:12},
+ f2:{ns:24,ps:52,left:0,ls:20,two:1,pad:12,pg:6,bg:9,bh:7,lg:7},
+ f3:{ns:24,ps:80,left:0,ls:22,two:0,pad:12,pg:2,bg:8,bh:7,lg:8}};
+for(const k in cfg){const h=head()+tiles(cfg[k]);document.getElementById(k).innerHTML=h;document.getElementById(k+'_s').innerHTML=h}
+const dt=`<div class="a" style="left:0;right:0;top:56px;text-align:center;font-size:28px">Codex</div><div class="a" style="left:0;right:0;top:96px;text-align:center;font-size:48px">94% left</div><div class="a" style="left:0;right:0;top:160px;text-align:center;font-size:20px">Resets Mon 08:13 PM</div><div class="a" style="left:0;right:0;top:188px;text-align:center;font-size:18px">Won't run out</div><div class="a" style="left:76px;top:234px;font-size:16px">Weekly limit <span style="margin-left:10px">6% used</span></div><div class="a bar" style="left:76px;right:76px;top:262px;height:4px"><i style="width:6%"></i></div><div class="a" style="left:76px;top:372px;font-size:16px">Local tokens · 7 days</div><svg class="a" style="left:76px;top:396px" width="328" height="50"><polyline points="0,30 55,8 110,8 165,16 220,26 275,28 328,40" fill="none" stroke="#D97757" stroke-width="3"/></svg>`;
+document.getElementById('dt').innerHTML=dt;document.getElementById('dt_s').innerHTML=dt;
+const d1=head(36).replace('font-size:44px','font-size:36px')+`<div class="a" style="left:32px;top:74px;font-size:28px;color:#D8D6D0">Codex</div>
+<div class="a" style="left:32px;top:108px;font-size:96px;line-height:1;letter-spacing:-2px">94%<span class="dim" style="font-size:26px;letter-spacing:0;margin-left:8px">left</span></div>
+<div class="a" style="left:32px;top:216px;font-size:26px">Resets Mon 8:13 PM</div><div class="a dim" style="left:32px;top:250px;font-size:24px">Won't run out</div>
+<div class="a" style="left:32px;right:32px;top:298px;font-size:22px;display:flex;justify-content:space-between"><span>Weekly</span><span class="dim">6% used</span></div><div class="a bar" style="left:32px;right:32px;top:330px;height:8px"><i style="width:94%"></i><b style="left:88%"></b></div>
+<div class="a dim" style="left:32px;top:356px;font-size:20px">Last 7 days</div>
+<svg class="a" style="left:32px;top:384px" width="416" height="62"><polyline points="0,40 69,10 138,10 208,22 277,34 346,36 416,50" fill="none" stroke="#D97757" stroke-width="4" stroke-linejoin="round"/><circle cx="416" cy="50" r="6" fill="#D97757"/></svg>`;
+document.getElementById('d1').innerHTML=d1;document.getElementById('d1_s').innerHTML=d1;
+</script></body></html>

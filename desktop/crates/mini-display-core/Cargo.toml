@@ -1,0 +1,20 @@
+[package]
+name = "mini-display-core"
+description = "Pure logic for the Clawdmeter desktop daemon: config, /usage parsing, hooks, cadence, payload."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDateFormatter", "NSFormatter", "NSLocale", "NSUserDefaults", "NSString"] }
+serde.workspace = true
+serde_json.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+chrono-tz.workspace = true
+dirs.workspace = true
+log.workspace = true
+unicode-normalization.workspace = true
+ureq.workspace = true
+sha2.workspace = true
+zstd = { version = "0.13", default-features = false }

@@ -1,0 +1,92 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mini Display · menu panel v3</title><style>
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:13px/1.4 var(--font);background:#101012;color:#ddd;padding:36px 44px 60px}
+h1{font-size:24px;color:#fff;font-weight:650}
+.lead{color:#9a9a9a;max-width:1080px;margin-top:6px}
+.ctl{display:flex;gap:10px;align-items:center;margin-top:18px;flex-wrap:wrap}
+.ctl span{color:#888;margin-right:4px}
+.ctl button{background:#232326;color:#bbb;border:0;border-radius:8px;padding:7px 14px;font:600 13px var(--font);cursor:pointer}
+.ctl button.on{background:#eee;color:#111}
+.stage{display:flex;gap:40px;margin-top:22px;align-items:flex-start;flex-wrap:wrap}
+.desk{position:relative;width:520px;height:640px;border-radius:14px;overflow:hidden}
+.wall-dark{background:linear-gradient(135deg,#1d2b4a,#3a1f4d 50%,#0f1626)}
+.wall-light{background:linear-gradient(135deg,#f6d6e4,#ff5fa8 45%,#ffe6f1)}
+.mb{height:30px;display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 16px;font:500 12.5px var(--font)}
+.wall-dark .mb{background:rgba(20,20,24,.55);color:#fff}.wall-light .mb{background:rgba(255,255,255,.55);color:#111}
+.it{display:flex;align-items:center;gap:4px;cursor:pointer;padding:2px 6px;border-radius:5px;font-variant-numeric:tabular-nums}
+.it.act{background:rgba(127,127,127,.35)}
+.it svg{width:13px;height:13px}
+.panel{position:absolute;top:36px;right:14px;width:330px;border-radius:12px;padding:12px 10px 10px;box-shadow:0 18px 44px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.4)}
+.dark{background:#1E1E21;color:#F2F2F3;--dim:#9B9BA1;--line:#2E2E33;--card:#2A2A2E;--cardl:#3A3A40;--track:#39393E;--seg:#2B2B2F;--segon:#F2F2F3;--segonk:#111}
+.light{background:#FAFAFB;color:#141416;--dim:#66666C;--line:#E4E4E8;--card:#EFEFF2;--cardl:#DCDCE1;--track:#DDDDE2;--seg:#ECECEF;--segon:#141416;--segonk:#fff}
+.ph{display:flex;align-items:center;gap:8px;padding:2px 6px 10px;font-weight:650;font-size:14px}
+.ph .sp{flex:1}.ph .st{font-weight:500;font-size:12px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.ph .st i{width:7px;height:7px;border-radius:50%;background:#7FBF6A}
+.row{padding:10px 10px 11px;border-radius:9px;border:1px solid transparent}
+.row+.row{margin-top:2px}
+.row.sel{background:var(--card);border-color:var(--cardl)}
+.rh{display:flex;align-items:center;gap:7px}
+.rh svg{width:14px;height:14px;flex:none}
+.rh b{font-weight:650;font-size:13.5px}
+.rh .iu{color:var(--dim);font-size:11.5px}
+.rh .sp{flex:1}
+.pct{font-weight:650;font-size:15px;font-variant-numeric:tabular-nums}
+.sel .pct{font-size:17px}
+.pct small{font-weight:500;font-size:11.5px;color:var(--dim);margin-left:3px}
+.bar{position:relative;height:5px;border-radius:3px;background:var(--track);margin:8px 0 7px}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#D97757}
+.bar i.spent{background:#7A3428;width:100%}
+.bar b{position:absolute;top:-3px;bottom:-3px;width:2px;border-radius:1px;background:currentColor}
+.rl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--dim)}
+.amb{color:#E0A458}.red{color:#E07060}
+.sep{height:1px;background:var(--line);margin:8px 4px}
+.ft{display:flex;align-items:center;gap:8px;padding:2px 4px}
+.seg{display:flex;background:var(--seg);border-radius:8px;padding:2px;flex:1}
+.seg span{flex:1;text-align:center;padding:5px 0;border-radius:6px;font-weight:550;font-size:12.5px;color:var(--dim)}
+.seg span.on{background:var(--segon);color:var(--segonk)}
+.ib{width:28px;height:28px;display:flex;align-items:center;justify-content:center;color:var(--dim)}
+.ib svg{width:15px;height:15px}
+.bt{display:flex;justify-content:space-between;align-items:center;padding:9px 6px 2px;font-size:12.5px}
+.bt b{font-weight:650}.bt span{color:var(--dim)}
+.cap{max-width:460px;color:#aaa}.cap b{color:#fff}.cap ul{margin:6px 0 0 18px}
+</style></head><body>
+<h1>Menu panel, polished</h1>
+<p class="lead">Click a menu bar item (top right of each desk) and its account moves to the top of the panel, highlighted; the rest follow in your fixed order. Clicking the plain Mini Display mark highlights nothing. The panel is solid, every row looks the same, colours match the board, and an account that's used up shows a full red bar. Numbers follow your menu bar choice (% used here).</p>
+<div class="ctl"><span>Open from:</span><button data-k="claude" class="on">✳ Claude item</button><button data-k="codex">Codex item</button><button data-k="mark">Mini Display mark</button>
+<span style="margin-left:18px">Numbers:</span><button data-n="used" class="on">% used</button><button data-n="left">% left</button></div>
+<div class="stage"><div class="desk wall-dark" id="d1"></div><div class="desk wall-light" id="d2"></div>
+<div class="cap"><b>What changed from today</b><ul>
+<li><b>Solid panel</b>: no see-through, on any wallpaper or page.</li>
+<li><b>Clicked account on top</b>, in a highlight card with a slightly bigger number; the others keep the same order underneath.</li>
+<li><b>Every row the same</b>: no dimmed rows for used-up or idle accounts.</li>
+<li><b>Board colours</b>: orange bars, amber for "Out in…", red for "Limit reached" and the number at the limit.</li>
+<li><b>Used up = full red bar</b>, like the board's tile, never an empty track.</li>
+<li>Footer: Here / Phone / Away with the current one filled, refresh, settings, quit; then Open Mini Display and today's and 30-day spend.</li></ul></div></div>
+<script>
+const I={claude:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.3 6.2L18 4.5l-3.1 5.4 6.2-.6-5.6 2.7 5.6 2.7-6.2-.6L18 19.5l-4.7-3.7L12 22l-1.3-6.2L6 19.5l3.1-5.4-6.2.6 5.6-2.7-5.6-2.7 6.2.6L6 4.5l4.7 3.7z"/></svg>',
+codex:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M8 9.5l3 2.5-3 2.5M12.5 15h3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+mark:'<svg viewBox="14 14 72 72"><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="currentColor" stroke-width="8"/><circle cx="69" cy="31" r="15" fill="var(--bgm)"/><circle cx="69" cy="31" r="9" fill="currentColor"/></svg>'};
+const A=[{k:'claude',n:'Personal',iu:1,used:98,r:'Resets in 16h 23m',o:'Out in 3h 6m',st:'warn',pace:15},
+{k:'claude',n:'Side project',used:100,r:'Back in 3d 10h',st:'lim'},{k:'claude',n:'Client',used:100,r:'Back in 2d 9h',st:'lim'},
+{k:'codex',n:'Codex',iu:1,used:23,r:'Resets in 6d 1h',o:'Out in 3d 2h',st:'warn',pace:80}];
+let K='claude',N='used';
+function panel(theme){const sel=K=='mark'?null:A.find(a=>a.k==K&&a.iu);const rows=sel?[sel,...A.filter(a=>a!==sel)]:A;
+ return `<div class="panel ${theme}" style="--bgm:${theme=='dark'?'#1E1E21':'#FAFAFB'}"><div class="ph"><span style="width:16px;height:16px;display:inline-flex">${I.mark.replace('var(--bgm)',theme=='dark'?'#1E1E21':'#FAFAFB')}</span>Mini Display<span class="sp"></span><span class="st"><i></i>Board on Wi-Fi</span></div>
+ ${rows.map(a=>{const v=N=='used'?a.used:100-a.used;const left=100-a.used;
+  const pc=a.st=='lim'?'red':a.st=='warn'?'amb':'';
+  return `<div class="row ${a===sel?'sel':''}"><div class="rh">${I[a.k]}<b>${a.n}</b>${a.iu?'<span class="iu">in use</span>':''}<span class="sp"></span><span class="pct ${pc}">${v}%<small>${N}</small></span></div>
+  <div class="bar">${a.st=='lim'?'<i class="spent"></i>':`<i style="width:${N=='used'?a.used:left}%"></i><b style="left:${N=='used'?100-a.pace:a.pace}%"></b>`}</div>
+  <div class="rl"><span>${a.r}</span><span class="${a.st=='lim'?'red':'amb'}">${a.st=='lim'?'Limit reached':a.o}</span></div></div>`}).join('')}
+ <div class="sep"></div><div class="ft"><div class="seg"><span>Here</span><span class="on">Phone</span><span>Away</span></div>
+ <div class="ib"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></div>
+ <div class="ib"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></div>
+ <div class="ib"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v9M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></div></div>
+ <div class="bt"><b>Open Mini Display</b><span>Today $12 · 30 days $468</span></div></div>`}
+function mb(){const v=a=>N=='used'?a.used:100-a.used;const cl=A[0],cx=A[3];
+ return `<div class="mb"><span class="it ${K=='mark'?'act':''}" data-k="mark" style="--bgm:transparent">${I.mark.replace('var(--bgm)','transparent')}</span><span class="it ${K=='claude'?'act':''}" data-k="claude">${I.claude}${v(cl)}%</span><span class="it ${K=='codex'?'act':''}" data-k="codex">${I.codex}${v(cx)}%</span><span>Tue 6:52 PM</span></div>`}
+function draw(){document.getElementById('d1').innerHTML=mb()+panel('dark');document.getElementById('d2').innerHTML=mb()+panel('light');
+ document.querySelectorAll('[data-k]').forEach(b=>{b.classList.toggle('on',b.tagName=='BUTTON'&&b.dataset.k==K);b.onclick=()=>{K=b.dataset.k;draw()}});
+ document.querySelectorAll('[data-n]').forEach(b=>{b.classList.toggle('on',b.dataset.n==N);b.onclick=()=>{N=b.dataset.n;draw()}})}
+draw();
+</script></body></html>

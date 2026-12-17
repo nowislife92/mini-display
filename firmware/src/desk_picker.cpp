@@ -39,7 +39,7 @@ DeskWord desk_pick_tick(DeskPicker* p, DeskWord confirmed, uint32_t now) {
         desk_pick_cancel(p);
         return DESK_NONE;
     }
-    if (now - p->last_tap_ms < DESK_PICK_MS) return DESK_NONE;
+    if (desk_pick_left(p, now) != 0) return DESK_NONE;
     const DeskWord pick = p->shown;
     const DeskWord from = p->original;
     desk_pick_cancel(p);
@@ -56,4 +56,11 @@ uint32_t desk_pick_left(const DeskPicker* p, uint32_t now) {
     if (!p->open) return 0;
     const uint32_t gone = now - p->last_tap_ms;
     return gone >= DESK_PICK_MS ? 0 : DESK_PICK_MS - gone;
+}
+
+bool desk_pick_touch(DeskPicker* p, int x, int y, uint32_t now) {
+    if (!p->open || x < 26 || x >= 454 || y < 99 || y >= 315) return false;
+    p->shown = (DeskWord)((y - 99) / 72);
+    p->last_tap_ms = now;
+    return true;
 }

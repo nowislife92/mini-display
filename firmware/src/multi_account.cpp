@@ -53,11 +53,6 @@ bool account_list_parse(const char* json, AccountList* out) {
     return true;
 }
 
-bool account_list_is_list(const char* json) {
-    AccountList scratch;
-    return account_list_parse(json, &scratch);
-}
-
 void account_list_set(const AccountList* l, uint32_t now_ms) {
     // An empty list ({"ma":[]}) is the app saying it stopped sending one:
     // the screen goes back to the usage cards now, not in five minutes.

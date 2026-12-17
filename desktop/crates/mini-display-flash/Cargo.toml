@@ -1,0 +1,16 @@
+[package]
+name = "mini-display-flash"
+description = "Mini Display serial interface and USB installer for AMOLED 2.16."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mini-display-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+espflash.workspace = true
+serialport.workspace = true
+log.workspace = true

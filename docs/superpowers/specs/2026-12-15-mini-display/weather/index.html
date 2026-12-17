@@ -1,0 +1,119 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mini Display · weather</title><style>
+@font-face{font-family:Styrene;src:url(StyreneB-Regular.otf)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#121212;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 70px}
+h1{font-size:26px;color:#fff;font-weight:600}h2{font-size:18px;color:#fff;margin:46px 0 4px;font-weight:600}
+p.lead{color:#9a9a9a;max-width:1000px;margin-top:4px}
+.grid{display:flex;flex-wrap:wrap;gap:40px;margin-top:18px;align-items:flex-start}
+.cell{width:480px}
+.scr{width:480px;height:480px;border-radius:40px;background:#000;position:relative;overflow:hidden;font-family:Styrene;color:#EEECE7;box-shadow:0 0 0 14px #e9e9e6}
+.cap{margin-top:26px;color:#aaa}.cap b{color:#fff}.cap ul{margin:6px 0 0 18px;color:#999}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+.a{position:absolute}
+.clawd{--s:.042;width:calc(1192px*var(--s));height:calc(796px*var(--s));background:url(Clawd-Still.png) no-repeat;background-size:calc(2750px*var(--s)) auto;background-position:calc(-733px*var(--s)) calc(-1054px*var(--s));image-rendering:pixelated}
+.dim{color:#8F8D88}.amb{color:#E0A458}.red{color:#E07060}.faint{color:#55544F}.ice{color:#8FB8DE}
+.pill{height:34px;padding:0 14px;border-radius:17px;border:1.5px solid #4a4a48;color:#BDBBB5;font-size:17px;letter-spacing:1.5px;display:flex;align-items:center}
+.bar{position:relative;height:7px;border-radius:5px;background:#1C1C1B}.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:#D97757}.bar i.sp{background:#3A2420}.bar b{position:absolute;top:-3px;bottom:-3px;width:3px;border-radius:2px;background:#EEECE7}
+.dot{display:inline-block;width:10px;height:10px;border-radius:5px;background:#D97757;margin-left:8px;vertical-align:5px}
+.scrim{inset:0;background:rgba(0,0,0,.55)}
+.toast{left:50%;transform:translateX(-50%);background:#000;border:1px solid #333;border-radius:22px}
+/* Mac settings */
+.mac{width:480px;background:#1b1b1d;border-radius:12px;box-shadow:0 0 0 1px #3a3a3f;padding:24px 28px 28px;font:14px/1.4 -apple-system,system-ui,sans-serif;color:#f3f3f4}
+.mac h3{font-size:13px;font-weight:650;color:#a1a1a7;margin:0 0 9px 2px}
+.group{background:#222225;border:1px solid #2f2f33;border-radius:12px;overflow:hidden}
+.r{display:flex;align-items:center;gap:16px;padding:0 16px;min-height:56px;border-top:1px solid #2f2f33}.r:first-child{border-top:0}
+.r .t{flex:1}.r .l{font-size:13.5px;font-weight:550}.r .d{font-size:12.5px;color:#a1a1a7;margin-top:2px}
+.seg{display:flex;background:#2c2c30;border-radius:8px;padding:2px;height:28px}.seg span{min-width:62px;display:flex;align-items:center;justify-content:center;border-radius:6px;font-size:12.5px;color:#a1a1a7}.seg span.on{background:#f3f3f4;color:#111;font-weight:600}
+.tog{width:38px;height:22px;border-radius:11px;background:#8fc26f;position:relative}.tog:after{content:"";position:absolute;right:2px;top:2px;width:18px;height:18px;border-radius:50%;background:#fff}
+.tog.off{background:#3a3a3f}.tog.off:after{right:auto;left:2px}
+.btn{height:28px;padding:0 13px;border-radius:8px;background:#2c2c30;color:#f3f3f4;font:550 12.5px -apple-system,system-ui;display:inline-flex;align-items:center;border:0}
+.field{height:28px;width:150px;border-radius:7px;background:#2c2c30;border:1px solid #3a3a3f;color:#f3f3f4;font-size:12.5px;display:flex;align-items:center;padding:0 10px}
+</style></head><body>
+<h1>Weather on the board</h1>
+<p class="lead">Weather lives where the board is already a clock: a small reading in the header, the main line on the night clock and the time-only screen, and a full forecast one tap away. The board fetches it itself over Wi-Fi every 15 minutes, so it works with the Mac asleep. Icons are line drawings in the board's white; blue appears only for rain, snow and freezing.</p>
+
+<h2>Home: the header carries it</h2>
+<div class="grid">
+ <div class="cell"><div class="scr" id="home"></div>
+ <div class="cap"><span class="tag">W1</span><b>Beside the clock.</b> The icon and temperature sit at 24, in grey, so the time stays the hero and the tiles don't move. Tap the reading for the forecast.</div></div>
+ <div class="cell"><div class="scr" id="detail"></div>
+ <div class="cap"><span class="tag">W2</span><b>Tap: the forecast.</b> Now at 96, the condition and the high and low, then the next 12 hours as a strip: icon, temperature, and a blue bar for the chance of rain or snow. Sunrise and sunset at the bottom. Tap or wait 15 s to go back, the same as tile detail.</div></div>
+</div>
+
+<h2>Night clock and the time-only screen</h2>
+<div class="grid">
+ <div class="cell"><div class="scr" id="night"></div>
+ <div class="cap"><span class="tag">W3</span><b>Night clock.</b> One line under the date: the icon, now, and tonight's low. No blue at night: in night mode all weather is white and grey only.</div></div>
+ <div class="cell"><div class="scr" id="away"></div>
+ <div class="cap"><span class="tag">W4</span><b>Mac away (time only).</b> The same line, no Clawd, and "Waiting for your Mac" stays at the bottom. This is where weather earns its place: the board is useful even when the Mac is off.</div></div>
+</div>
+
+<h2>Heads-ups: rare, and only when they're useful</h2>
+<div class="grid">
+ <div class="cell"><div class="scr" id="rain"></div>
+ <div class="cap"><span class="tag">W5</span><b>Rain soon.</b> When rain is 70% likely within 30 minutes and it's dry now. A full-screen notice like the chat screen: the header stays ("WEATHER" where the status pill is), a big icon, the title at 48 and one line under it. 8 s or a tap, then back to home; one soft sound (off by default). At most once per rain spell.</div></div>
+ <div class="cell"><div class="scr" id="freeze"></div>
+ <div class="cap"><span class="tag">W6</span><b>Freezing tonight.</b> The same full-screen notice, once in the evening (around 6 PM) when tonight's low is 32°F / 0°C or below. No other weather notices: no heat, wind or pollen.</div></div>
+</div>
+
+<h2>When it can't update</h2>
+<div class="grid">
+ <div class="cell"><div class="scr" id="stale"></div>
+ <div class="cap"><span class="tag">W7</span><b>Stale, never invented.</b> After 45 minutes without an update the reading dims, and the forecast screen says "Updated 52 min ago". After 3 hours the header drops it entirely.</div></div>
+ <div class="cell"><div class="mac" id="mac"></div>
+ <div class="cap"><span class="tag">W8</span><b>Mac app: Board → Weather.</b> A new group under Display. The location is set once on the Mac (your Mac's location, or a typed city), rounded to about a kilometre, and sent only to the weather service (Open-Meteo: free, no account). The board keeps it.</div></div>
+</div>
+
+<script>
+const ic={
+sun:(s,c='#EEECE7')=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>`,
+cloud:(s,c='#EEECE7')=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"><path d="M7 18.5h10.2a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.2 11a3.75 3.75 0 0 0 .8 7.5z"/></svg>`,
+pcloud:(s,c='#EEECE7')=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 4.2v1.4M3.3 9.4h1.4M4.9 5.8l1 1M12.1 5.8l-1 1"/><path d="M5.6 11.2a3.2 3.2 0 0 1 5.9-1.9"/><path d="M9 20h8.6a3.4 3.4 0 0 0 .4-6.78A5 5 0 0 0 8.4 13.6 3.2 3.2 0 0 0 9 20z"/></svg>`,
+rain:(s,c='#EEECE7')=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15.5h10.2a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.2 8a3.75 3.75 0 0 0 .8 7.5z"/><path d="M9 18.5l-1 2.5M13 18.5l-1 2.5M17 18.5l-1 2.5" stroke="#8FB8DE"/></svg>`,
+moon:(s,c='#EEECE7')=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"><path d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z"/></svg>`,
+up:(s)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="#8F8D88" stroke-width="1.8" stroke-linecap="round"><path d="M4 18h16M7 14a5 5 0 0 1 10 0M12 4v4M9.5 6.5L12 4l2.5 2.5"/></svg>`,
+down:(s)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="#8F8D88" stroke-width="1.8" stroke-linecap="round"><path d="M4 18h16M7 14a5 5 0 0 1 10 0M12 4v4M9.5 5.5L12 8l2.5-2.5"/></svg>`};
+const A=[{n:'Personal',l:5,use:1,r:'Resets 23h 8m',o:'Out in 7h 37m',st:'warn',pace:15},{n:'Side project',l:0,r:'Back in 3d 17h',st:'lim'},{n:'Client',l:0,r:'Back in 2d 16h',st:'lim'},{n:'Codex',l:94,use:1,r:'Resets 6d 8h',o:"Won't run out",st:'ok',pace:88}];
+const header=(dimw)=>`<div class="a" style="left:32px;top:12px;font-size:44px;line-height:1.2">1:34<span class="dim" style="font-size:18px;margin-left:6px">PM</span></div>
+ <div class="a" style="left:178px;top:24px;height:34px;display:flex;align-items:center;gap:7px;font-size:24px;color:${dimw?'#55544F':'#8F8D88'}">${ic.cloud(24,dimw?'#55544F':'#A8A6A0')}41°</div>
+ <div class="a clawd" style="left:262px;top:24px"></div><div class="a pill" style="right:32px;top:24px">HERE</div>`;
+const tiles=()=>`<div class="a" style="left:20px;right:20px;top:76px;bottom:16px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr">${A.map((a,i)=>{
+ const two=a.st=='lim'?`<span class="dim">${a.r}</span><br><span class="red">Limit reached</span>`:`<span class="dim">${a.r}</span><br><span class="${a.st=='warn'?'amb':'faint'}">${a.o}</span>`;
+ return `<div style="padding:14px 14px 0;${i<2?'border-bottom:1px solid #1E1E1E;':''}${i%2==0?'border-right:1px solid #1E1E1E;':''}">
+ <div style="font-size:24px;color:#D8D6D0;white-space:nowrap">${a.n}${a.use?'<span class="dot"></span>':''}</div>
+ <div class="${a.st=='warn'?'amb':''}" style="font-size:52px;line-height:1;margin-top:6px;letter-spacing:-1px">${a.l}%</div>
+ <div style="margin-top:12px"><div class="bar">${a.st=='lim'?'<i class="sp" style="width:100%"></i>':`<i style="width:${a.l}%"></i><b style="left:${a.pace}%"></b>`}</div></div>
+ <div style="font-size:20px;line-height:1.25;margin-top:10px">${two}</div></div>`}).join('')}</div>`;
+const $=id=>document.getElementById(id);
+$('home').innerHTML=header()+tiles();
+$('stale').innerHTML=header(true)+tiles();
+const hrs=[['2 PM','cloud',41,5],['3','cloud',42,5],['4','pcloud',41,10],['5','cloud',39,20],['6','rain',37,70],['7','rain',36,80],['8','rain',35,60],['9','cloud',34,30],['10','cloud',33,10],['11','moon',32,5],['12 AM','moon',31,0],['1','moon',31,0]];
+$('detail').innerHTML=`<div class="a" style="left:36px;top:30px;display:flex;align-items:center;gap:18px">${ic.cloud(64)}<div style="font-size:96px;line-height:1;letter-spacing:-2px">41°</div></div>
+ <div class="a" style="left:36px;top:138px;font-size:26px">Cloudy<span class="dim" style="margin-left:14px">H 45°  L 31°</span></div>
+ <div class="a faint" style="left:36px;top:174px;font-size:18px">Home · updated 4 min ago</div>
+ <div class="a" style="left:22px;right:22px;top:206px;height:200px;display:grid;grid-template-columns:repeat(6,1fr);row-gap:8px">
+ ${hrs.map(([t,i,d,p],k)=>`<div style="text-align:center;${k>=6?'':''}"><div class="dim" style="font-size:16px">${t}</div><div style="margin:3px 0 1px;display:flex;justify-content:center">${ic[i](24)}</div><div style="font-size:20px">${d}°</div>
+ <div style="margin:4px auto 0;width:42px;height:5px;border-radius:3px;background:#1C1C1B;position:relative"><i style="position:absolute;left:0;top:0;bottom:0;width:${p}%;border-radius:3px;background:#8FB8DE;opacity:${p>=50?1:.6}"></i></div></div>`).join('')}</div>
+ <div class="a dim" style="left:36px;right:36px;bottom:24px;display:flex;justify-content:space-between;font-size:18px"><span style="display:flex;gap:8px;align-items:center">${ic.up(22)}7:13 AM</span><span class="ice">Rain 6–9 PM</span><span style="display:flex;gap:8px;align-items:center">${ic.down(22)}4:31 PM</span></div>`;
+const wline=(top)=>`<div class="a" style="left:0;right:0;top:${top}px;display:flex;justify-content:center;align-items:center;gap:10px;font-size:26px">${ic.cloud(28,'#A8A6A0')}<span>41°</span><span class="dim">· tonight</span><span>31°</span></div>`;
+$('night').innerHTML=`<div class="a" style="left:0;right:0;top:86px;text-align:center;font-size:132px;letter-spacing:-3px;line-height:1">10:15</div>
+ <div class="a dim" style="left:0;right:0;top:232px;text-align:center;font-size:24px">Tuesday, December 15</div>`+wline(290);
+$('away').innerHTML=`<div class="a" style="left:0;right:0;top:86px;text-align:center;font-size:132px;letter-spacing:-3px;line-height:1">1:34</div>
+ <div class="a dim" style="left:0;right:0;top:232px;text-align:center;font-size:24px">Tuesday, December 15</div>`+wline(290)+
+ `<div class="a faint" style="left:0;right:0;bottom:30px;text-align:center;font-size:16px">Waiting for your Mac</div>`;
+const pop=(icon,title,line,label)=>`<div class="a" style="left:32px;top:12px;font-size:44px;line-height:1.2">1:34<span class="dim" style="font-size:18px;margin-left:6px">PM</span></div>
+ <div class="a clawd" style="left:200px;top:24px"></div><div class="a" style="right:32px;top:33px;font-size:17px;letter-spacing:1.5px;color:#BDBBB5">${label}</div>
+ <div class="a" style="left:0;right:0;top:120px;display:flex;justify-content:center">${icon}</div>
+ <div class="a" style="left:0;right:0;top:236px;text-align:center;font-size:48px;line-height:1.1">${title}</div>
+ <div class="a dim" style="left:0;right:0;top:304px;text-align:center;font-size:26px">${line}</div>`;
+$('rain').innerHTML=pop(ic.rain(96),'Rain in 20 min','Until about 9 PM · 80% chance','WEATHER');
+$('freeze').innerHTML=pop(`<svg width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="#8FB8DE" stroke-width="1.8" stroke-linecap="round"><path d="M12 2.5v19M3.8 7.2l16.4 9.6M3.8 16.8l16.4-9.6M9.5 4l2.5 2.5L14.5 4M9.5 20l2.5-2.5 2.5 2.5"/></svg>`,'Freezing tonight','Low of 27° around 5 AM','WEATHER');
+$('mac').innerHTML=`<h3>Weather</h3><div class="group">
+ <div class="r"><div class="t"><div class="l">Show weather</div><div class="d">In the header, on the night clock and when your Mac is away</div></div><div class="tog"></div></div>
+ <div class="r"><div class="t"><div class="l">Location</div><div class="d">Rounded to about 1 km. Sent only to the weather service</div></div><div class="seg"><span class="on">This Mac</span><span>A city</span></div></div>
+ <div class="r"><div class="t"><div class="l">City</div><div class="d">Used when Location is "A city"</div></div><div class="field" style="color:#76767c">Your city</div></div>
+ <div class="r"><div class="t"><div class="l">Units</div></div><div class="seg"><span class="on">°F</span><span>°C</span></div></div>
+ <div class="r"><div class="t"><div class="l">Heads-ups</div><div class="d">Rain within 30 minutes, and freezing tonight</div></div><div class="tog"></div></div>
+ <div class="r"><div class="t"><div class="l">Sound with heads-ups</div></div><div class="tog off"></div></div>
+</div>`;
+</script></body></html>

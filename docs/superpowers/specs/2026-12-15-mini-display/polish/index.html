@@ -1,0 +1,280 @@
+<!doctype html>
+<html data-theme="dark"><head><meta charset="utf-8"><title>Mini Display · polished app (clickable)</title>
+<style>
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+[data-theme=dark]{--desk:#0b0b0c;--side:#151516;--page:#1b1b1d;--card:#222225;--card2:#28282b;--line:#2f2f33;--line2:#3a3a3f;--text:#f3f3f4;--dim:#a1a1a7;--mute:#76767c;--ctl:#2c2c30;--ctlon:#f3f3f4;--ctlonink:#111;--track:#333338;--fill:#ececee;--warn:#e9a84c;--bad:#ef7766;--ok:#8fc26f;--accent:#d97757;--scrim:rgba(0,0,0,.5);--panel:rgba(30,30,33,.94);--menubar:#1e1e20;--mbtext:#f2f2f2}
+[data-theme=light]{--desk:#e7e7ea;--side:#f1f1f3;--page:#fbfbfc;--card:#ffffff;--card2:#f6f6f7;--line:#e6e6e9;--line2:#d9d9de;--text:#141416;--dim:#5f5f66;--mute:#8a8a90;--ctl:#ececef;--ctlon:#141416;--ctlonink:#fff;--track:#e5e5e9;--fill:#141416;--warn:#a5650e;--bad:#c23c2c;--ok:#3f7a25;--accent:#c8603f;--scrim:rgba(0,0,0,.18);--panel:rgba(250,250,251,.95);--menubar:#ececec;--mbtext:#111}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--desk);color:var(--text);font:14px/1.4 var(--font);-webkit-font-smoothing:antialiased}
+::selection{background:var(--accent);color:#fff}
+body{padding:28px 40px 60px}
+.top{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.top h1{font-size:20px;font-weight:650;letter-spacing:-.01em}
+.top p{color:var(--dim);font-size:13px;max-width:640px}
+.tabs{display:flex;gap:4px;background:var(--ctl);border-radius:9px;padding:3px}
+.tabs button,.mode button{border:0;background:none;color:var(--dim);font:500 13px var(--font);padding:6px 12px;border-radius:7px;cursor:pointer}
+.tabs button.on,.mode button.on{background:var(--ctlon);color:var(--ctlonink)}
+.mode{display:flex;gap:4px;background:var(--ctl);border-radius:9px;padding:3px;margin-left:auto}
+.note{color:var(--dim);font-size:13px;margin:16px 0 0;max-width:1020px;line-height:1.5}
+.note b{color:var(--text);font-weight:600}
+/* window */
+.win{width:1020px;height:720px;margin-top:18px;border-radius:12px;overflow:hidden;display:flex;background:var(--page);box-shadow:0 0 0 1px var(--line2),0 24px 60px rgba(0,0,0,.35);position:relative}
+.side{width:212px;background:var(--side);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;flex:none}
+.lights{display:flex;gap:8px;margin:2px 6px 20px}.lights i{width:12px;height:12px;border-radius:50%;background:var(--line2)}
+.brand{display:flex;align-items:center;gap:9px;padding:0 8px 16px;font-weight:650;font-size:14px}
+.nav a{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:7px;color:var(--dim);font-size:13.5px;cursor:pointer;text-decoration:none}
+.nav a:hover{background:var(--card2)}
+.nav a.on{background:var(--card2);color:var(--text);font-weight:550}
+.nav .badge{margin-left:auto;font-size:11px;font-weight:650;min-width:18px;height:18px;border-radius:9px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center}
+.main{flex:1;overflow:auto;padding:26px 36px 40px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.head{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:34px}
+.h{font-size:22px;font-weight:680;letter-spacing:-.015em}
+.sub{color:var(--dim);font-size:13px;margin-top:3px;display:flex;align-items:center;gap:7px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;flex:none}
+h3{font-size:13px;font-weight:650;color:var(--dim);margin:26px 0 9px 2px;letter-spacing:0}
+.group{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.r{display:flex;align-items:center;gap:16px;padding:0 16px;min-height:52px;border-top:1px solid var(--line)}
+.r:first-child{border-top:0}
+.r .l{flex:1;min-width:0;padding:9px 0}
+.r .t{font-size:13.5px;font-weight:550}
+.r .d{font-size:12.5px;color:var(--dim);margin-top:2px}
+.r .c{flex:none;display:flex;align-items:center;gap:8px}
+.r.click{cursor:pointer}.r.click:hover{background:var(--card2)}
+/* controls: one height (28) */
+.seg{display:inline-flex;background:var(--ctl);border-radius:8px;padding:2px;height:28px}
+.seg span{min-width:72px;padding:0 10px;display:flex;align-items:center;justify-content:center;border-radius:6px;font-size:12.5px;color:var(--dim);cursor:pointer;white-space:nowrap}
+.seg span.on{background:var(--ctlon);color:var(--ctlonink);font-weight:600}
+.sel{height:28px;width:168px;border-radius:8px;background:var(--ctl);display:flex;align-items:center;justify-content:space-between;padding:0 10px;font-size:12.5px;cursor:pointer}
+.btn{height:28px;padding:0 13px;border-radius:8px;background:var(--ctl);color:var(--text);font:550 12.5px var(--font);border:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+.btn.p{background:var(--ctlon);color:var(--ctlonink)}
+.btn.q{background:none;color:var(--dim)}
+.btn.danger{color:var(--bad)}
+.tog{width:38px;height:22px;border-radius:11px;background:var(--line2);position:relative;cursor:pointer;flex:none}
+.tog::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .15s}
+.tog.on{background:var(--ok)}.tog.on::after{left:18px}
+.chip{height:20px;padding:0 8px;border-radius:10px;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;background:var(--ctl);color:var(--dim)}
+.chip.ok{color:var(--ok)}.chip.warn{color:var(--warn)}.chip.bad{color:var(--bad)}
+.slider{display:flex;gap:3px;align-items:center}.slider i{width:14px;height:8px;border-radius:2px;background:var(--track)}.slider i.on{background:var(--fill)}
+.slider b{font-weight:600;font-size:12.5px;width:22px;text-align:right;color:var(--dim)}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+/* meters */
+.bar{height:6px;border-radius:3px;background:var(--track);position:relative}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--fill)}
+.bar.warn i{background:var(--warn)}
+.bar b{position:absolute;top:-3px;width:2px;height:12px;border-radius:1px;background:var(--mute)}
+.num{font-variant-numeric:tabular-nums}
+.warn{color:var(--warn)}.bad{color:var(--bad)}.ok{color:var(--ok)}.dimc{color:var(--dim)}
+/* usage */
+.inuse{display:grid;grid-template-columns:1fr 260px;gap:28px;padding:20px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.big{font-size:44px;font-weight:650;letter-spacing:-.03em;line-height:1}
+.big small{font-size:16px;font-weight:500;color:var(--dim);letter-spacing:0;margin-left:6px}
+.acct{display:grid;grid-template-columns:180px 1fr 92px 150px 14px;align-items:center;gap:18px;padding:0 16px;min-height:58px;border-top:1px solid var(--line);cursor:pointer}
+.acct:first-child{border-top:0}.acct:hover{background:var(--card2)}
+.pct{font-size:20px;font-weight:650;text-align:right;letter-spacing:-.01em}
+.pct small{font-size:12px;color:var(--dim);font-weight:500;margin-left:3px}
+.chat{display:flex;align-items:center;gap:12px;padding:0 16px;min-height:54px;border-top:1px solid var(--line)}.chat:first-child{border-top:0}
+.av{width:30px;height:30px;border-radius:8px;background:var(--ctl);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:650;color:var(--dim);flex:none}
+.spend{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.spend>div{padding:16px 18px}.spend>div+div{border-left:1px solid var(--line)}
+.kv{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.kv .k{font-size:12px;color:var(--dim)}.kv .v{font-size:17px;font-weight:650;margin-top:2px}.kv .v small{font-size:11.5px;color:var(--mute);font-weight:500;margin-left:4px}
+.chart{display:flex;align-items:flex-end;gap:4px;height:84px}
+.chart i{flex:1;display:flex;flex-direction:column-reverse;border-radius:2px 2px 0 0;overflow:hidden}
+.axis{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:6px}
+/* detail */
+.back{display:inline-flex;align-items:center;gap:4px;color:var(--dim);font-size:13px;cursor:pointer;margin-bottom:12px}
+.metric{display:grid;grid-template-columns:110px 1fr 110px;align-items:center;gap:16px;padding:12px 16px;border-top:1px solid var(--line)}.metric:first-child{border-top:0}
+/* menu bar + panel */
+.desk{position:relative;width:1020px;height:560px;margin-top:18px;border-radius:12px;overflow:hidden;background:linear-gradient(160deg,#3b4452,#1d222b);box-shadow:0 0 0 1px var(--line2)}
+[data-theme=light] .desk{background:linear-gradient(160deg,#c9d3df,#9aa8b8)}
+.mb{height:28px;background:var(--menubar);color:var(--mbtext);display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;font-size:13px;font-weight:500;opacity:.97}
+.mbi{display:flex;align-items:center;gap:5px;padding:2px 7px;border-radius:5px}
+.mbi.open{background:rgba(127,127,127,.3)}
+.pan{position:absolute;right:120px;top:34px;width:340px;background:var(--panel);backdrop-filter:blur(30px);border-radius:12px;box-shadow:0 0 0 1px var(--line2),0 18px 50px rgba(0,0,0,.35);padding:12px}
+.pan .hdr{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 10px}
+.pan .hero{background:var(--card2);border-radius:10px;padding:12px}
+.pan .row{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:9px 4px;border-top:1px solid var(--line)}
+.pan .row:first-of-type{border-top:0}
+.pan .foot{display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.ib{width:28px;height:28px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:var(--dim);cursor:pointer}.ib:hover{background:var(--ctl)}
+.urow{padding:10px 10px;border-radius:10px;border:1px solid transparent;margin:2px 0}.urow+.urow{border-top-color:transparent}.urow.focus{background:var(--card2);border-color:var(--line2)}
+.view{display:none}.view.on{display:block}
+.toast{font-size:12px;color:var(--mute);margin-top:8px}
+</style></head>
+<body>
+<div class="top">
+  <h1>Mini Display · polished</h1>
+  <div class="tabs" id="tabs"></div>
+  <div class="mode"><button data-m="dark" class="on">Dark</button><button data-m="light">Light</button></div>
+</div>
+<div id="stage"></div>
+
+<script>
+const P={gauge:'<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',board:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',set:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',chev:'<path d="m9 18 6-6-6-6"/>',down:'<path d="m6 9 6 6 6-6"/>',left:'<path d="m15 18-6-6 6-6"/>',wifi:'<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.86a10 10 0 0 1 14 0"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/>',bt:'<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',play:'<path d="M7 5v14l11-7z"/>',ref:'<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',pow:'<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',plus:'<path d="M5 12h14M12 5v14"/>',ext:'<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',folder:'<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>',bolt:'<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>'};
+const ic=(n,z=16)=>`<svg class="i" width="${z}" height="${z}" viewBox="0 0 24 24">${P[n]}</svg>`;
+let uid=0;
+const mark=(z,fg='currentColor')=>{const id='m'+(uid++);return `<svg width="${z}" height="${z}" viewBox="0 0 100 100" style="flex:none"><mask id="${id}"><rect width="100" height="100" fill="#fff"/><circle cx="69" cy="31" r="13.5" fill="#000"/></mask><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="${fg}" stroke-width="8" mask="url(#${id})"/><circle cx="69" cy="31" r="8.5" fill="${fg}"/></svg>`};
+const tile=(z)=>{const id='t'+(uid++);return `<svg width="${z}" height="${z}" viewBox="0 0 100 100" style="flex:none"><mask id="${id}"><rect width="100" height="100" fill="#fff"/><circle cx="69" cy="31" r="13.5" fill="#000"/></mask><rect width="100" height="100" rx="23" fill="#111"/><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="#F4F4F2" stroke-width="7" mask="url(#${id})"/><circle cx="69" cy="31" r="8.5" fill="#F4F4F2"/></svg>`};
+const claude=(z=14)=>`<svg width="${z}" height="${z}" viewBox="0 0 24 24" style="flex:none"><g transform="translate(12 12)" fill="currentColor">${[0,30,60,90,120,150].map(a=>`<path d="M-1.3 -10.5 Q0 -11.6 1.3 -10.5 L0.6 10.5 Q0 11.4 -0.6 10.5 Z" transform="rotate(${a})"/>`).join('')}</g></svg>`;
+const codex=(z=14)=>`<svg width="${z}" height="${z}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" style="flex:none"><path d="M12 2.8 20 7.4v9.2L12 21.2 4 16.6V7.4z"/><path d="M12 7.5 16 9.8v4.4L12 16.5 8 14.2V9.8z"/></svg>`;
+const A=[
+ {id:'work',n:'Work',p:'claude',plan:'Max 20x',left:4,pace:85,st:'warn',line:'Resets in 22h 11m',ev:'Out in 6h 4m',evc:'warn',pacet:'9% over pace',fable:22,fpace:'under pace',use:1,days:[40,62,55,70,66,80,92]},
+ {id:'side',n:'Side project',p:'claude',plan:'Max 20x',left:0,pace:47,st:'lim',line:'Back in 3d 16h',ev:'Limit reached',evc:'bad',fable:13,days:[70,90,85,95,100,100,100]},
+ {id:'client',n:'Client',p:'claude',plan:'Max 20x',left:0,pace:62,st:'lim',line:'Back in 2d 15h',ev:'Limit reached',evc:'bad',fable:4,days:[60,75,92,100,100,100,100]},
+ {id:'codex',n:'Codex',p:'codex',plan:'Pro',use:1,left:91,pace:12,st:'ok',line:'Resets in 6d 7h',ev:'On pace',evc:'ok',days:[2,4,3,6,5,7,9]}];
+const bar=(a,f)=>`<div class="bar ${a.st=='warn'?'warn':''}"><i style="width:${f??a.left}%"></i>${a.st!='lim'?`<b style="left:${100-a.pace}%"></b>`:''}</div>`;
+const side=on=>`<div class="side"><div class="lights"><i></i><i></i><i></i></div><div class="brand">${tile(22)}Mini Display</div>
+<div class="nav">${[['usage','gauge','Usage'],['accounts','users','Accounts'],['board','board','Board']].map(([k,i,n])=>`<a class="${k==on?'on':''}" data-go="${k}">${ic(i)}${n}${k=='usage'?'<span class="badge">2</span>':''}</a>`).join('')}</div>
+<div style="flex:1"></div><div class="nav"><a class="${on=='settings'?'on':''}" data-go="settings">${ic('set')}Settings</a></div></div>`;
+const win=(on,body)=>`<div class="win">${side(on)}<div class="main">${body}</div></div>`;
+const seg=(opts,on)=>`<div class="seg">${opts.map((o,i)=>`<span class="${i==on?'on':''}">${o}</span>`).join('')}</div>`;
+const tog=on=>`<div class="tog ${on?'on':''}"></div>`;
+const sel=t=>`<div class="sel"><span>${t}</span>${ic('down',14)}</div>`;
+const steps=n=>`<div class="slider">${[...Array(10)].map((_,i)=>`<i class="${i<n?'on':''}"></i>`).join('')}<b>${n}</b></div>`;
+const row=(t,d,c,cls='')=>`<div class="r ${cls}"><div class="l"><div class="t">${t}</div>${d?`<div class="d">${d}</div>`:''}</div><div class="c">${c}</div></div>`;
+
+/* USAGE */
+function usage(){const w=A[0];
+ const chats=[['A','Atlas / main','Fix the login screen','2 min'],['D','Docs','Release notes','5 min']];
+ const cols=['#ececee','#a1a1a7','#5c5c62','#d97757'];
+ let seed=3;const r=()=>{seed=(seed*9301+49297)%233280;return seed/233280};
+ const chart=[...Array(30)].map((_,d)=>{const c=(d<9?.3:1)*(.35+r()*.65),x=.05+r()*.12;return `<i style="height:${Math.min(100,(c+x)*90)}%"><b style="height:${x/(c+x)*100}%;background:var(--accent)"></b><b style="flex:1;background:var(--fill);opacity:.85"></b></i>`}).join('');
+ return win('usage',`
+ <div class="head"><div><div class="h">Usage</div><div class="sub"><span class="dot"></span>Board connected over Wi-Fi · updated 15 s ago</div></div>${seg(['Here','Phone','Away'],0)}</div>
+ <h3>Waiting for you</h3>
+ <div class="group">${chats.map(c=>`<div class="chat"><div class="av">${c[0]}</div><div style="flex:1;min-width:0"><div style="font-size:12px;color:var(--dim)">${c[1]}</div><div style="font-weight:600">${c[2]}</div></div><span class="dimc num" style="font-size:12.5px;width:48px;text-align:right">${c[3]}</span><button class="btn">${ic('ext',14)}Open in Orca</button><button class="btn q">Hide</button></div>`).join('')}</div>
+ <h3>In use</h3>
+ <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">${A.filter(a=>a.use).map(a=>`<div class="group r click" data-acct="${a.id}" style="display:block;padding:18px;cursor:pointer">
+   <div style="display:flex;align-items:center;gap:8px;font-weight:650;font-size:14px">${a.p=='claude'?claude(15):codex(15)}${a.n}<span class="dimc" style="font-weight:500;font-size:12.5px">${a.p=='claude'?'Claude':'Codex'} · ${a.plan}</span></div>
+   <div style="display:flex;align-items:flex-end;justify-content:space-between;margin-top:12px"><div class="big num ${a.st=='warn'?'warn':''}">${a.left}%<small>left</small></div>
+   <div class="chart" style="height:40px;width:96px;gap:3px">${a.days.map((v,i)=>`<i style="height:${Math.max(6,v)}%;background:${i==6?(a.st=='warn'?'var(--warn)':'var(--fill)'):'var(--line2)'}"></i>`).join('')}</div></div>
+   <div style="margin-top:14px">${bar(a)}</div>
+   <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:12.5px"><span class="dimc">${a.line}</span><span class="${a.evc}">${a.st=='warn'?a.pacet+' · out in 6h 4m':a.ev}</span></div>
+   ${a.fable!=null?`<div style="display:grid;grid-template-columns:52px 1fr 64px;align-items:center;gap:10px;margin-top:12px;font-size:12.5px"><span class="dimc">Fable</span><div class="bar" style="height:4px"><i style="width:${a.fable}%"></i></div><span class="num" style="text-align:right">${a.fable}% left</span></div>`:`<div style="display:grid;grid-template-columns:52px 1fr 64px;align-items:center;gap:10px;margin-top:12px;font-size:12.5px"><span class="dimc">5-hour</span><div class="bar" style="height:4px"><i style="width:64%"></i></div><span class="num" style="text-align:right">64% left</span></div>`}
+ </div>`).join('')}</div>
+ <h3>Other accounts</h3>
+ <div class="group">${A.filter(a=>!a.use).map(a=>`<div class="acct" data-acct="${a.id}"><div style="display:flex;align-items:center;gap:8px;font-weight:600">${a.p=='claude'?claude():codex()}${a.n}</div>${bar(a)}<div class="pct num ${a.st=='lim'?'bad':''}">${a.left}%<small>left</small></div><div style="font-size:12.5px;text-align:right"><div class="${a.evc}">${a.ev}</div><div class="dimc">${a.line}</div></div><span class="dimc">${ic('chev',14)}</span></div>`).join('')}</div>
+ <div style="display:flex;align-items:baseline;justify-content:space-between"><h3>Spend</h3><span style="font-size:12px;color:var(--mute)">Estimated at API prices</span></div>
+ <div class="group">
+   <div style="padding:16px 18px 14px">
+     <div style="display:flex;justify-content:space-between;align-items:baseline"><div style="font-weight:650">All accounts</div><div class="num" style="font-size:12.5px;color:var(--dim)">Today <b style="color:var(--text)">$412</b> · Last 7 days <b style="color:var(--text)">$6,190</b> · Last 30 days <b style="color:var(--text)">$26,694</b></div></div>
+     <div class="chart" style="margin-top:14px">${chart}</div>
+     <div class="axis"><span>Nov 16</span><span style="display:flex;gap:14px"><span style="display:flex;align-items:center;gap:5px"><i style="width:8px;height:8px;border-radius:2px;background:var(--fill)"></i>Claude</span><span style="display:flex;align-items:center;gap:5px"><i style="width:8px;height:8px;border-radius:2px;background:var(--accent)"></i>Codex</span></span><span>Today</span></div>
+   </div>
+   <div class="spend">${[['Claude',claude(),'$380','$19,240','$23,512','6.1B','24.5B'],['Codex',codex(),'$32','$1,180','$3,182','640M','5.6B']].map(s=>`<div><div style="display:flex;align-items:center;gap:7px;font-weight:650">${s[1]}${s[0]}</div><div class="kv"><div><div class="k">Today</div><div class="v num">${s[2]}</div></div><div><div class="k">This window</div><div class="v num">${s[3]}<small>${s[5]}</small></div></div><div><div class="k">Last 30 days</div><div class="v num">${s[4]}<small>${s[6]}</small></div></div></div></div>`).join('')}</div>
+ </div>`)}
+
+/* DETAIL */
+function detail(id){const a=A.find(x=>x.id==id)||A[0];
+ const metric=(name,left,pace,right,cls='')=>`<div class="metric"><div style="font-weight:600">${name}</div><div class="bar ${cls}"><i style="width:${left}%"></i>${pace!=null?`<b style="left:${100-pace}%"></b>`:''}</div><div class="num" style="text-align:right">${right}</div></div>`;
+ return win('accounts',`
+ <div class="back" data-go="accounts">${ic('left',14)}Accounts</div>
+ <div class="head"><div style="display:flex;align-items:center;gap:14px"><div class="av" style="width:44px;height:44px;border-radius:12px;font-size:17px;color:var(--text)">${a.p=='claude'?claude(20):codex(20)}</div><div><div class="h">${a.n}</div><div class="sub">${a.p=='claude'?'Claude':'Codex'} · ${a.plan}${a.use?' · <span class="chip ok" style="height:18px">In use</span>':''}</div></div></div><button class="btn">Rename</button></div>
+ <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:22px">
+   <div class="group" style="padding:18px">
+     <div class="big num ${a.st=='warn'?'warn':a.st=='lim'?'bad':''}">${a.left}%<small>left this week</small></div>
+     <div style="margin-top:16px;font-size:13px;line-height:1.7"><div>${a.st=='lim'?'Back':'Resets'} <b>${a.st=='lim'?'Fri 2:00 PM':'Wed 11:00 AM'}</b> <span class="dimc">(${a.line.replace(/^\w+ in /,'in ')})</span></div><div class="${a.evc}">${a.st=='warn'?'At this pace it runs out Tue 6:40 PM':a.st=='lim'?'Limit reached Mon 9:12 AM':'At this pace it lasts until the reset'}</div></div>
+   </div>
+   <div class="group" style="padding:18px"><div style="font-size:12px;color:var(--dim)">Use, last 7 days</div><div class="chart" style="height:96px;margin-top:12px">${a.days.map((v,i)=>`<i style="height:${v}%;background:${i==6?'var(--accent)':'var(--line2)'}"></i>`).join('')}</div><div class="axis"><span>Wed</span><span>Today</span></div></div>
+ </div>
+ <h3>Limits</h3>
+ <div class="group">${metric('Weekly',a.left,a.st!='lim'?a.pace:null,a.left+'% left',a.st=='warn'?'warn':'')}${a.fable!=null?metric('Fable',a.fable,null,a.fable+'% left'):''}${a.p=='codex'?metric('5-hour',64,null,'64% left'):''}</div>
+ <h3>On the board and menu bar</h3>
+ <div class="group">${row('Name on the board','Up to 12 letters',`<div class="sel" style="width:168px"><span>${a.n}</span></div>`)}${row('In the menu bar','Show this account there all the time',tog(a.use))}${row('Menu bar label','Used when two accounts of the same kind show',`<div class="sel" style="width:64px;justify-content:center">${(a.p=='codex'?'X':a.n.split(' ').map(s=>s[0].toUpperCase()).join(''))}</div>`)}${row('Warnings','When it\'s about to run out, and when it\'s back',tog(1))}</div>
+ ${a.p=='claude'?`<h3>Live updates</h3><div class="group">${row('<span style="display:flex;align-items:center;gap:8px">Live updates <span class="chip ok">On</span></span>','The board reacts the moment a chat starts, finishes or needs you. Mini Display adds a small entry to this account\'s Claude Code settings.',`<button class="btn">Review change</button><button class="btn q">Turn off</button>`)}</div>`:''}
+ <h3>Details</h3>
+ <div class="group">${row('Folder',`<span class="num">${a.p=='claude'?'~/Library/…/claude-profiles/ba14…/home':'~/.codex'}</span>`,`<button class="btn">${ic('folder',14)}Show in Finder</button>`)}${row('Remove this account','Stops following it. Its files stay where they are.',`<button class="btn danger">Remove…</button>`)}</div>`)}
+
+/* ACCOUNTS */
+function accounts(){return win('accounts',`
+ <div class="head"><div><div class="h">Accounts</div><div class="sub">The Claude and Codex accounts whose usage you follow</div></div><button class="btn p">${ic('plus',14)}Add account</button></div>
+ <h3>Accounts</h3>
+ <div class="group">${A.map(a=>`<div class="r click" data-acct="${a.id}" style="min-height:60px"><div class="av" style="color:var(--text)">${a.p=='claude'?claude(15):codex(15)}</div><div class="l"><div class="t" style="display:flex;align-items:center;gap:8px">${a.n}${a.use?'<span class="chip ok" style="height:18px">In use</span>':''}</div><div class="d">${a.p=='claude'?'Claude':'Codex'} · ${a.plan} · <span class="num">${a.left}% left</span></div></div><div class="c">${a.p=='claude'?(a.id=='client'?'<span class="chip warn">Live updates need setup</span>':'<span class="chip ok">Live updates on</span>'):'<span class="chip">No setup needed</span>'}<span class="dimc">${ic('chev',14)}</span></div></div>`).join('')}</div>
+ <h3>Which accounts are in use</h3>
+ <div class="group">${row('Claude','Which Claude account is in use. Marked on the board with a dot.',seg(['Same as Orca','Most recent'],0))}${row('Codex','Codex has one account, so it\'s always the one in use','<span class="chip ok">Codex</span>')}</div>
+ <p class="toast">Click an account for its limits, history, menu bar label, live updates and folder.</p>`)}
+
+/* BOARD */
+function board(){return win('board',`
+ <div class="head"><div style="display:flex;align-items:center;gap:14px">${tile(44)}<div><div class="h">Board</div><div class="sub"><span class="dot"></span>Connected over Wi-Fi · AMOLED 2.16 · mini-2.9.0</div></div></div></div>
+ <h3>Connection</h3>
+ <div class="group">${row(`<span style="display:flex;align-items:center;gap:8px">${ic('wifi',15)}Wi-Fi <span class="chip ok">Connected</span></span>`,'Home Network · the board works from any room with this network',`<button class="btn">Change network…</button>`)}${row(`<span style="display:flex;align-items:center;gap:8px">${ic('bt',15)}Bluetooth <span class="chip">Backup</span></span>`,'Used when Wi-Fi is down, and to set up Wi-Fi','')}</div>
+ <h3>Display</h3>
+ <div class="group">${row('Appearance','Separate from this Mac\'s',seg(['Dark','Light'],0))}${row('Big number','On each account\'s tile',seg(['% left','% used'],0))}${row('Clock','',seg(['Like this Mac','12-hour','24-hour'],0))}</div>
+ <h3>Brightness</h3>
+ <div class="group">${row('Adjust','The board has no light sensor, so it follows your Mac\'s screen or the time of day',seg(['Follow my Mac','Sunrise and sunset','Manual'],0))}${row('Day','',steps(8))}${row('Night','',steps(2))}</div>
+ <h3>When your Mac is away</h3>
+ <div class="group">${row('Night clock','While your Mac is locked: just the time, dimmed',tog(1))}${row('Off or asleep','After 2 minutes without word from your Mac',seg(['Show the time','Keep last usage'],0))}</div>
+ <h3>Clawd</h3>
+ <div class="group">${row('Energy','How much he moves around',seg(['Calm','Normal','Lively'],1))}${row('Big face when idle','His face fills the screen after a quiet stretch',sel('After 10 minutes'))}</div>
+ <h3>Buttons and knocks</h3>
+ <div class="group">${row('Left button','',sel('Brightness'))}${row('Middle button','',sel('Desk status'))}${row('Right button','',sel('Next account'))}${row('Knock on the case','Knock to open Desk status, then knock again or touch a choice',tog(1))}</div>
+ <h3>Sounds</h3>
+ <div class="group">${[['A chat is waiting','Strike'],['An account is back','Rise'],['Running out','Fall']].map(([t,s])=>row(t,'',`${sel(s)}<span class="ib">${ic('play',14)}</span>`)).join('')}${row('Quiet hours','No sounds between these times',`<div class="sel" style="width:96px">10:00 PM</div><span class="dimc">to</span><div class="sel" style="width:96px">8:00 AM</div>`)}</div>
+ <h3>Board software</h3>
+ <div class="group">${row('mini-2.9.0','Up to date · matches this app',`<button class="btn">Check</button>`)}${row('Reinstall','Puts this app\'s board software back on, over USB',`<button class="btn">Reinstall…</button>`)}${row('Forget this board','Unpairs it and clears its Wi-Fi',`<button class="btn danger">Forget…</button>`)}</div>`)}
+
+/* SETTINGS */
+function settings(){return win('settings',`
+ <div class="head"><div><div class="h">Settings</div></div></div>
+ <h3>General</h3>
+ <div class="group">${row('Appearance','How Mini Display looks on this Mac',seg(['Follow Mac','Light','Dark'],0))}${row('Open at login','',tog(1))}${row('Sounds on this Mac','Play the board\'s sounds here too',tog(0))}</div>
+ <h3>Menu bar</h3>
+ <div class="group">
+  <div style="padding:14px 16px;border-bottom:1px solid var(--line)"><div style="font-size:12px;color:var(--dim);margin-bottom:8px">Preview</div><div class="mb" style="border-radius:7px;justify-content:flex-end"><span class="mbi warn">${claude(13)}<span class="num">4%</span></span><span class="mbi">${codex(13)}<span class="num">91%</span></span><span style="opacity:.55">Tue 10:15</span></div></div>
+  ${row('The accounts in use','One item for each kind in use: your Claude account (as in Orca) and Codex',tog(1))}
+  ${A.map(a=>row(`<span style="display:flex;align-items:center;gap:8px">${a.p=='claude'?claude():codex()}${a.n}</span>`,'',`<div class="sel" style="width:56px;justify-content:center">${(a.p=='codex'?'X':a.n.split(' ').map(s=>s[0].toUpperCase()).join(''))}</div>${tog(0)}`)).join('')}
+  ${row('Number','',seg(['% left','% used'],0))}
+ </div>
+ <h3>Notifications</h3>
+ <div class="group">${row('Running out','At 80% and 95% used, and when it\'s on pace to run out',tog(1))}${row('An account is back','When a limit resets',tog(1))}${row('Chats waiting','A banner when a chat needs you',tog(0))}</div>
+ <h3>Orca</h3>
+ <div class="group">${row('Show waiting chats','On the board and in the menu',tog(1))}${row('Send desk status to your PM chat','',tog(1))}</div>
+ <h3>About</h3>
+ <div class="group">${row('Mini Display 2.9.0','Up to date',`<button class="btn">Check for updates</button>`)}${row('Set up again','Connect a board and add accounts',`<button class="btn">Start…</button>`)}${row('Activity log','',`<button class="btn">Open</button>`)}${row('Quit Mini Display','Stops updates; the board keeps its last reading',`<button class="btn">Quit</button>`)}</div>`)}
+
+/* MENU BAR */
+let mbCase='claude';
+function panelRows(list){return list.map(a=>`<div class="row"><span style="display:flex;align-items:center;gap:7px;font-weight:550;font-size:13px">${a.p=='claude'?claude(13):codex(13)}${a.n}${a.use?'<span class="dimc" style="font-weight:500;font-size:11.5px">in use</span>':''}</span><span class="num ${a.st=='lim'?'bad':a.st=='warn'?'warn':''}" style="font-weight:650;font-size:13px">${a.left}%<span style="font-size:11.5px;color:var(--dim);font-weight:500;margin-left:3px">left</span></span><div style="grid-column:1/3">${bar(a)}</div><span style="font-size:11.5px" class="dimc">${a.line}</span><span style="font-size:11.5px;text-align:right" class="${a.evc}">${a.st=='warn'?'Out in 6h 4m':a.ev}</span></div>`).join('')}
+function hero(a){return `<div class="hero">
+   <div style="display:flex;justify-content:space-between;align-items:center"><span style="display:flex;align-items:center;gap:7px;font-weight:650">${a.p=='claude'?claude(14):codex(14)}${a.n}<span class="dimc" style="font-weight:500;font-size:12px">in use</span></span><span class="num ${a.st=='warn'?'warn':''}" style="font-size:22px;font-weight:650;letter-spacing:-.02em">${a.left}%<span style="font-size:12px;color:var(--dim);font-weight:500;margin-left:3px">left</span></span></div>
+   <div style="margin-top:9px">${bar(a)}</div>
+   <div style="display:flex;justify-content:space-between;margin-top:7px;font-size:12px"><span class="dimc">${a.line}</span><span class="${a.evc}">${a.st=='warn'?'Out in 6h 4m':a.ev}</span></div>
+  </div>`}
+function menubar(){
+ const focusId=mbCase=='claude'?'work':mbCase=='codex'?'codex':null;
+ const items=mbCase=='icon'?`<span class="mbi open" style="color:var(--mbtext)">${mark(15)}</span>`:`<span class="mbi ${mbCase=='claude'?'open':''}"><span style="color:var(--mbtext);display:flex">${claude(13)}</span><span class="num warn">4%</span></span><span class="mbi ${mbCase=='codex'?'open':''}"><span style="color:var(--mbtext);display:flex">${codex(13)}</span><span class="num" style="color:var(--mbtext)">91%</span></span>`;
+ const rowsU=A.map(a=>{const f=a.id==focusId;return `<div class="urow ${f?'focus':''}"><div style="display:flex;justify-content:space-between;align-items:center"><span style="display:flex;align-items:center;gap:7px;font-weight:600;font-size:13px">${a.p=='claude'?claude(13):codex(13)}${a.n}${a.use?'<span class="dimc" style="font-weight:500;font-size:11.5px">in use</span>':''}</span><span class="num ${a.st=='lim'?'bad':a.st=='warn'?'warn':''}" style="font-weight:650;font-size:${f?17:13}px;letter-spacing:-.01em">${a.left}%<span style="font-size:11.5px;color:var(--dim);font-weight:500;margin-left:3px">left</span></span></div><div style="margin-top:7px">${bar(a)}</div><div style="display:flex;justify-content:space-between;margin-top:6px;font-size:11.5px"><span class="dimc">${a.line}</span><span class="${a.evc}">${a.st=='warn'?'Out in 6h 4m':a.ev}</span></div></div>`}).join('');
+ const right=mbCase=='icon'?'300px':mbCase=='claude'?'150px':'88px';
+ return `<div style="display:flex;gap:6px;margin-top:16px;align-items:center"><span style="font-size:13px;color:var(--dim);margin-right:6px">Clicked:</span>${[['claude','The Claude item (Work)'],['codex','The Codex item'],['icon','Just the Mini Display icon']].map(([k,t])=>`<button class="btn ${mbCase==k?'p':''}" data-mb="${k}">${t}</button>`).join('')}</div>
+ <div class="desk"><div class="mb">${items}<span style="opacity:.6">Tue 10:15</span></div>
+ <div class="pan" style="right:${right}">
+  <div class="hdr"><span style="display:flex;align-items:center;gap:8px;font-weight:650">${tile(20)}Mini Display</span><span style="font-size:12px;color:var(--dim);display:flex;align-items:center;gap:6px"><span class="dot"></span>Board on Wi-Fi</span></div>
+  <div style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;background:var(--card2);margin-bottom:8px"><div class="av" style="width:26px;height:26px">A</div><div style="flex:1;min-width:0"><div style="font-size:11.5px;color:var(--dim)">Atlas / main · 2 min</div><div style="font-weight:600;font-size:13px">Fix the login screen</div></div><span style="font-size:11.5px;color:var(--dim)">+1</span></div>
+  <div>${rowsU}</div>
+  <div class="foot"><div class="seg" style="flex:1;margin-right:10px">${['Here','Phone','Away'].map((o,i)=>`<span style="flex:1;min-width:0" class="${i==0?'on':''}">${o}</span>`).join('')}</div><span class="ib">${ic('ref',15)}</span><span class="ib">${ic('set',15)}</span><span class="ib">${ic('pow',15)}</span></div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding:0 4px"><span class="btn q" style="padding:0;color:var(--text)">Open Mini Display</span><span class="num" style="font-size:11.5px;color:var(--mute)">Today $412 · 30 days $26.7k</span></div>
+ </div></div>`}
+const VIEWS={menubar:['Menu bar',menubar,'<b>Menu bar.</b> The marks are drawn as template images, so they\'re white on a dark menu bar and black on a light one. By default there\'s one item per kind in use, showing % left. The panel is <b>one unified list in the same order every time</b>. <b>The account you clicked gets a highlighted box, in place</b>, with its % a little larger; nothing moves. Clicking the plain Mini Display icon highlights nothing. Try the three buttons above the picture, and flip Dark/Light.'],
+ usage:['Usage',usage,'<b>Usage.</b> What needs you first (chats), then <b>both accounts in use, Claude\'s and Codex,</b> side by side with its pace and Fable, then the other accounts as one clean list. Click any account to open it. Spend is one card: the 30-day chart split by provider, then Claude and Codex totals side by side.'],
+ accounts:['Accounts',accounts,'<b>Accounts.</b> A plain list; each row says what matters ("Live updates on" / "need setup"), with no stray switches, paths or drag handles. Click one to open it. "Which account is in use" lives here. Orca\'s switches moved to Settings.'],
+ detail:['Account detail',()=>detail('work'),'<b>Account detail</b> (new, from a click on any account). Everything about one account: % left with the exact reset day and time and the forecast, a 7-day chart, its limits, how it shows on the board and menu bar, warnings, live updates explained in plain words with one clear action, its folder, and Remove.'],
+ board:['Board',board,'<b>Board.</b> Same settings, made uniform: every control is 28 high, every segmented control has equal segments, every menu is 168 wide, and help text sits under the label. Grouped by what you\'re doing: Connection, Display, Brightness, When away, Clawd, Buttons, Sounds, Board software. "Forget Wi-Fi" moved into "Change network…".'],
+ settings:['Settings',settings,'<b>Settings.</b> A live menu bar preview at the top of its section, then one row per account (label and on/off), with new Notifications and Orca sections. The version is correct, and Quit sits in About.']};
+let cur='menubar';
+const tabs=document.getElementById('tabs');
+tabs.innerHTML=Object.entries(VIEWS).map(([k,v])=>`<button data-t="${k}">${v[0]}</button>`).join('');
+function show(k,acct){cur=k;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==k));
+ const v=VIEWS[k];document.getElementById('stage').innerHTML=(acct?detail(acct):v[1]())+`<p class="note">${v[2]}</p>`;
+ document.querySelectorAll('[data-mb]').forEach(e=>e.onclick=()=>{mbCase=e.dataset.mb;show('menubar')});
+ document.querySelectorAll('[data-go]').forEach(e=>e.onclick=()=>show(e.dataset.go));
+ document.querySelectorAll('[data-acct]').forEach(e=>e.onclick=()=>show('detail',e.dataset.acct));
+ document.querySelectorAll('.tog').forEach(t=>t.onclick=e=>{e.stopPropagation();t.classList.toggle('on')});
+ document.querySelectorAll('.seg').forEach(s=>s.querySelectorAll('span').forEach(x=>x.onclick=e=>{e.stopPropagation();s.querySelectorAll('span').forEach(y=>y.classList.remove('on'));x.classList.add('on')}));
+ document.querySelectorAll('.slider').forEach(s=>s.querySelectorAll('i').forEach((x,i)=>x.onclick=()=>{s.querySelectorAll('i').forEach((y,j)=>y.classList.toggle('on',j<=i));s.querySelector('b').textContent=i+1}));
+}
+tabs.onclick=e=>{if(e.target.dataset.t)show(e.target.dataset.t)};
+document.querySelectorAll('.mode button').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.m;document.querySelectorAll('.mode button').forEach(x=>x.classList.toggle('on',x==b))});
+const q=new URLSearchParams(location.search);if(q.get('theme'))document.documentElement.dataset.theme=q.get('theme');
+show(q.get('v')||'menubar');
+</script></body></html>

@@ -9,7 +9,6 @@
 #include "face.h"
 #include "ui.h"
 #include "idle.h"
-#include "minimal_mode.h"
 #include "hal/board_caps.h"
 #include "usage_rate.h"
 #include "signals.h"
@@ -230,10 +229,8 @@ void face_look_at_x(int, uint32_t hold_ms) { f_busy_until = now() + hold_ms + 30
 // ─── The situation ───────────────────────────────────────────────────────────
 bool ui_meters_live(void) { return world.meters_live; }
 bool ui_v2_night_on(void) { return false; }   // board v2's night clock: never up here
-void ui_set_alert_text(const char*) {}
 bool idle_is_asleep(void) { return world.asleep; }
 bool ota_ui_visible(void) { return false; }
-bool minimal_mode(void) { return false; }
 int  usage_rate_base_group(void) { return RATE_ACTIVE; }
 int  signals_activity(void) { return world.activity; }
 // clawd_anim_index is the real one (clawd_anim.cpp is in the native build).

@@ -1,12 +1,21 @@
 #pragma once
 // The Desk Status picker that taps on the casing open (pure, native
 // `test_desk_picker`). The first tap shows the confirmed status, changing
-// nothing; each further tap moves on Here → Phone → Away → Here; three
+// nothing; each further tap moves on Here → Phone → Away → Here; five
 // seconds after the last tap the picker closes, and only a choice that
 // differs from the status it opened on is sent, once, as that state.
 #include <stdint.h>
 
-#define DESK_PICK_MS 3000UL
+#define DESK_PICK_MS 5000UL
+
+// The bar has two 3 px radii. Keep at least one pixel until time is up,
+// clipping the circle to the remaining width for its last five pixels.
+constexpr int desk_bar_pixels(uint32_t left) {
+    return left >= DESK_PICK_MS ? 400 : int((left * 400 + DESK_PICK_MS - 1) / DESK_PICK_MS);
+}
+constexpr int desk_bar_inset(int row) {
+    return row == 0 || row == 5 ? 2 : row == 1 || row == 4 ? 1 : 0;
+}
 
 enum DeskWord : int8_t { DESK_NONE = -1, DESK_HERE = 0, DESK_PHONE = 1, DESK_AWAY = 2 };
 
@@ -41,3 +50,6 @@ void desk_pick_cancel(DeskPicker* p);
 
 // What's left of the countdown, 0..DESK_PICK_MS (0 when closed).
 uint32_t desk_pick_left(const DeskPicker* p, uint32_t now);
+
+// The three 72 px rows share the same left edge as the labels.
+bool desk_pick_touch(DeskPicker* p, int x, int y, uint32_t now);

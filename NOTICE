@@ -1,0 +1,41 @@
+Third-party software
+
+Mini Display includes Rust adaptations of CodexBar by Peter Steinberger.
+https://github.com/steipete/CodexBar at 1a9a8cba8b445d351b10a263bbe7317e8b0cd486
+
+The bundled monochrome Claude and Codex provider marks come from CodexBar
+(ProviderIcon-claude.svg and ProviderIcon-codex.svg). The brands belong
+to their respective owners.
+
+The files under desktop/crates/mini-display-core/src derive from the following
+sources under Sources/CodexBarCore and Sources/CodexBar.
+
+cost.rs — Vendored/CostUsage/CostUsageScanner.swift, CostUsageScanner+Claude.swift,
+CostUsageScanner+Timestamp.swift and CostUsageModels+QuotaWindows.swift
+pricing.rs — Vendored/CostUsage/CostUsagePricing.swift
+runs_out.rs — UsagePace.swift and UsagePaceText.swift
+warnings.rs — UsageStore+QuotaWarnings.swift, PredictivePaceWarnings.swift,
+UsageStore+LimitResetCelebration.swift and UsageStore+LimitResetBoundary.swift
+oauth.rs — Providers/Claude/ClaudePlan.swift
+
+MIT License
+
+Copyright (c) 2026 Peter Steinberger
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

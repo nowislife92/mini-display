@@ -1,27 +1,23 @@
 #include "layout.h"
-#include "ui_text.h"
 #include <math.h>
+#include <algorithm>
 #include <stdio.h>
 
-LV_FONT_DECLARE(font_tiempos_56);
-LV_FONT_DECLARE(font_tiempos_44);   // the clock's glyphs only: digits, ':', space, "AM", "PM", "Usage"
-LV_FONT_DECLARE(font_tiempos_34);
-LV_FONT_DECLARE(font_styrene_96);   // the Desk Status picker: "Here", "Phone", "Away" only
+LV_FONT_DECLARE(font_styrene_22);
+LV_FONT_DECLARE(font_styrene_26);
+LV_FONT_DECLARE(font_styrene_52);   // tile percentages
+LV_FONT_DECLARE(font_styrene_96);   // detail percentages and temperature
 LV_FONT_DECLARE(font_styrene_132);  // clock digits only: digits, ':', space, "A", "M", "P"
 LV_FONT_DECLARE(font_styrene_48);
 LV_FONT_DECLARE(font_styrene_44);
 LV_FONT_DECLARE(font_styrene_36);
-LV_FONT_DECLARE(font_styrene_32);   // digits, "%", "-", "s" and space only: the percentage (ota_ui's "24 s")
+LV_FONT_DECLARE(font_styrene_17);
+LV_FONT_DECLARE(font_styrene_30);
 LV_FONT_DECLARE(font_styrene_28);
 LV_FONT_DECLARE(font_styrene_24);
 LV_FONT_DECLARE(font_styrene_20);
 LV_FONT_DECLARE(font_styrene_18);
 LV_FONT_DECLARE(font_styrene_16);
-LV_FONT_DECLARE(font_styrene_14);
-LV_FONT_DECLARE(font_styrene_12);
-LV_FONT_DECLARE(font_mono_32);
-LV_FONT_DECLARE(font_mono_24);
-LV_FONT_DECLARE(font_mono_18);
 
 // ─── Text metrics ────────────────────────────────────────────────────────────
 
@@ -55,599 +51,25 @@ int32_t layout_text_width(const lv_font_t* font, const char* text) {
 
 static int16_t line_h(const lv_font_t* f) { return (int16_t)lv_font_get_line_height(f); }
 
-static int16_t widest(const lv_font_t* f, const char* const* texts, int n) {
-    int32_t w = 0;
-    for (int i = 0; i < n; i++) {
-        const int32_t t = layout_text_width(f, texts[i]);
-        if (t > w) w = t;
-    }
-    return (int16_t)w;
+// All rows share the same drift. A hidden row has zero height and takes
+// neither its line box nor its gap. Reserve the actual T1/T2 bounds.
+NightStack layout_night(NightSize time, NightSize date, NightSize weather, NightSize signals,
+                        int dx, int dy, bool pill, bool brightness) {
+    const int width = std::max({time.w, date.w, weather.w, signals.w});
+    const int slack = std::max(0, (NIGHT_WIDTH - width) / 2);
+    const int center = 240 + std::clamp(dx, -slack, slack);
+    const int date_y = time.h + 12;
+    const int weather_y = date_y + date.h + (weather.h ? 28 : 0);
+    const int signals_y = weather_y + weather.h + (signals.h ? 16 : 0);
+    const int h = signals_y + signals.h;
+    const int top = pill ? 72 : 0;
+    const int bottom = brightness ? 306 : 480;
+    const int min_y = std::max(NIGHT_MARGIN, top);
+    const int max_y = std::min(480 - NIGHT_MARGIN, bottom) - h;
+    const int y = std::clamp((top + bottom - h) / 2 + dy, min_y, std::max(min_y, max_y));
+    return {center, y, y + date_y, y + weather_y, y + signals_y};
 }
 
-// Widest the clock can draw in one format: the widest hour part plus the
-// widest minutes (the ':' between them doesn't kern with the digits).
-static int16_t widest_clock(const lv_font_t* f, bool h12) {
-    char buf[8];
-    int32_t hw = 0, mw = 0;
-    for (int h = h12 ? 1 : 0; h < (h12 ? 13 : 24); h++) {
-        snprintf(buf, sizeof(buf), h12 ? "%d:" : "%02d:", h);
-        const int32_t w = layout_text_width(f, buf);
-        if (w > hw) hw = w;
-    }
-    for (int m = 0; m < 60; m++) {
-        snprintf(buf, sizeof(buf), "%02d", m);
-        const int32_t w = layout_text_width(f, buf);
-        if (w > mw) mw = w;
-    }
-    int32_t w = hw + mw;
-    if (h12) {
-        const int32_t am = layout_text_width(f, " AM"), pm = layout_text_width(f, " PM");
-        w += am > pm ? am : pm;
-    } else {
-        const int32_t usage = layout_text_width(f, "Usage");
-        if (usage > w) w = usage;
-    }
-    return (int16_t)w;
-}
-
-// ─── The tuned designs ───────────────────────────────────────────────────────
-
-// Fonts a title steps down through, largest first.
-static const lv_font_t* const TITLE_FONTS[] = {
-    &font_tiempos_56, &font_tiempos_34, &font_styrene_24, &font_styrene_16, &font_styrene_14,
-};
-#define TITLE_FONT_COUNT (int)(sizeof(TITLE_FONTS) / sizeof(TITLE_FONTS[0]))
-
-// Text sizes the pairing hint and the period line step down through.
-static const lv_font_t* const TEXT_FONTS[] = {
-    &font_styrene_48, &font_styrene_28, &font_styrene_20, &font_styrene_14, &font_styrene_12,
-};
-#define TEXT_FONT_COUNT (int)(sizeof(TEXT_FONTS) / sizeof(TEXT_FONTS[0]))
-
-// The header and the status line: what sits against the panel's edges.
-struct Chrome {
-    int16_t margin;                // header inset from the side edges
-    int16_t logo_y, title_y, batt_y;
-    int16_t title_nudge;           // title right of centre, balancing the logo
-    bool    small_icons;           // the 40 px corner Clawd (else 80)
-    int16_t batt;                  // battery icon size: LAYOUT_BATT_W, _MID or _SMALL
-    int8_t  title_font;            // first TITLE_FONTS entry tried
-    const lv_font_t* title_first;  // tried before it, when set
-    const lv_font_t* status_font;
-    int16_t status_inset;          // status line's distance from the bottom
-    int16_t band_min, band_max;    // space between the cards and the status line
-};
-
-static const Chrome CHROME_LARGE = {
-    .margin = 20, .logo_y = 20, .title_y = 30, .batt_y = 30, .title_nudge = 16,
-    .small_icons = false, .batt = LAYOUT_BATT_W, .title_font = 0,
-    .status_font = &font_mono_32, .status_inset = 15, .band_min = 12, .band_max = 48,
-};
-static const Chrome CHROME_SMALL = {
-    .margin = 8, .logo_y = 2, .title_y = 4, .batt_y = 10, .title_nudge = 8,
-    .small_icons = true, .batt = LAYOUT_BATT_W_SMALL, .title_font = 1,
-    .status_font = &font_mono_18, .status_inset = 10, .band_min = 6, .band_max = 24,
-};
-// The large Clawd over the medium cards; the clock (Tiempos 44), the battery
-// (36 px) and the status line (mono 24) between the large and small headers'.
-// The clock and battery sit against the top edge, as in the small header, the
-// battery centred on the clock's digits; the clock centred on the panel, 1 px
-// right so the 12-hour clock's widest time fits in Tiempos 34 (154 px).
-static const Chrome CHROME_MEDIUM = {
-    .margin = 8, .logo_y = 20, .title_y = 4, .batt_y = 7, .title_nudge = 1,
-    .small_icons = false, .batt = LAYOUT_BATT_W_MID, .title_font = 1,
-    .title_first = &font_tiempos_44,
-    .status_font = &font_mono_24, .status_inset = 15, .band_min = 12, .band_max = 16,
-};
-
-// The largest title font this chrome tries.
-static const lv_font_t* first_title(const Chrome& c) {
-    return c.title_first ? c.title_first : TITLE_FONTS[c.title_font];
-}
-
-// The cards: type, padding and vertical rhythm.
-struct Design {
-    const Chrome* chrome;
-    int16_t top;                   // first card's top edge, under this chrome
-    int16_t margin;                // card inset from the side edges
-    int16_t card_h, gap;
-    int16_t bar_y, bar_h, reset_y; // inside the card padding
-    int16_t pad_x, pad_y, pill_pad_x, pill_pad_y;
-    const lv_font_t *pct, *ent_pct, *pill, *reset, *pace;
-    int16_t pair_y[4];             // pairing lines' tops, from the first card's top
-    bool    row;                   // the cards side by side, sharing the width
-};
-
-// 480x480 (AMOLED-2.16).
-static const Design LARGE = {
-    .chrome = &CHROME_LARGE, .top = 100, .margin = 20, .card_h = 150, .gap = 16,
-    .bar_y = 56, .bar_h = 24, .reset_y = 94,
-    .pad_x = 16, .pad_y = 12, .pill_pad_x = 18, .pill_pad_y = 6,
-    .pct = &font_styrene_48, .ent_pct = &font_tiempos_56, .pill = &font_styrene_28,
-    .reset = &font_styrene_28, .pace = &font_styrene_16,
-    .pair_y = { 40, 120, 160, 230 },
-};
-// 368x448 (AMOLED-1.8): the large type on shorter cards. They start just
-// low enough for the corner Clawd's jump to clear the top edge from a seat
-// that still sits above the first card.
-static const Design COMPACT = {
-    .chrome = &CHROME_LARGE, .top = 96, .margin = 20, .card_h = 130, .gap = 12,
-    .bar_y = 48, .bar_h = 24, .reset_y = 78,
-    .pad_x = 16, .pad_y = 12, .pill_pad_x = 18, .pill_pad_y = 6,
-    .pct = &font_styrene_48, .ent_pct = &font_tiempos_56, .pill = &font_styrene_28,
-    .reset = &font_styrene_28, .pace = &font_styrene_16,
-    .pair_y = { 40, 120, 160, 230 },
-};
-// 320x480 (LCD-3.5-C): too narrow for the large rows, tall enough not to
-// need the small type. Numbers in Styrene 32 (digits, "%" and "s"), pills and reset
-// line in Styrene 18, between the small and large designs.
-static const Design MEDIUM = {
-    .chrome = &CHROME_MEDIUM, .top = 96, .margin = 8, .card_h = 110, .gap = 12,
-    .bar_y = 42, .bar_h = 14, .reset_y = 64,
-    .pad_x = 14, .pad_y = 12, .pill_pad_x = 12, .pill_pad_y = 4,
-    .pct = &font_styrene_32, .ent_pct = &font_tiempos_34, .pill = &font_styrene_18,
-    .reset = &font_styrene_18, .pace = &font_styrene_14,
-    .pair_y = { 36, 108, 144, 206 },   // the large designs' scaled to 110 px cards
-};
-// 240x240 (LCD-1.54): type two steps down, cards about half as tall.
-static const Design SMALL = {
-    .chrome = &CHROME_SMALL, .top = 44, .margin = 8, .card_h = 74, .gap = 6,
-    .bar_y = 30, .bar_h = 12, .reset_y = 46,
-    .pad_x = 10, .pad_y = 6, .pill_pad_x = 8, .pill_pad_y = 2,
-    .pct = &font_styrene_24, .ent_pct = &font_tiempos_34, .pill = &font_styrene_14,
-    .reset = &font_styrene_14, .pace = &font_styrene_12,
-    .pair_y = { 12, 56, 80, 112 },
-};
-
-// A landscape strip (320x172, LCD-1.47): the small design's chrome with the
-// cards side by side, for a panel too short to stack them.
-static const Design ROW = {
-    .chrome = &CHROME_SMALL, .top = 44, .margin = 6, .card_h = 92, .gap = 6,
-    .bar_y = 40, .bar_h = 12, .reset_y = 54,
-    .pad_x = 6, .pad_y = 6, .pill_pad_x = 4, .pill_pad_y = 2,
-    .pct = &font_styrene_24, .ent_pct = &font_tiempos_34, .pill = &font_styrene_12,
-    .reset = &font_styrene_12, .pace = &font_styrene_12,
-    .pair_y = { 0, 32, 56, 82 },
-    .row = true,
-};
-
-// Largest first; ROW only on a panel wider than it is tall.
-static const Design* const DESIGNS[] = { &LARGE, &COMPACT, &MEDIUM, &SMALL, &ROW };
-
-#define TITLE_GAP   4   // title keeps this far from the logo and the battery
-#define PILL_GAP    4   // the percentage keeps this far from its pill
-#define ROUND_INSET 6   // content keeps this far inside a round panel's edge
-
-// ─── Pieces ──────────────────────────────────────────────────────────────────
-
-static int16_t logo_slot(const Layout& L) { return L.small_icons ? LAYOUT_LOGO_SLOT_SMALL : LAYOUT_LOGO_SLOT; }
-static int16_t logo_w(const Layout& L)    { return L.small_icons ? LAYOUT_LOGO_W_SMALL : LAYOUT_LOGO_W; }
-static int16_t batt_w(const Layout& L)    { return L.batt_w; }
-
-static int16_t stack_bottom(const Layout& L) { return L.card[1].y + L.card[1].h; }
-static int16_t status_top(const Layout& L) {
-    return L.h + L.status_y - line_h(L.status_font);
-}
-
-// Header row: logo against `left`, battery against `right`, rows `dy`
-// below the chrome's own.
-static void place_header(Layout& L, const Chrome& c, int16_t left, int16_t right, int16_t dy) {
-    L.small_icons = c.small_icons;
-    L.batt_w = c.batt;
-    L.logo_x = left;
-    L.logo_y = c.logo_y + dy;
-    L.batt_x = right - batt_w(L);
-    L.batt_y = c.batt_y + dy;
-    L.status_font = c.status_font;
-}
-
-// The two cards across `w` from `x`, the first at `top`: stacked, or side by
-// side for a row design.
-static void place_cards(Layout& L, const Design& d, int16_t x, int16_t w, int16_t top) {
-    if (d.row) {
-        const int16_t card_w = (w - d.gap) / 2;
-        L.card[0] = { x, top, card_w, d.card_h };
-        L.card[1] = { (int16_t)(x + card_w + d.gap), top, card_w, d.card_h };
-    } else {
-        L.card[0] = { x, top, w, d.card_h };
-        L.card[1] = { x, (int16_t)(top + d.card_h + d.gap), w, d.card_h };
-    }
-    L.pad_x = d.pad_x;           L.pad_y = d.pad_y;
-    L.bar_y = d.bar_y;           L.bar_h = d.bar_h;
-    L.reset_y = d.reset_y;
-    L.pill_pad_x = d.pill_pad_x; L.pill_pad_y = d.pill_pad_y;
-    L.pct_font = d.pct;          L.ent_pct_font = d.ent_pct;
-    L.pill_font = d.pill;        L.reset_font = d.reset;
-    L.pace_font = d.pace;
-    L.pills = PILL_TEXT;
-}
-
-// Both cards' rows fit: the percentage beside its pill (the spend-capped
-// account's number and "%" beside "Spending"), and the widest reset line.
-static bool cards_fit(const Layout& L) {
-    const int16_t inner = L.card[0].w - 2 * L.pad_x;
-    const int16_t pill = PILL_GAP + 2 * L.pill_pad_x;
-    const char* const usage_pills[] = { L.pills[0], L.pills[1], L.pills[3] };
-    const int16_t usage = layout_text_width(L.pct_font, "100%") + pill + widest(L.pill_font, usage_pills, 3);
-    const int16_t spend = layout_text_width(L.ent_pct_font, "100") + 4
-                        + layout_text_width(L.reset_font, "%") + pill
-                        + layout_text_width(L.pill_font, L.pills[2]);
-    const int n = sizeof(RESET_TEXT_WIDEST) / sizeof(RESET_TEXT_WIDEST[0]);
-    return usage <= inner && spend <= inner && widest(L.reset_font, RESET_TEXT_WIDEST, n) <= inner;
-}
-
-// Title fonts: per clock format, the largest that fits between the logo
-// and the battery around title_cx, centred on the chrome's title line.
-static void fit_title(Layout& L, const Chrome& c) {
-    const int16_t top = L.logo_y + c.title_y - c.logo_y;
-    const int16_t mid = 2 * top + line_h(first_title(c));
-    const int16_t left = L.title_cx - (L.logo_x + logo_w(L));
-    const int16_t right = L.batt_x - L.title_cx;
-    const int16_t room = 2 * ((left < right ? left : right) - TITLE_GAP);
-    for (int fmt = 0; fmt < 2; fmt++) {
-        L.title_font[fmt] = nullptr;
-        if (c.title_first && widest_clock(c.title_first, fmt == 1) <= room) {
-            L.title_font[fmt] = c.title_first;
-        } else for (int i = c.title_font; i < TITLE_FONT_COUNT; i++) {
-            if (widest_clock(TITLE_FONTS[i], fmt == 1) <= room) {
-                L.title_font[fmt] = TITLE_FONTS[i];
-                break;
-            }
-        }
-        L.title_y[fmt] = L.title_font[fmt] ? (mid - line_h(L.title_font[fmt])) / 2 : top;
-    }
-}
-
-// Lines `text` wraps to at width `w`, breaking at spaces like LVGL.
-static int wrapped_lines(const lv_font_t* f, const char* text, int16_t w) {
-    if (layout_text_width(f, text) <= w) return 1;
-    char line[64] = "", word[32];
-    int lines = 1;
-    for (const char* p = text; *p;) {
-        int n = 0;
-        while (*p == ' ') p++;
-        while (*p && *p != ' ' && n < (int)sizeof(word) - 1) word[n++] = *p++;
-        word[n] = 0;
-        if (!n) break;
-        char next[64];
-        snprintf(next, sizeof(next), line[0] ? "%s %s" : "%s%s", line, word);
-        if (line[0] && layout_text_width(f, next) > w) {
-            lines++;
-            snprintf(line, sizeof(line), "%s", word);
-        } else {
-            snprintf(line, sizeof(line), "%s", next);
-        }
-    }
-    return lines;
-}
-
-// Pairing hint: the heading in TEXT_FONTS[t], the steps one size down, the
-// note two (or the smallest), for the largest t whose widest step fits
-// pair_w (else the smallest t, wrapping). The lines sit at the design's
-// offsets below the first card's top, lower where a wrapped line above
-// needs the room.
-static void fit_pairing(Layout& L, const Design& d) {
-    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH, PAIR_TEXT_CLEARED };
-    int t = 0;
-    for (; t + 2 < TEXT_FONT_COUNT; t++) {
-        int16_t w = 0;
-        for (const char* const* s : SETS) {
-            const int16_t sw = widest(TEXT_FONTS[t + 1], s + 1, 2);
-            if (sw > w) w = sw;
-        }
-        if (w <= L.pair_w) break;
-    }
-    L.pair_font[0] = TEXT_FONTS[t];
-    L.pair_font[1] = L.pair_font[2] = TEXT_FONTS[t + 1];
-    L.pair_font[3] = TEXT_FONTS[t + 2 < TEXT_FONT_COUNT ? t + 2 : TEXT_FONT_COUNT - 1];
-    L.pair_y = L.card[0].y;
-    L.pair_wrap = false;
-    int16_t shift = 0, bottom = 0;
-    for (int i = 0; i < 4; i++) {
-        int lines = 1;
-        for (const char* const* s : SETS) {
-            const int n = wrapped_lines(L.pair_font[i], i < 3 ? s[i] : PAIR_TEXT_HOLDING, L.pair_w);
-            if (n > lines) lines = n;
-        }
-        if (lines > 1) L.pair_wrap = true;
-        int16_t y = d.pair_y[i] + shift;
-        if (y < bottom) { shift += bottom - y; y = bottom; }
-        L.pair_line_y[i] = y;
-        bottom = y + lines * line_h(L.pair_font[i]);
-    }
-}
-
-// The spend-capped account's period line steps down from the reset font
-// until it fits the card; where none fits, it drops the pace word (the bar
-// and the date's colour still show the pace).
-static void fit_period(Layout& L) {
-    const int16_t inner = L.card[0].w - 2 * L.pad_x;
-    L.period_short = false;
-    for (const lv_font_t* f : TEXT_FONTS) {
-        if (line_h(f) > line_h(L.reset_font)) continue;
-        L.period_font = f;
-        if (layout_text_width(f, PERIOD_TEXT_WIDEST) <= inner) return;
-    }
-    L.period_short = true;
-    L.period_font = L.reset_font;
-}
-
-// ─── Rectangular panels: top-down ────────────────────────────────────────────
-
-static void fit_height(Layout& L, const Chrome& c);
-
-// The design as tuned: header at the top, cards from d.top, the status line
-// at the bottom. False when the cards, the title or the status line don't
-// fit this panel. A row design is the strip's only one, so it is fitted to
-// the panel's height first.
-static bool place_flow(Layout& L, const Design& d, const Chrome** chrome) {
-    const Chrome& c = *(*chrome = d.chrome);
-    place_header(L, c, c.margin, L.w - c.margin, 0);
-    L.title_cx = L.w / 2 + c.title_nudge;
-    L.status_y = -c.status_inset;
-    L.status_w = L.w - 2 * d.margin;
-    L.pair_w = L.w - d.margin;     // free text keeps half a margin off the edges
-    place_cards(L, d, d.margin, L.w - 2 * d.margin, d.top);
-    if (d.row) fit_height(L, c);
-    fit_title(L, c);
-    // A chrome with its own clock size takes the panel only where that size
-    // fits: a narrower one keeps the smaller design's header.
-    const bool title_ok = c.title_first ? L.title_font[0] == c.title_first : L.title_font[0] != nullptr;
-    return cards_fit(L) && title_ok && status_top(L) - stack_bottom(L) >= c.band_min;
-}
-
-// Narrow panels give up decoration before information: short pill labels,
-// then tighter spacing, then smaller pill and reset type, then smaller
-// numbers.
-static void fit_narrow(Layout& L) {
-    if (cards_fit(L)) return;
-    L.pills = PILL_TEXT_SHORT;
-    if (cards_fit(L)) return;
-    const int16_t m = 6;
-    L.logo_x = m;
-    L.batt_x = L.w - m - batt_w(L);
-    for (LayoutRect& r : L.card) { r.x = m; r.w = L.w - 2 * m; }
-    L.status_w = L.w - 2;          // the status line runs almost to the edges
-    L.pair_w = L.w - m;
-    L.pad_x = 6;
-    L.pill_pad_x = 6;
-    if (cards_fit(L)) return;
-    L.pill_font = &font_styrene_12;
-    L.reset_font = &font_styrene_12;
-    if (cards_fit(L)) return;
-    L.pct_font = &font_styrene_20;
-    L.ent_pct_font = &font_styrene_20;
-}
-
-static bool side_by_side(const Layout& L) { return L.card[1].y == L.card[0].y; }
-
-// Space between stacked cards; side by side, their gap is horizontal and
-// height has none to give.
-static int16_t card_gap(const Layout& L) {
-    return side_by_side(L) ? 0 : L.card[1].y - (L.card[0].y + L.card[0].h);
-}
-
-// Both cards `dy` lower and `grow` taller; stacked, the gap between them
-// changes by `gap_add`.
-static void move_cards(Layout& L, int16_t dy, int16_t grow, int16_t gap_add) {
-    const bool row = side_by_side(L);
-    const int16_t gap = card_gap(L) + gap_add;
-    L.card[0].y += dy;
-    L.card[0].h += grow;
-    L.card[1].h += grow;
-    L.card[1].y = row ? L.card[0].y : L.card[0].y + L.card[0].h + gap;
-}
-
-// Height the design wasn't tuned for. A tall panel shares its spare height
-// beyond band_max out (stacked: a quarter to each card, an eighth each to
-// the gap and above the cards; side by side: half to the cards, a quarter
-// above them; the rest stays under them), so there's no empty band. One too
-// short squeezes, in turn: the status line's inset down to 4 px, each card
-// up to 10 px shorter (a slimmer bar, the reset line higher), the gap down
-// to 4 px, the cards up to the header.
-static void fit_height(Layout& L, const Chrome& c) {
-    const bool row = side_by_side(L);
-    const int16_t band = status_top(L) - stack_bottom(L);
-    if (band > c.band_max) {
-        const int16_t spare = band - c.band_max;
-        const int16_t grow = row ? spare / 2 : spare / 4;
-        move_cards(L, row ? spare / 4 : spare / 8, grow, spare / 8);
-        L.bar_y += grow / 3;
-        L.reset_y += 2 * grow / 3;
-        return;
-    }
-    int16_t need = c.band_min - band;
-    if (need <= 0) return;
-    auto take = [&need](int16_t room) -> int16_t {
-        const int16_t t = room < need ? (room > 0 ? room : 0) : need;
-        need -= t;
-        return t;
-    };
-    L.status_y += take(-L.status_y - 4);
-    const int16_t shrink = row ? take(10) : take(20) / 2;
-    move_cards(L, 0, -shrink, 0);
-    L.bar_y -= shrink / 5;
-    L.bar_h -= shrink / 5;
-    L.reset_y -= 3 * shrink / 5;
-    move_cards(L, 0, 0, -take(card_gap(L) - 4));
-    move_cards(L, -take(L.card[0].y - (L.logo_y + logo_slot(L))), 0, 0);
-}
-
-// ─── Round panels: centred ───────────────────────────────────────────────────
-
-// Half the glass's width across rows y0..y1 of a circle of radius r centred
-// at (cx, cy): the chord at the row farthest from the centre.
-static int16_t chord_half(float cy, float r, int16_t y0, int16_t y1) {
-    const float a = fabsf(y0 + 0.5f - cy), b = fabsf(y1 - 0.5f - cy);
-    const float dy = a > b ? a : b;
-    return dy >= r ? 0 : (int16_t)sqrtf(r * r - dy * dy);
-}
-
-// The cards centred on the circle, as wide as the glass allows at their
-// corners, the header right above them and the status line right under
-// them. False when the design can't fit this circle.
-static bool place_round_with(Layout& L, const Design& d, const Chrome& c) {
-    const float cx = L.w / 2.0f, cy = L.h / 2.0f;
-    const float r = (L.w < L.h ? L.w : L.h) / 2.0f;
-    const int16_t stack_h = 2 * d.card_h + d.gap;
-    const int16_t top = (int16_t)(cy - stack_h / 2.0f + 0.5f);
-    const int16_t card_half = chord_half(cy, r, top, top + stack_h) - ROUND_INSET;
-    place_cards(L, d, (int16_t)(cx - card_half), 2 * card_half, top);
-
-    // Header: right above the cards, logo and battery against the glass
-    // across the slot's rows; it must fit the title between them.
-    L.small_icons = c.small_icons;
-    const int16_t slot = logo_slot(L);
-    const int16_t y = top - slot - 2;
-    const int16_t half = y < 0 ? 0 : chord_half(cy, r, y, y + slot) - ROUND_INSET;
-    place_header(L, c, (int16_t)(cx - half), (int16_t)(cx + half), y - c.logo_y);
-    L.title_cx = (L.logo_x + logo_w(L) + L.batt_x) / 2;
-    const int16_t room = L.batt_x - (L.logo_x + logo_w(L)) - 2 * TITLE_GAP;
-
-    // Status line just under the cards, as wide as the chord at its bottom.
-    const int16_t s_top = stack_bottom(L) + c.band_min;
-    const int16_t s_bottom = s_top + line_h(c.status_font);
-    L.status_y = s_bottom - L.h;
-    L.status_w = 2 * (chord_half(cy, r, s_top, s_bottom) - ROUND_INSET);
-    L.pair_w = L.card[0].w;
-
-    const int n = sizeof(STATUS_TEXT_REQUIRED) / sizeof(STATUS_TEXT_REQUIRED[0]);
-    return y >= 0 && room >= widest_clock(TITLE_FONTS[c.title_font], false) && cards_fit(L)
-        && widest(c.status_font, STATUS_TEXT_REQUIRED, n) <= L.status_w;
-}
-
-// The design's own chrome, else the small one: the circle's top and bottom
-// are narrow, the cards keep their type either way.
-static bool place_round(Layout& L, const Design& d, const Chrome** chrome) {
-    *chrome = d.chrome;
-    if (place_round_with(L, d, *d.chrome)) return true;
-    if (d.chrome == &CHROME_SMALL) return false;
-    *chrome = &CHROME_SMALL;
-    return place_round_with(L, d, CHROME_SMALL);
-}
-
-// ─── Entry point ─────────────────────────────────────────────────────────────
-
-// ─── Codex Resets card ───────────────────────────────────────────────────────
-
-// Height of a Styrene font's capitals (its 'H' glyph box in font_*.c),
-// which the ticket art and the chips size by.
-static int16_t cap_h(const lv_font_t* f) {
-    if (f == &font_styrene_28) return 20;
-    if (f == &font_styrene_24) return 17;
-    if (f == &font_styrene_20) return 14;
-    if (f == &font_styrene_18) return 13;
-    if (f == &font_styrene_16) return 11;
-    if (f == &font_styrene_14) return 10;
-    return 8;   // Styrene 12
-}
-
-// The ticket art (icons.h) per cap height: 20, 10 and 8 px tall.
-static const int16_t TICKET_H[] = { 20, 10, 8 };
-static const int16_t TICKET_W[] = { 28, 14, 11 };
-
-// Chip fonts, largest first: the card's own reset-line font and those under it.
-static const lv_font_t* const CHIP_FONTS[] = {
-    &font_styrene_24, &font_styrene_20, &font_styrene_16, &font_styrene_14, &font_styrene_12,
-};
-
-// The Resets card in card[1]: a header row like the first card's value row
-// (the title, the count pill with a ticket the pill text's cap height), then
-// chips 'gap' under it: a cols x rows grid of equal cells, as many cells and
-// as large a date as the card holds. The date stays at the reset line's size
-// or one step under it before the grid gives up columns, then rows.
-static void fit_resets(Layout& L) {
-    const int16_t inner_w = L.card[1].w - 2 * L.pad_x;
-    const int16_t inner_h = L.card[1].h - 2 * L.pad_y;
-    const int16_t pill_cap = cap_h(L.pill_font);
-    int t = 0;
-    while (t < 2 && TICKET_H[t] > pill_cap) t++;
-    L.resets_ticket = (int8_t)t;
-    L.resets_icon_gap = TICKET_H[t] >= 16 ? 8 : 4;
-    L.resets_gap = inner_w >= 300 ? 8 : 4;
-    const int16_t pill_h = line_h(L.pill_font) + 2 * L.pill_pad_y;
-    const int16_t pill_w = 2 * L.pill_pad_x + TICKET_W[t] + L.resets_icon_gap
-                         + layout_text_width(L.pill_font, RESETS_COUNT_WIDEST);
-    L.resets_title = RESETS_TITLE[2];
-    for (const char* title : RESETS_TITLE) {
-        if (layout_text_width(L.pill_font, title) + L.resets_gap + pill_w <= inner_w) {
-            L.resets_title = title;
-            break;
-        }
-    }
-    L.resets_chips_y = 1 + pill_h + L.resets_gap;   // the pill sits 1 px down, as "Codex" does
-
-    // The largest date, no bigger than the reset line and not under Styrene
-    // 14 (unless the reset line is), that gets a row of three cells, with as
-    // many cells as it holds; where none does, the size with the most.
-    const int n_chip = sizeof(RESETS_CHIP_WIDEST) / sizeof(RESETS_CHIP_WIDEST[0]);
-    int first = 0;
-    while (first < 4 && cap_h(CHIP_FONTS[first]) > cap_h(L.reset_font)) first++;
-    const int last = first > 3 ? first : 3;   // CHIP_FONTS[3] is Styrene 14
-    int best = 0;
-    for (int f = first; f <= last && best < 3; f++) {
-        const lv_font_t* font = CHIP_FONTS[f];
-        const int16_t chip_h = (int16_t)((cap_h(font) * 32 + 8) / 17);   // 32 at Styrene 24's 17 px caps
-        const int16_t text_w = widest(font, RESETS_CHIP_WIDEST, n_chip) + chip_h / 2;   // a quarter chip each side
-        for (int cols = 3; cols >= 1; cols--) {
-            const int16_t cell_w = (inner_w - (cols - 1) * L.resets_gap) / cols;
-            if (text_w > cell_w) continue;
-            for (int rows = 2; rows >= 1; rows--) {
-                if (L.resets_chips_y + rows * chip_h + (rows - 1) * L.resets_gap > inner_h) continue;
-                if (cols * rows <= best) continue;
-                best = cols * rows;
-                L.resets_font = font;
-                L.resets_chip_h = chip_h;
-                L.resets_cols = (int8_t)cols;
-                L.resets_rows = (int8_t)rows;
-            }
-        }
-    }
-    if (best) return;
-    // Nothing holds a chip: the smallest, one cell.
-    L.resets_font = &font_styrene_12;
-    L.resets_chip_h = (int16_t)((cap_h(&font_styrene_12) * 32 + 8) / 17);
-    L.resets_cols = 1;
-    L.resets_rows = 1;
-}
-
-// Account cards: MA_MAX rows splitting the cards' space, with the largest
-// type set whose top row, bar and reset line fit a row.
-struct MultiType { const lv_font_t *label, *pct, *reset; int16_t bar_h, pad_x, pad_y, gap; };
-static const MultiType MULTI_TYPES[] = {
-    { &font_styrene_20, &font_styrene_24, &font_styrene_14, 12, 14, 8, 12 },
-    { &font_styrene_14, &font_styrene_18, &font_styrene_12, 8, 8, 4, 6 },
-};
-
-static void fit_multi(Layout& L, bool round) {
-    L.multi_ok = false;
-    if (round || L.card[1].y == L.card[0].y) return;
-    const int16_t top = L.card[0].y, bottom = stack_bottom(L);
-    for (const MultiType& t : MULTI_TYPES) {
-        const int16_t h = (int16_t)((bottom - top - (MA_MAX - 1) * t.gap) / MA_MAX);
-        if (h < MULTI_MIN_H) continue;
-        const int16_t top_row = line_h(t.label) > line_h(t.pct) ? line_h(t.label) : line_h(t.pct);
-        const int16_t reset_y = (int16_t)(top_row + 2);
-        if (reset_y + line_h(t.reset) > h - 2 * t.pad_y) continue;
-        const int16_t inner = (int16_t)(L.card[0].w - 2 * t.pad_x);
-        const int16_t pct_w = (int16_t)layout_text_width(t.pct, "100%");
-        const int16_t label_w = (int16_t)(inner / 4);
-        if (label_w + pct_w + 2 * MULTI_GAP + 40 > inner) continue;
-        for (int i = 0; i < MA_MAX; i++)
-            L.multi[i] = { L.card[0].x, (int16_t)(top + i * (h + t.gap)), L.card[0].w, h };
-        // The last row ends on the cards' bottom edge, whatever the rounding.
-        L.multi[MA_MAX - 1].h = (int16_t)(bottom - L.multi[MA_MAX - 1].y);
-        L.multi_pad_x = t.pad_x;   L.multi_pad_y = t.pad_y;
-        L.multi_label_w = label_w; L.multi_pct_w = pct_w;
-        L.multi_bar_h = t.bar_h;   L.multi_reset_y = reset_y;
-        L.multi_label_font = t.label; L.multi_pct_font = t.pct; L.multi_reset_font = t.reset;
-        L.multi_ok = true;
-        return;
-    }
-}
-
-// Widest "h:mm" in either clock format, digits only (the v2 header and night
-// clock draw AM/PM separately, in a smaller font).
 static int16_t widest_hm(const lv_font_t* f) {
     char buf[8];
     int32_t hw = 0, mw = 0;
@@ -666,69 +88,82 @@ static int16_t widest_hm(const lv_font_t* f) {
 
 // Board v2: fixed 480x480 geometry (the owner's sizes), accepted only when
 // every rect and string measures out on the glass; else v2 stays false.
+LayoutRect layout_tile(int index, int count) {
+    const int cols = count == 4 ? 2 : 1;
+    const int height = 388 / (count == 3 ? 3 : 2);
+    return {(int16_t)(20 + index % cols * 220), (int16_t)(76 + index / cols * height), (int16_t)(440 / cols),
+            (int16_t)height};
+}
+
+int layout_tile_hit(int x,int y,int count){
+    if (count<2 || count>4) return -1;
+    for(int i=0;i<count;++i){
+        const auto t=layout_tile(i,count);
+        // Do not promote a press on the hairline or gutter to its neighbour.
+        if (x>=t.x+5 && x<t.x+t.w-5 && y>=t.y+5 && y<t.y+t.h-5) return i;
+    }
+    return -1;
+}
+
+// Reserve the actual status at the right edge. Keep a 16 px quiet zone
+// either side of the mascot, including his widest pointing frame.
+HeaderFit layout_header(const char* hour, const char* meridiem, const char* temperature, const char* title) {
+    const int clock_end = 26 + layout_text_width(&font_styrene_30, hour) +
+                          (*meridiem ? 5 + layout_text_width(&font_styrene_17, meridiem) : 0);
+    const int status = 454 - (*title ? 22 + layout_text_width(&font_styrene_30, title) : 0);
+    const int number = *temperature ? layout_text_width(&font_styrene_30, temperature) + 10 : 0;
+    int icon = number ? 26 : 0, inner = number ? 7 : 0;
+    int gap = number ? 26 : 0, link = clock_end + 17;
+    auto spare = [&] { return status - gap - number - inner - icon - (link + 10) - 32; };
+    if (number && spare() < 48) {
+        gap = std::max(18, gap + spare() - 48);
+        if (spare() < 48) { icon = 24; inner = 4; }
+        if (spare() < 48) link -= std::min(4, 48 - spare());
+    }
+    const int start = status - gap - number - inner - icon;
+    // Seat is the origin of the default 48 px sprite. Wide or compact
+    // frames share the same centre and scale uniformly only if necessary.
+    const int seat = (link + 10 + start - 48) / 2;
+    const int width = 2 * std::max(0, std::min(seat + 24 - (link + 10), start - (seat + 24)) - 16);
+    return {link, seat, start, status - gap, status, icon, start + icon + inner, width};
+}
 static void fit_v2(Layout& L, bool round) {
     L.v2 = false;
-    if (round || L.w != 480 || L.h != 480 || L.card[1].y == L.card[0].y) return;
-    const int16_t X = 14, W = 452, TOP = 72, BOTTOM = 476, HEADER = 64;
-    const lv_font_t *clock = &font_styrene_48, *ampm = &font_styrene_24, *pillf = &font_mono_24;
-    const lv_font_t *title = &font_styrene_44, *sub = &font_styrene_20, *night = &font_styrene_132;
-
-    // Header: corner Clawd at cell 2 (48 x 60 with its jump), clock, pill.
-    const LayoutRect clawd = { X, 4, 48, 60 };
-    const int32_t hm = widest_hm(clock);
-    const int32_t am = layout_text_width(ampm, "AM"), pm = layout_text_width(ampm, "PM");
-    const int16_t clock_x = (int16_t)(clawd.x + clawd.w + 14);
-    const int32_t clock_end = clock_x + hm + 8 + (am > pm ? am : pm);
-    static const char* const pill_words[] = { "HERE", "PHONE", "AWAY" };
-    const int16_t pill_w = (int16_t)(widest(pillf, pill_words, 3) + 28);
-    const int16_t pill_h = (int16_t)(line_h(pillf) + 8);
-    // Clear of the panel's rounded corner.
-    const LayoutRect pill = { (int16_t)(L.w - 30 - pill_w), (int16_t)((HEADER - pill_h) / 2 + 4), pill_w, pill_h };
-    if (line_h(clock) > HEADER || pill_h > HEADER || clock_end > pill.x - 8) return;
-
-    // Waiting chats: everything under the header. Four list rows (who's
-    // asking over the chat's name at 36 px) leave a line for "+N more".
+    if (round || L.w != 480 || L.h != 480) return;
+    const int16_t HEADER = 72, clock_x = 26;
+    const lv_font_t *clock = &font_styrene_30, *ampm = &font_styrene_17, *pillf = &font_styrene_30;
+    const lv_font_t *title = &font_styrene_44, *sub = &font_styrene_24, *night = &font_styrene_132;
+    const lv_font_t *name = &font_styrene_24, *pct = &font_styrene_52;
+    const auto header=layout_header("1:48","PM","");
+    const LayoutRect clawd = {int16_t(header.seat), 6, 48, 60},
+           pill = {int16_t(header.status_x), 16, int16_t(454-header.status_x), 40}, chats = {14, 72, 452, 404};
+    if (layout_text_width(pillf, "Phone") + 22 > pill.w || line_h(pillf) > pill.h) return;
+    const int16_t list_h = 112;
+    const lv_font_t* fit[V2_FIT_FONTS] = {&font_styrene_48, &font_styrene_44, &font_styrene_36,
+                                          &font_styrene_28, &font_styrene_24};
     const int16_t card_text = (int16_t)(line_h(title) + line_h(sub));
-    const lv_font_t* fit[V2_FIT_FONTS] = { &font_styrene_48, &font_styrene_44, &font_styrene_36,
-                                           &font_styrene_28, &font_styrene_24 };
-    const LayoutRect chats = { X, TOP, W, (int16_t)(BOTTOM - TOP) };
-    const int16_t list_h = 88;
-    if (line_h(fit[4]) + line_h(fit[2]) > list_h || 4 * list_h + line_h(fit[4]) + 8 > chats.h) return;
-    // "5 CHATS WAITING" starts past his widest seated act (pointing, 28 cells).
-    const int16_t waiting_x = (int16_t)(clawd.x + 28 * 2 + 18);
-    if (waiting_x + layout_text_width(ampm, "44 CHATS WAITING") > pill.x - 8) return;
-
-    // Account rows: 94 px, 8 px gaps; the percentage keeps 200 px for a name.
-    const lv_font_t *name = &font_styrene_36, *pct = &font_styrene_44;
-    if (line_h(name) > 94 || line_h(pct) > 94 || layout_text_width(pct, "100%") + 200 > W) return;
-    const int16_t GAP = 8;
     LayoutRect rows[4];
-    for (int i = 0; i < 4; i++) rows[i] = { X, (int16_t)(TOP + i * (94 + GAP)), W, 94 };
-    if (rows[3].y + 94 > BOTTOM) return;
-
+    for (int i = 0; i < 4; i++)
+        rows[i] = layout_tile(i, 4);
     // Toast: a centred box for a big word over a line.
     const int16_t toast_w = 360, toast_h = (int16_t)(card_text + 40);
     if (layout_text_width(title, "Needs you") > toast_w - 32) return;
     const LayoutRect toast = { (int16_t)((L.w - toast_w) / 2), (int16_t)((L.h - toast_h) / 2), toast_w, toast_h };
 
-    // Night clock: digits and the date under them, centred as a pair.
-    if (widest_hm(night) > L.w - 16 || layout_text_width(ampm, "Wednesday, September 30") > L.w - 16) return;
-    const int16_t night_y = (int16_t)((L.h - (line_h(night) + line_h(ampm))) / 2);
-    if (night_y < 0) return;
+    if (widest_hm(night) > NIGHT_WIDTH ||
+        layout_text_width(&font_styrene_24, "Wednesday, September 30") > NIGHT_WIDTH) return;
 
     L.v2_clawd = clawd;
     L.v2_clock_x = clock_x;
     L.v2_clock_y = (int16_t)((HEADER - line_h(clock)) / 2);
-    L.v2_waiting_x = waiting_x;
     L.v2_pill_box = pill;
     for (int i = 0; i < 4; i++) L.v2_row[i] = rows[i];
     L.v2_chats = chats;
     L.v2_list_h = list_h;
     L.v2_toast = toast;
-    L.v2_night_y = night_y;
     L.v2_clock_font = clock; L.v2_ampm_font = ampm; L.v2_name_font = name; L.v2_pct_font = pct;
     L.v2_title_font = title; L.v2_sub_font = sub; L.v2_pill_font = pillf; L.v2_night_font = night;
-    L.v2_picker_font = &font_styrene_96;
+    L.v2_picker_font = &font_styrene_44;
     for (int i = 0; i < V2_FIT_FONTS; i++) L.v2_fit[i] = fit[i];
     L.v2 = true;
 }
@@ -738,39 +173,6 @@ Layout layout_compute(const LayoutShape& shape) {
     L.w = shape.w;
     L.h = shape.h;
 
-    // The largest design that fits; else the small one, adapted to the
-    // panel below.
-    const Design* d = nullptr;
-    const Chrome* c = nullptr;
-    for (const Design* each : DESIGNS) {
-        if (each->row && (shape.round || shape.w <= shape.h)) continue;
-        if (shape.round ? place_round(L, *each, &c) : place_flow(L, *each, &c)) {
-            d = each;
-            break;
-        }
-    }
-    if (!d) {
-        d = &SMALL;
-        if (shape.round) place_round(L, *d, &c);
-        else             place_flow(L, *d, &c);
-    }
-    if (!shape.round && !d->row) {
-        fit_narrow(L);
-        fit_height(L, *c);
-    }
-    fit_title(L, *c);
-    fit_pairing(L, *d);
-    fit_period(L);
-    fit_resets(L);
-    fit_multi(L, shape.round);
-    fit_v2(L, shape.round);
+    fit_v2(L,shape.round);
     return L;
-}
-
-int16_t layout_lone_card_x(const Layout& L) {
-    return L.card[0].x + (L.card[1].x + L.card[1].w - L.card[0].x - L.card[0].w) / 2;
-}
-
-int16_t layout_lone_card_y(const Layout& L) {
-    return L.card[0].y + (stack_bottom(L) - L.card[0].y - L.card[0].h) / 2;
 }

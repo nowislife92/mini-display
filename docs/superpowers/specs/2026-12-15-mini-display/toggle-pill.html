@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Setting pill: on/off, no check mark</title><style>
+@font-face{font-family:Styrene;src:url(weather/StyreneB-Regular.otf)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#121212;color:#ddd;font:14px/1.45 -apple-system,system-ui,sans-serif;padding:40px 48px 60px}
+h1{font-size:26px;color:#fff;font-weight:600}p.lead{color:#9a9a9a;max-width:980px;margin-top:6px}
+.row{display:flex;gap:34px;flex-wrap:wrap;margin-top:22px}
+.scr{width:480px;height:240px;border-radius:40px 40px 0 0;background:#000;position:relative;overflow:hidden;font-family:Styrene;color:#EEECE7;box-shadow:0 0 0 14px #e9e9e6}
+.a{position:absolute}.dim{color:#8F8D88}
+.cap{margin-top:20px;color:#aaa;max-width:480px}.cap b{color:#fff}
+.tag{display:inline-block;font-weight:700;color:#000;background:#EEE;border-radius:6px;padding:1px 8px;margin-right:8px;font-size:13px}
+.pill{left:50%;transform:translateX(-50%);top:12px;height:52px;padding:0 14px 0 20px;display:flex;align-items:center;gap:14px;font-size:24px;white-space:nowrap;background:#000;border:1px solid #333;border-radius:26px}
+.sw{width:46px;height:26px;border-radius:13px;position:relative;flex:none}
+.sw i{position:absolute;top:3px;width:20px;height:20px;border-radius:10px}
+.on .sw{background:#EEECE7}.on .sw i{right:3px;background:#000}
+.off .sw{background:#2A2A28;border:1px solid #4a4a48}.off .sw i{left:3px;background:#8F8D88;top:2px}
+.word{font-size:20px;letter-spacing:.5px}
+</style></head><body>
+<h1>Setting changes: a quiet on/off drop-down, not a check mark</h1>
+<p class="lead">Today a setting change shows a green check ("✓ Night clock on"), which reads as "a task got done". Instead, the same small pill drops down from the top and shows the setting's own icon, its name, and a little switch in its new position, plus the word On or Off. Nothing green; it's just a state.</p>
+<div class="row" id="r"></div>
+<script>
+const moon='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#EEECE7" stroke-width="1.8" stroke-linejoin="round"><path d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z"/></svg>';
+const bell='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#EEECE7" stroke-width="1.8" stroke-linecap="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/></svg>';
+const home=`<div class="a" style="left:32px;top:84px;font-size:24px;color:#D8D6D0;opacity:.95">Personal</div><div class="a" style="left:254px;top:84px;font-size:24px;color:#D8D6D0">Codex</div><div class="a" style="left:32px;top:118px;font-size:52px">98%</div><div class="a" style="left:254px;top:118px;font-size:52px">23%</div>`;
+const pill=(ic,name,on)=>`<div class="a" style="left:0;right:0;top:0;height:72px;background:#000"></div><div class="a pill ${on?'on':'off'}">${ic}<span>${name}</span><span class="word ${on?'':'dim'}">${on?'On':'Off'}</span><span class="sw"><i></i></span></div>`;
+document.getElementById('r').innerHTML=[[moon,'Night clock',true],[moon,'Night clock',false],[bell,'Sounds',true],[bell,'Sounds',false]].map(([i,n,o])=>`<div><div class="scr">${home}${pill(i,n,o)}</div><div class="cap"><span class="tag">${n} ${o?'on':'off'}</span>${o?'Switch filled white, knob right, "On" in white.':'Switch dark with a grey knob on the left, "Off" in grey.'}</div></div>`).join('');
+</script>
+<p class="lead" style="margin-top:30px"><b style="color:#fff">How it moves (Depth, §29):</b> it slides down from above the top edge (360 ms) and leaves upward after 1.5 s. Value settings (Desk status, brightness) keep their own looks: the coloured dot, the brightness card. The check mark is gone everywhere.</p>
+</body></html>

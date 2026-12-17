@@ -1,5 +1,6 @@
 // Taps on the casing, from synthetic accelerometer samples at 448 Hz.
 //   pio test -d firmware -e native -f test_tap_detect
+#include <initializer_list>
 #include <unity.h>
 #include <math.h>
 #include <stdio.h>
@@ -41,6 +42,26 @@ static float knock(int n, int at, float g) {
 
 static float one_tap(int n, int axis) { return axis == 0 ? knock(n, ms(500), 3.0f) : 0; }
 
+static int strikes(uint8_t sensitivity, float g) {
+    TapDetector d;
+    tap_init(&d, FS, tap_tuning_default());
+    tap_sensitivity(&d, sensitivity);
+    int hits = 0;
+    for (int n=0; n<ms(6000); ++n) {
+        const float x = knock(n % ms(500), ms(250), g);
+        if (tap_feed(&d, x, 0, 1, nullptr)) ++hits;
+    }
+    return hits;
+}
+static void test_knock_thresholds() {
+    TEST_ASSERT_EQUAL(12, strikes(0, .72f));
+    TEST_ASSERT_EQUAL(0, strikes(1, .72f));
+    TEST_ASSERT_EQUAL(12, strikes(1, .96f));
+    TEST_ASSERT_EQUAL(0, strikes(2, .96f));
+    TEST_ASSERT_EQUAL(12, strikes(2, 1.4f));
+    TEST_ASSERT_EQUAL(0, strikes(0, .45f));
+    TEST_ASSERT_EQUAL(0, strikes(255, .72f));
+}
 static void test_one_tap_counts_once(void) {
     TEST_ASSERT_EQUAL(1, count_taps(one_tap, ms(1500)));
 }
@@ -156,7 +177,7 @@ static DeskWord three_taps(int gap_ms) {
     desk_pick_cancel(&p);
     DeskWord sent = DESK_NONE;
     const int first = ms(500);
-    for (int n = 0; n < ms(6000); n++) {
+    for (int n = 0; n < ms(2500 + DESK_PICK_MS); n++) {
         float x = 0;
         for (int k = 0; k < 3; k++) x += knock(n, first + k * ms((float)gap_ms), 2.5f);
         const uint32_t now = (uint32_t)(n * 1000.0f / FS);
@@ -226,8 +247,53 @@ static void test_a_run_of_strong_knocks_all_count(void) {
     TEST_ASSERT_EQUAL(6, count_taps(knocks, ms(3000)));
 }
 
+// After opening, softer strikes should still count at both requested speeds.
+// These waveforms approximate casing ring-down, not captured samples.
+static void test_normal_repeats() {
+    for (int gap : {500,1000}) {
+        TapDetector d;
+        tap_init(&d, FS, tap_tuning_default());
+        int steps = 0;
+        for (int n = 0; n < ms(500+10*gap); n++) {
+            float x=0;
+            for (int k=0;k<10;k++) x += knock(n, ms(500+k*gap), k ? .61f : 1.1f);
+            d.picking = steps > 0;
+            if (tap_feed(&d, x,0,1,nullptr)) ++steps;
+        }
+        printf("gap %d ms: %d steps, bg %.4f g\\n",gap,steps,d.bg);
+        TEST_ASSERT_EQUAL(10,steps);
+    }
+}
+
+static void test_picker_rejects_small_vibrations_and_low_frequency_bumps() {
+    TapDetector d;
+    tap_init(&d, FS, tap_tuning_default());
+    d.picking = true;
+    int steps=0;
+    for (int n=0;n<ms(5000);n++) {
+        float x = knock(n, ms(500), .23f) + knock(n,ms(1100),.36f);
+        if (tap_feed(&d,x,0,1 + 1.5f*bass(n,2),nullptr)) steps++;
+    }
+    TEST_ASSERT_EQUAL(0, steps);
+}
+static void test_touch_moves_without_sending_until_timeout() {
+    DeskPicker p{};
+    TEST_ASSERT_FALSE(desk_pick_touch(&p,150,136,0));
+    desk_pick_tap(&p,DESK_HERE,0);
+    TEST_ASSERT_FALSE(desk_pick_touch(&p,150,360,80));
+    TEST_ASSERT_TRUE(desk_pick_touch(&p,150,206,200));
+    TEST_ASSERT_EQUAL(DESK_PHONE,p.shown);
+    TEST_ASSERT_TRUE(desk_pick_touch(&p,150,280,2000));
+    TEST_ASSERT_EQUAL(DESK_NONE,desk_pick_tick(&p,DESK_HERE,1999 + DESK_PICK_MS));
+    TEST_ASSERT_EQUAL(DESK_AWAY,desk_pick_tick(&p,DESK_HERE,2000 + DESK_PICK_MS));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_touch_moves_without_sending_until_timeout);
+    RUN_TEST(test_picker_rejects_small_vibrations_and_low_frequency_bumps);
+    RUN_TEST(test_normal_repeats);
+    RUN_TEST(test_knock_thresholds);
     RUN_TEST(test_one_tap_counts_once);
     RUN_TEST(test_still_board_never_taps);
     RUN_TEST(test_two_taps_half_a_second_apart);

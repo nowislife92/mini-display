@@ -15,3 +15,7 @@ void    brightness_set_night(bool on);          // which mode's level applies
 bool    brightness_night(void);
 // The app's levels (`br`): -1 leaves that mode's level alone.
 void    brightness_set_levels(int8_t day, int8_t night);
+
+void brightness_source(uint8_t mode, int mac);
+void brightness_tick(bool online,int day,int minute);
+bool brightness_override();

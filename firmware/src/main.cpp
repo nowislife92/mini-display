@@ -5,8 +5,16 @@
 #include <esp_heap_caps.h>
 #include <driver/gpio.h>
 
+#include "memory_stats.h"
+#include "weather.h"
+#include "screen_transfer.h"
+#include "depth.h"
 #include "data.h"
 #include "ui.h"
+#include "wifi_link.h"
+#ifdef MINI_CHARGE_PROFILE
+extern void power_charge_report();
+#endif
 #include "ble.h"
 #include "performer.h"
 #include "mascot.h"
@@ -14,14 +22,18 @@
 #include "usage_rate.h"
 #include "signals.h"
 #include "payload.h"
-#include "minimal_mode.h"
 #include "build_info.h"
+#include "factory_gate.h"
+#include "mini_draw.h"
+#ifdef ARDUINO_ARCH_ESP32
+#include <esp_system.h>
+#include <nvs_flash.h>
+#endif
 #include "idle.h"
 #include "idle_cfg.h"
 #include "brightness.h"
 #include "clawd_prefs.h"
 #include "perf.h"
-#include "pair_hold.h"
 #include "ota.h"
 #include "ota_ui.h"
 
@@ -60,7 +72,8 @@ static uint32_t my_tick(void) { return millis(); }
 static void my_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
     int32_t w = area->x2 - area->x1 + 1;
     int32_t h = area->y2 - area->y1 + 1;
-    display_hal_draw_bitmap(area->x1, area->y1, w, h, (uint16_t*)px_map);
+    if (depth_remember(area->x1, area->y1, w, h, (uint16_t*)px_map))
+        display_hal_draw_bitmap(area->x1, area->y1, w, h, (uint16_t*)px_map);
     lv_display_flush_ready(disp);
 }
 
@@ -84,6 +97,73 @@ static bool touch_down = false;
 static uint32_t last_input_ms = 0;
 #define TAP_VETO_MS 350
 
+static FactoryGate factory;
+static bool factory_down = false;
+static lv_obj_t* factory_panel = nullptr;
+static void draw_factory(lv_event_t* e) {
+    lv_layer_t* layer = lv_event_get_layer(e);
+    box(layer, 0, 0, 480, 480, THEME_BG);
+    factory.shown = true;
+    word(layer, 0, 120, FONT(36), THEME_TEXT, "Reset to factory", 480);
+    word(layer, 0, 165, FONT(36), THEME_TEXT, "settings?", 480);
+    word(layer, 0, 263, FONT(28), THEME_TEXT, "Tap to confirm", 480);
+    word(layer, 0, 355, FONT(20), THEME_DIM, "Press PWR to cancel", 480);
+}
+static void show_factory() {
+    v2_block_input(true);
+    director_block_scene(true);
+    idle_note_activity();
+    factory_panel = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(factory_panel);
+    lv_obj_set_size(factory_panel,480,480);
+    lv_obj_add_event_cb(factory_panel,draw_factory,LV_EVENT_DRAW_MAIN,nullptr);
+}
+static void finish_factory(bool erase, bool usb) {
+    const char* id = ble_get_mac_address();
+    bool success = false;
+#ifdef ARDUINO_ARCH_ESP32
+    if (erase) success = nvs_flash_erase() == ESP_OK;
+#else
+    if (erase) Serial.println("Simulator: factory reset confirmed");
+#endif
+    char result[96];
+    snprintf(result,sizeof(result),"{\"factory\":\"%s\",\"id\":\"%s\"}",
+        success ? "done" : erase ? "failed" : "cancelled",id);
+    Serial.println(result);
+    if (!usb && success && active_link()==3) {
+        // The cable is request/reply. Drain one request before reboot so a
+        // physical confirmation reaches the Mac, without restoring erased settings.
+        const uint32_t began = millis();
+        char request[512];
+        size_t len = 0;
+        while (millis()-began < 3300) {
+            if (!Serial.available()) { delay(5); continue; }
+            const int ch = Serial.read();
+            if (ch == '\r' || ch < 0) continue;
+            if (ch != '\n') {
+                if (len+1 < sizeof(request)) request[len++] = (char)ch;
+                continue;
+            }
+            request[len] = 0;
+            if (request[0]=='{' || (!strncmp(request,"poll-id ",8) && FactoryGate::matches(id,request+8))) {
+                Serial.printf("{\"usb\":true,\"ok\":true,\"event\":%s}\n",result);
+                break;
+            }
+            len = 0;
+        }
+    } else if (!usb) link_send_json(result);
+    if (success) {
+        Serial.flush();
+        delay(450);  // let the already authenticated socket deliver the result
+#ifdef ARDUINO_ARCH_ESP32
+        ESP.restart();
+#endif
+    }
+    if (factory_panel) lv_obj_delete(factory_panel);
+    factory_panel = nullptr;
+    v2_block_input(false);
+}
+
 static void my_touch_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     uint16_t x, y;
     bool pressed;
@@ -93,6 +173,15 @@ static void my_touch_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     if (raw_pressed || raw_was) last_input_ms = millis();   // the press, the hold and the release
     raw_was = raw_pressed;
 
+    // The confirming press and its release belong only to this sheet.
+    static bool swallow_factory = false;
+    factory_down = raw_pressed;
+    if (factory.open || swallow_factory) {
+        swallow_factory = raw_pressed;
+        data->state = LV_INDEV_STATE_RELEASED;
+        touch_down = false;
+        return;
+    }
     if (IDLE_WAKE_ON_TOUCH) {
         static bool touch_was = false;
         static bool touch_wake_swallowed = false;
@@ -118,7 +207,12 @@ static void my_touch_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     }
 
     touch_down = pressed;
+    if (depth_touch(pressed, pressed ? y : 0, ui_scene())) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
     if (pressed) {
+        v2_press_point(x,y);
         data->point.x = x;
         data->point.y = y;
         data->state = LV_INDEV_STATE_PRESSED;
@@ -143,12 +237,15 @@ static bool parse_json(const char* json, UsageData* out) {
 // here.
 static void clear_pairing(const char* why) {
     Serial.printf("Pair: clearing bonds (%s), advertising\n", why);
+    wifi_forget();
+    v2_forget();
     ble_clear_bonds();
-    ui_set_pair_hint(PAIR_HINT_CLEARED);
 }
 
 // ---- Serial command buffer ----
-#define CMD_BUF_SIZE 80   // fits `theme` + the 66-digit palette
+#define CMD_BUF_SIZE 513
+static bool cmd_overflow = false;
+static char serial_frame[501];
 static char cmd_buf[CMD_BUF_SIZE];
 static int cmd_pos = 0;
 
@@ -172,10 +269,12 @@ static void send_screenshot() {
     lv_draw_buf_t draw_buf;
     lv_draw_buf_init(&draw_buf, w, h, LV_COLOR_FORMAT_RGB565, row_bytes, sbuf, buf_size);
 
-    // The update screen covers everything from the top layer, which a
-    // snapshot of the active screen leaves out.
-    lv_obj_t* shown = ota_ui_visible() ? lv_layer_top() : lv_screen_active();
-    lv_result_t res = lv_snapshot_take_to_draw_buf(shown, LV_COLOR_FORMAT_RGB565, &draw_buf);
+    // The full-screen picker and both confirmation screens live above
+    // the active screen, including any in-flight depth snapshot.
+    const bool covered = ota_ui_visible() || factory.open || ui_v2_picker_on();
+    lv_obj_t* shown = covered ? lv_layer_top() : lv_screen_active();
+    lv_result_t res = !covered && depth_capture((uint16_t*)sbuf) ? LV_RESULT_OK :
+        lv_snapshot_take_to_draw_buf(shown, LV_COLOR_FORMAT_RGB565, &draw_buf);
     if (res != LV_RESULT_OK) {
         heap_caps_free(sbuf);
         Serial.println("SCREENSHOT_ERR");
@@ -185,28 +284,75 @@ static void send_screenshot() {
     Serial.printf("SCREENSHOT_START %lu %lu %lu\n",
         (unsigned long)w, (unsigned long)h, (unsigned long)buf_size);
     Serial.flush();
-    Serial.write(sbuf, buf_size);
+#ifdef ARDUINO_ARCH_ESP32
+    Serial.setTxTimeoutMs(250);
+    const bool complete = screen_transfer(Serial, sbuf, buf_size, [] { return millis(); }, [] { delay(1); });
+#else
+    const bool complete = Serial.write(sbuf, buf_size) == buf_size;
+#endif
     Serial.flush();
     Serial.println();
-    Serial.println("SCREENSHOT_END");
+    Serial.println(complete ? "SCREENSHOT_END" : "SCREENSHOT_ERR");
+#ifdef ARDUINO_ARCH_ESP32
+    Serial.setTxTimeoutMs(100);
+#endif
     heap_caps_free(sbuf);
 #endif
 }
 
-// One JSON line identifying this build, for the desktop flasher's first
-// detection probe. Keys are fixed: env, ver, rev, link.
+// Uptime and the CPU's last reset cause distinguish a board restart
+// from a Wi-Fi outage. VBUS is the current power source, not a reset cause.
+static int boot_reason() {
+#ifdef ARDUINO_ARCH_ESP32
+    return static_cast<int>(esp_reset_reason());
+#else
+    return 0;
+#endif
+}
+
 static void send_info() {
-    Serial.printf("{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"link\":\"ble\"}\n",
-                  CLAWD_ENV, CLAWD_VERSION, board_hal_rev());
+    static const char* names[]={"none","ble","wifi","usb"};
+    Serial.printf("{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"link\":\"%s\",\"id\":\"%s\","
+                  "\"usb\":1,\"usb_wifi\":1,\"ms\":%lu,\"reset\":%d,\"vbus\":%s}\n",
+                  CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), names[active_link()], ble_get_mac_address(),
+                  (unsigned long)millis(), boot_reason(), power_hal_is_vbus_in() ? "true" : "false");
 }
 
 static void check_serial_cmd() {
     while (Serial.available()) {
         char c = Serial.read();
         if (c == '\n' || c == '\r') {
+            if (cmd_overflow) {
+                cmd_pos=0;cmd_overflow=false;
+                Serial.println("{\"usb\":false}");
+                continue;
+            }
             cmd_buf[cmd_pos] = '\0';
-            if (strcmp(cmd_buf, "screenshot") == 0) send_screenshot();
-            else if (strcmp(cmd_buf, "chime") == 0 || strcmp(cmd_buf, "buzz") == 0) sound_hal_chime();
+            if (cmd_buf[0]=='{') {
+                if (cmd_pos<=500) {
+                    memcpy(serial_frame,cmd_buf,cmd_pos+1);
+                    cmd_pos=0;
+                    return;   // consume exactly one whole frame per main-loop tick
+                }
+                Serial.println("{\"usb\":false}");
+            } else if (!strncmp(cmd_buf,"poll-id ",8)) {
+                if (FactoryGate::matches(ble_get_mac_address(),cmd_buf+8)) {
+                    cable_poll(true);
+                    if (active_link()==3) v2_received();
+                }
+                else Serial.println("{\"usb\":false}");
+            }
+            else if (strcmp(cmd_buf, "screenshot") == 0) send_screenshot();
+            // Display-only checks. These never provision a network or send a Desk change.
+#ifdef MINI_CHARGE_PROFILE
+            else if (!strcmp(cmd_buf, "charge"))
+                power_charge_report();
+#endif
+            else if (!strncmp(cmd_buf, "preview ", 8)) {
+                v2_preview(cmd_buf + 8);
+                Serial.println("Display preview");
+            } else if (strcmp(cmd_buf, "chime") == 0 || strcmp(cmd_buf, "buzz") == 0)
+                sound_hal_chime();
             else if (strncmp(cmd_buf, "chime ", 6) == 0) {
                 // Dev tool for tuning a board's speaker: `chime <gain> [volume]`,
                 // e.g. `chime 0.6 70` (until reboot).
@@ -219,30 +365,40 @@ static void check_serial_cmd() {
                     Serial.println("usage: chime [<gain 0..1> [<volume 0..100>]]");
                 }
             }
+            else if (strcmp(cmd_buf, "wifi check") == 0) wifi_check();
+            else if (strcmp(cmd_buf, "mem") == 0) memory_report();
             else if (strcmp(cmd_buf, "info") == 0)  send_info();
             // A casing tap, as if the accelerometer saw one (testing the
             // Desk Status picker); `taps on|off` prints what the detector
             // makes of every jolt, for tuning.
+            else if (!strcmp(cmd_buf,"touch trace") || !strcmp(cmd_buf,"touch trace off")) {
+                ui_v2_trace(!strcmp(cmd_buf,"touch trace"));
+                Serial.println(!strcmp(cmd_buf,"touch trace") ? "touch trace on":"touch trace off");
+            }
             else if (strcmp(cmd_buf, "tap") == 0) v2_tap();
+            else if (strcmp(cmd_buf, "trace on") == 0) imu_hal_trace(true);
+            else if (strcmp(cmd_buf, "trace off") == 0) imu_hal_trace(false);
             else if (strcmp(cmd_buf, "taps on") == 0) imu_hal_tap_log(true);
             else if (strcmp(cmd_buf, "taps off") == 0) imu_hal_tap_log(false);
             else if (strcmp(cmd_buf, "imu") == 0) imu_hal_print();
             else if (strcmp(cmd_buf, "perf") == 0)  perf_print();
             else if (strcmp(cmd_buf, "ble") == 0) ble_print_status();
             else if (strcmp(cmd_buf, "disconnect") == 0) ble_disconnect_all();
+            else if (!strncmp(cmd_buf, "factory-reset-id ", 17)) {
+                if (!factory.open && !ota_active() && !ota_ui_visible() &&
+                    FactoryGate::matches(ble_get_mac_address(),cmd_buf+17)) finish_factory(true,true);
+                else Serial.println("{\"factory\":\"rejected\"}");
+            }
+            else if (!strncmp(cmd_buf, "unpair-id ", 10)) {
+                // Verify on this board at the instant of clearing. USB ports can be reused.
+                const char* id = ble_get_mac_address();
+                const bool match = id && strlen(id) == 17 && !strcmp(id, cmd_buf + 10);
+                if (match) clear_pairing("verified USB");
+                Serial.printf("{\"unpair\":%s}\n", match ? "true" : "false");
+            }
             else if (strcmp(cmd_buf, "unpair") == 0) {
                 clear_pairing("serial");
                 Serial.println("{\"unpair\":true}");
-            }
-            else if (strcmp(cmd_buf, "liveliness") == 0 || strncmp(cmd_buf, "liveliness ", 11) == 0) {
-                // QA: `liveliness [1-5]` (until the app sends its own).
-                if (cmd_buf[10] == ' ') liveliness_set(atoi(cmd_buf + 11));
-                Serial.printf("{\"liveliness\":%d}\n", liveliness_get());
-            }
-            else if (strcmp(cmd_buf, "attention_anim") == 0 || strncmp(cmd_buf, "attention_anim ", 15) == 0) {
-                // QA: `attention_anim [seconds]` (0 = off; until the app sends its own).
-                if (cmd_buf[14] == ' ') attn_anim_set(atoi(cmd_buf + 15));
-                Serial.printf("{\"attention_anim\":%d}\n", attn_anim_get());
             }
             else if (strcmp(cmd_buf, "buttons") == 0) {
                 // QA: what the primary, secondary and PWR buttons do (`k1`..`k3`).
@@ -250,49 +406,6 @@ static void check_serial_cmd() {
                               (long)button_action_get(BTN_SLOT_PRIMARY),
                               (long)button_action_get(BTN_SLOT_SECONDARY),
                               (long)button_action_get(BTN_SLOT_PWR));
-            }
-            else if (strcmp(cmd_buf, "pace_marker") == 0 || strncmp(cmd_buf, "pace_marker ", 12) == 0) {
-                // QA: `pace_marker [0|1]` (until the app sends its own).
-                if (cmd_buf[11] == ' ') pace_marker_set(atoi(cmd_buf + 12) != 0);
-                Serial.printf("{\"pace_marker\":%s}\n", pace_marker_get() ? "true" : "false");
-            }
-            else if (strcmp(cmd_buf, "reset_time") == 0 || strncmp(cmd_buf, "reset_time ", 11) == 0) {
-                // QA: `reset_time [0-2]` (reset_time.h; until the app sends its own).
-                if (cmd_buf[10] == ' ') reset_time_set(reset_time_mode_clamp(atoi(cmd_buf + 11)));
-                Serial.printf("{\"reset_time\":%d}\n", (int)reset_time_get());
-            }
-            else if (strcmp(cmd_buf, "screensaver") == 0 || strncmp(cmd_buf, "screensaver ", 12) == 0) {
-                // QA: `screensaver [minutes]` (0 = never; until the app sends its own).
-                if (cmd_buf[11] == ' ') screensaver_set(atoi(cmd_buf + 12));
-                Serial.printf("{\"screensaver\":%d}\n", screensaver_get());
-            }
-            else if (strcmp(cmd_buf, "tap_face") == 0 || strncmp(cmd_buf, "tap_face ", 9) == 0) {
-                // QA: `tap_face [0|1]` (until the app sends its own).
-                if (cmd_buf[8] == ' ') tap_face_set(atoi(cmd_buf + 9) != 0);
-                Serial.printf("{\"tap_face\":%s}\n", tap_face_get() ? "true" : "false");
-            }
-            else if (strcmp(cmd_buf, "display_sleep") == 0 || strncmp(cmd_buf, "display_sleep ", 14) == 0) {
-                // QA: `display_sleep [0-2]` (display_sleep.h; until the app sends its own).
-                if (cmd_buf[13] == ' ') display_sleep_set(display_sleep_mode_clamp(atoi(cmd_buf + 14)));
-                Serial.printf("{\"display_sleep\":%d,\"quiet\":%s}\n", (int)display_sleep_get(),
-                              idle_in_quiet_hours() ? "true" : "false");
-            }
-            else if (strncmp(cmd_buf, "quiet_hours ", 12) == 0) {
-                // QA: `quiet_hours <begin> <end>`, the minutes until they next
-                // begin and end (`qs`/`qe`; until the app sends its own).
-                int begins = 0, ends = 0;
-                sscanf(cmd_buf + 12, "%d %d", &begins, &ends);
-                idle_set_quiet_hours(quiet_hours_clamp(begins, ends));
-                Serial.printf("{\"quiet\":%s}\n", idle_in_quiet_hours() ? "true" : "false");
-            }
-            else if (strcmp(cmd_buf, "theme") == 0 || strncmp(cmd_buf, "theme ", 6) == 0) {
-                // QA: `theme [hex]`, the `th` string (theme_palette.h; until the app sends its own).
-                uint32_t p[TH_COUNT];
-                if (cmd_buf[5] == ' ' && theme_parse_hex(cmd_buf + 6, p)) theme_set(p);
-                char hex[THEME_HEX_LEN + 1];
-                for (int i = 0; i < TH_COUNT; i++) p[i] = theme_hex((ThemeColor)i);
-                theme_format_hex(p, hex);
-                Serial.printf("{\"theme\":\"%s\"}\n", hex);
             }
             else if (strncmp(cmd_buf, "ota_ui ", 7) == 0) {
                 // QA: `ota_ui <0-100>` shows the firmware-update screen at that
@@ -318,7 +431,7 @@ static void check_serial_cmd() {
             cmd_pos = 0;
         } else if (cmd_pos < CMD_BUF_SIZE - 1) {
             cmd_buf[cmd_pos++] = c;
-        }
+        } else cmd_overflow=true;
     }
 }
 
@@ -336,8 +449,24 @@ void setup() {
     // attachInterrupt() accepts the service already being installed.
     gpio_install_isr_service(ARDUINO_ISR_FLAG);
 
+#ifdef ARDUINO_ARCH_ESP32
+    // HWCDC defaults to a 256-byte ISR queue. The parser can consume a
+    // full 500-byte frame only if the driver retains its final newline.
+    // Ordinary allocations (including JSON and transport messages) may
+    // use PSRAM. Explicitly internal and DMA allocations keep priority.
+    if (psramFound()) heap_caps_malloc_extmem_enable(0);
+    Serial.setRxBufferSize(1024);
+    // A full capture is 460800 bytes. Keep the USB endpoint supplied even
+    // when a radio event preempts the writer for a few milliseconds.
+    Serial.setTxBufferSize(2048);
+#endif
     Serial.begin(115200);
-    delay(300);
+    Serial.printf("[%lu ms] USB listening, Wi-Fi start\n",millis());
+    transport_start();
+    memory_begin();
+    weather_tls_setup();
+    wifi_start();
+    memory_stage("wifi");
     Serial.println("{\"ready\":true}");
 
     board_init();
@@ -357,6 +486,7 @@ void setup() {
     const int H = board_caps().height;
 
     lv_init();
+    memory_stage("LVGL");
     lv_tick_set_cb(my_tick);
 
     buf1 = (uint16_t*)heap_caps_malloc(W * BUF_LINES * 2, LV_BUF_CAPS);
@@ -368,6 +498,7 @@ void setup() {
     lv_display_set_buffers(disp, buf1, buf2, W * BUF_LINES * 2,
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_add_event_cb(disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    depth_init();
     perf_attach(disp, LV_DEF_REFR_PERIOD);
 
     lv_indev_t* indev = lv_indev_create();
@@ -375,15 +506,17 @@ void setup() {
     lv_indev_set_read_cb(indev, my_touch_cb);
 
     ota_init();         // before ble_init: the INFO characteristic reports the update slot
+    Serial.printf("[%lu ms] BLE start\n",millis());
     ble_init();
+    memory_stage("BLE");
     input_hal_init();
 
     theme_prefs_load();  // the saved palette, so the meters are built in it
     ui_init();
-    ui_update_ble_status(ble_get_state(), ble_get_device_name(), ble_get_mac_address());
-    ui_update_battery(power_hal_battery_pct(), power_hal_is_charging(), power_hal_is_vbus_in());
+    memory_stage("UI");
     director_init();    // rooms + beats; boots on the meters (home)
     v2_setup();         // board v2: icon memory, the tap hook (board_v2_run.h)
+    memory_stage("v2");
     clawd_prefs_init();  // the saved device settings, before the app says otherwise
 
     Serial.printf("Dashboard ready (%s, %dx%d) %lu ms after boot, waiting for data on BLE...\n",
@@ -454,224 +587,99 @@ static void pair_tick(void) {
     }
 }
 
-// Boards without a PWR button: a 5 s touch hold on the pairing hint clears
-// the bonds (pair_hold.h). Only counts while the hint is what you see.
-static PairHold touch_hold = { PAIR_HOLD_UP, false, 0 };
-
-static void touch_pair_tick(void) {
-    if (board_caps().has_pwr_button) return;
-    // Taps on the hint don't make Clawd peek (the face would cover it).
-    director_set_pairing_touch(ui_pair_hint_visible());
-    const bool enabled = ui_pair_hint_visible() && director_room() == ROOM_METERS && !idle_is_asleep() &&
-                         !ota_ui_visible();   // the update screen covers the hint
-    switch (pair_hold_step(&touch_hold, enabled, touch_down, millis())) {
-    case PAIR_HOLD_HOLDING:
-        Serial.println("Pair: touch hold, keep holding to clear the pairing");
-        ui_set_pair_hint(PAIR_HINT_HOLDING);
-        break;
-    case PAIR_HOLD_CANCEL:
-        Serial.println("Pair: touch hold released early, cancelled");
-        ui_set_pair_hint(PAIR_HINT_NORMAL);
-        break;
-    case PAIR_HOLD_FIRE:
-        clear_pairing("touch hold");
-        break;
-    case PAIR_HOLD_NONE:
-        break;
+// Actions run once on the down edge. A wake, confirmation or modal
+// consumes the press and cannot also select an action behind it.
+static void button_press(ButtonSlot slot) {
+    if (idle_consume_wake_press() || ota_button_press() || ota_ui_visible()) return;
+    if (director_button(slot == BTN_SLOT_PRIMARY)) return;
+    switch (button_action_get(slot)) {
+    case BTN_ACT_BRIGHTNESS: v2_brightness(); break;
+    case BTN_ACT_DESK_CYCLE: v2_desk_cycle(); break;
+    case BTN_ACT_HIDE_OR_NIGHT: v2_hide_or_night(); break;
+    case BTN_ACT_NEXT_ACCOUNT: link_send_json("{\"next\":true}"); break;
     }
-}
-
-// A button's configured action (button_action.h). On press it taps the keys,
-// or keeps them down until release (`hold`), or taps a volume key now and
-// again while held (`repeat`); brightness fires once. Held keys live in
-// `kb_held` per button, so every report carries all of them.
-struct ButtonRun {
-    uint16_t repeat_usage;    // consumer usage being repeated, 0 = none
-    uint32_t next_repeat_ms;
-};
-
-static KeyboardHeld kb_held = {};
-
-static void kb_send(uint8_t extra_mods, uint8_t extra_key) {
-    uint8_t report[8];
-    keyboard_report(&kb_held, extra_mods, extra_key, report);
-    ble_keyboard_report(report);
-}
-
-static void button_run_press(ButtonSlot slot, ButtonRun* r, int32_t action, bool can_hold) {
-    const ButtonBinding b = button_action_decode(action);
-    switch (b.kind) {
-    case BTN_KIND_KEY:
-        // Modifiers first, then the key: some hosts miss a modifier that
-        // arrives in the same report as the key.
-        if (b.modifiers) kb_send(b.modifiers, 0);
-        if (b.hold && can_hold) {
-            kb_held.mods[slot] = b.modifiers;
-            kb_held.keys[slot] = b.key;
-            kb_send(0, 0);
-        } else {
-            kb_send(b.modifiers, b.key);
-            if (b.modifiers) kb_send(b.modifiers, 0);
-            kb_send(0, 0);
-        }
-        break;
-    case BTN_KIND_CONSUMER:
-        ble_consumer_press(b.consumer);
-        ble_consumer_release();
-        if (b.repeat && can_hold) {
-            r->repeat_usage = b.consumer;
-            r->next_repeat_ms = millis() + BTN_REPEAT_DELAY_MS;
-        }
-        break;
-    case BTN_KIND_BRIGHTNESS:
-        v2_brightness();   // the current mode's level (board v2: day or night)
-        break;
-    case BTN_KIND_DESK_CYCLE:
-        v2_desk_cycle();
-        break;
-    case BTN_KIND_HIDE_OR_NIGHT:
-        v2_hide_or_night();
-        break;
-    case BTN_KIND_NEXT_ACCOUNT:
-        // The app picks the account and sends its numbers (and name, `an`).
-        ble_send_next_account();
-        break;
-    default:
-        break;
-    }
-}
-
-static void button_run_tick(ButtonRun* r) {
-    if (!r->repeat_usage || (int32_t)(millis() - r->next_repeat_ms) < 0) return;
-    ble_consumer_press(r->repeat_usage);
-    ble_consumer_release();
-    r->next_repeat_ms = millis() + BTN_REPEAT_INTERVAL_MS;
-}
-
-static void button_run_release(ButtonSlot slot, ButtonRun* r) {
-    if (kb_held.keys[slot]) {
-        // The key first, then its modifiers.
-        kb_held.keys[slot] = 0;
-        if (kb_held.mods[slot]) kb_send(0, 0);
-        kb_held.mods[slot] = 0;
-        kb_send(0, 0);
-    }
-    *r = ButtonRun{};
 }
 
 void loop() {
+    uint32_t lap = micros();
     idle_tick();
     ota_ui_tick();   // before drawing: back over anything raised since (the screensaver face)
+    if (factory_panel && lv_obj_get_child(lv_layer_top(), -1) != factory_panel)
+        lv_obj_move_foreground(factory_panel);
+    perf_phase(P_PRELUDE, lap);
+    const auto scene = factory.open || idle_is_asleep() ? Scene::Blocked : ui_scene();
+    // Seat Clawd before taking a sheet snapshot. A full-size walk or
+    // lurk from Home would otherwise cover the title for the whole slide.
+    if (sheet(scene)) director_block_scene(true);
+    const bool was_moving = depth_moving();
+    const bool sampling = was_moving && board_parallel([] {
+        power_hal_tick();
+        imu_hal_tick();
+    });
+    depth_tick(scene);
+    if (sampling) board_join();
+    lap = micros();
     lv_timer_handler();
-    ui_tick_anim();
+    ui_v2_tick();
+    director_block_scene(factory.open || !ui_v2_home_ready() || ui_scene() != Scene::Home || depth_busy());
+    perf_phase(P_UI, lap);
+    lap = micros();
     ble_tick();
+    wifi_tick();
     ota_tick();
-    power_hal_tick();
-    imu_hal_tick();
-    sound_hal_tick();
+    perf_phase(P_RADIO, lap);
+    lap = micros();
+    // If the first frame ran alongside a snapshot, service the FIFO on
+    // the very next frame. The 128-sample FIFO holds over 280 ms.
+    const bool poll = !sampling && (was_moving || !depth_moving());
+    if (poll) power_hal_tick();
+    perf_phase(P_POWER, lap);
+    lap = micros();
+    if (poll) imu_hal_tick();
+    perf_phase(P_IMU, lap);
+    lap = micros();
+    sound_hal_tick(v2_sound_ok());
     performer_tick();
     mascot_tick();
     director_tick();
-    if (director_take_dismissed()) ble_send_dismiss();
+    if (director_take_dismissed()) link_send_json("{\"dismiss\":true}");
     // Rotation transition (blank + ramp) would fight the idle fade — skip
     // ticks while the panel is dark. A rotation that happens during sleep
     // is detected by the next tick after wake and ramped in then.
     if (!idle_is_asleep()) display_hal_tick();
 
-    // ---- Physical buttons ----
-    //   PRIMARY   → its configured action (`k1`; default HID Space held,
-    //               Claude Code voice-mode PTT)
-    //   SECONDARY → its configured action (`k2`; default HID Shift+Tab; only
-    //               if the board has one)
-    //   PWR       → short press: its configured action (`k3`; default cycle
-    //               brightness; always a tap, as the press registers on
-    //               release); hold ~3s + release: pairing mode
-    // Any press also tells the director you're here (wakes the screensaver).
-    // First press from sleep is consumed as a wake-only event by
-    // idle_consume_wake_press(); the normal action fires from the second
-    // press. Activity bookkeeping happens inside idle_consume_wake_press
-    // so no separate idle_note_activity() call is needed here.
-    {
-        static bool primary_was = false;
-        static bool primary_wake_swallowed = false;
-        static ButtonRun primary_run = {};
-        bool primary_now = input_hal_is_held(INPUT_BTN_PRIMARY);
-        if (primary_now || primary_now != primary_was) last_input_ms = millis();
-        if (primary_now != primary_was) {
-            if (primary_now) {
-                if (idle_consume_wake_press()) primary_wake_swallowed = true;
-                // A firmware update's question takes the press; the rest of
-                // the update screen swallows it (no key, no alert dismissed
-                // behind it).
-                else if (ota_button_press() || ota_ui_visible()) primary_wake_swallowed = true;
-                // No touchscreen: BOOT dismisses an active alert first and is
-                // not a push-to-talk press then.
-                else if (director_button(true)) primary_wake_swallowed = true;
-                else button_run_press(BTN_SLOT_PRIMARY, &primary_run, button_action_get(BTN_SLOT_PRIMARY), true);
-            } else {
-                if (primary_wake_swallowed) primary_wake_swallowed = false;
-                else                        button_run_release(BTN_SLOT_PRIMARY, &primary_run);
-            }
-            primary_was = primary_now;
-        } else if (primary_now) {
-            button_run_tick(&primary_run);
-        }
-
-        if (board_caps().button_count >= 2) {
-            static bool secondary_was = false;
-            static bool secondary_wake_swallowed = false;
-            static ButtonRun secondary_run = {};
-            bool secondary_now = input_hal_is_held(INPUT_BTN_SECONDARY);
-            if (secondary_now || secondary_now != secondary_was) last_input_ms = millis();
-            if (secondary_now != secondary_was) {
-                if (secondary_now) {
-                    if (idle_consume_wake_press()) secondary_wake_swallowed = true;
-                    else if (ota_button_press() || ota_ui_visible()) secondary_wake_swallowed = true;
-                    else {
-                        button_run_press(BTN_SLOT_SECONDARY, &secondary_run, button_action_get(BTN_SLOT_SECONDARY), true);
-                        director_button(false);
-                    }
-                } else {
-                    if (secondary_wake_swallowed) secondary_wake_swallowed = false;
-                    else                          button_run_release(BTN_SLOT_SECONDARY, &secondary_run);
-                }
-                secondary_was = secondary_now;
-            } else if (secondary_now) {
-                button_run_tick(&secondary_run);
-            }
-        }
-
-        if (power_hal_pwr_pressed()) {
-            last_input_ms = millis();
-            if (!idle_consume_wake_press() && !ota_button_press() && !ota_ui_visible()) {
-                // Counts as you being here. On a touchless board whose only
-                // button this is, it dismisses an active alert first; else it
-                // runs its action, once (the press registers on release).
-                // A board without a PWR button may still report a press (the
-                // T4-S3 makes one from a long BOOT hold): that stays brightness,
-                // as the app offers no PWR field there.
-                if (!director_button(board_caps().button_count == 0)) {
-                    ButtonRun pwr_run = {};
-                    const int32_t action = board_caps().has_pwr_button ? button_action_get(BTN_SLOT_PWR)
-                                                                       : (int32_t)BTN_ACT_BRIGHTNESS;
-                    button_run_press(BTN_SLOT_PWR, &pwr_run, action, false);
-                }
-            }
-        }
-
-        pair_tick();
-        touch_pair_tick();
+    bool left = input_hal_is_held(INPUT_BTN_PRIMARY);
+    bool right = input_hal_is_held(INPUT_BTN_SECONDARY);
+    const bool installing = ota_active() || ota_ui_visible();
+    if (factory.chord(millis(),left,right,installing,factory_down)) show_factory();
+    bool consume_buttons = factory.open || factory.fired || (left && right);
+    if (factory.open) {
+        idle_note_activity();
+        const auto action=factory.tick(millis(),factory_down,power_hal_pwr_pressed() || installing);
+        if (action!=FactoryGate::None) finish_factory(action==FactoryGate::Erase,false);
     }
 
-    ble_state_t bs = ble_get_state();
+    // Remember physical edges even during the two-button reset gesture.
+    // Releasing one of two held buttons must not trigger the other one.
+    static bool was_left, was_right;
+    if (left || right || was_left || was_right) last_input_ms = millis();
+    if (!consume_buttons) {
+        if (left && !was_left) button_press(BTN_SLOT_PRIMARY);
+        if (right && !was_right) button_press(BTN_SLOT_SECONDARY);
+        if (power_hal_pwr_pressed()) {
+            last_input_ms = millis();
+            button_press(BTN_SLOT_PWR);
+        }
+        pair_tick();
+    }
+    was_left = left;
+    was_right = right;
+
+    ble_state_t bs = link_state();
+    ui_v2_transport(active_link());
     if (bs != last_ble_state) {
         last_ble_state = bs;
         idle_set_computer_linked(bs == BLE_STATE_CONNECTED);
-        ui_update_ble_status(bs, ble_get_device_name(), ble_get_mac_address());
-        if (bs != BLE_STATE_CONNECTED) {   // the list was this link's: back to the usage cards
-            account_list_clear();
-            v2_list_changed();
-        }
         v2_link(bs == BLE_STATE_CONNECTED);
     }
     // Taps on the casing (the IMU's tap detector): the Desk Status picker.
@@ -683,32 +691,43 @@ void loop() {
         if (sound_hal_busy()) chime_heard_ms = now;
         const uint8_t taps = imu_hal_take_taps();
         const bool vetoed = touch_down || now - last_input_ms < TAP_VETO_MS ||
-                            now - chime_heard_ms < TAP_VETO_MS || ota_ui_visible();
-        if (taps && vetoed) Serial.printf("[tap] %u ignored (touch, button or chime)\n", taps);
-        else for (uint8_t i = 0; i < taps; i++) v2_tap();
+                            now - chime_heard_ms < TAP_VETO_MS || ota_ui_visible() || factory.open;
+        if (taps && (vetoed || !ui_v2_desk_ready())) Serial.printf("[tap] %u ignored (touch, button or chime)\n", taps);
+        else if (v2_knocks_enabled()) for (uint8_t i = 0; i < taps; i++) v2_tap();
     }
     // No list for MA_TTL_MS (the official app never sends one), no chats for
     // 90 s: the screens step back on their own (board_v2_run).
     v2_tick();
 
-    static int  last_pct      = -2;
-    static bool last_charging = false;
-    static bool last_vbus     = false;
-    int  pct      = power_hal_battery_pct();
-    bool charging = power_hal_is_charging();
-    bool vbus     = power_hal_is_vbus_in();
-    if (pct != last_pct || charging != last_charging || vbus != last_vbus) {
-        if (pct != last_pct) ble_set_battery_level(pct);
-        last_pct = pct;
-        last_charging = charging;
-        last_vbus = vbus;
-        ui_update_battery(pct, charging, vbus);
-    }
+    static int last_pct=-2;
+    const int pct=power_hal_battery_pct();
+    if (last_pct!=pct){ble_set_battery_level(pct);last_pct=pct;}
 
+    // Report the gauge over whichever link is actually carrying usage.
+    static uint32_t power_at = 0;
+    static int power_link = 0;
+    const int route = active_link();
+    static int64_t last_weather = 0;
+    if (route && (route != power_link || last_weather != weather_status() || uint32_t(millis() - power_at) >= 30000)) {
+        last_weather = weather_status();
+        char status[96], wx[40] = "";
+        const auto& forecast = weather_reading();
+        if (weather_settings().enabled && weather_age(forecast, weather_now()) >= 0)
+            snprintf(wx, sizeof(wx), ",\"wx\":[%d,%u]", forecast.now, unsigned(forecast.code));
+        snprintf(status, sizeof(status), "{\"battery\":%d,\"vbus\":%s,\"wx_at\":%lld%s}", pct,
+                 power_hal_is_vbus_in() ? "true" : "false", (long long)last_weather, wx);
+        link_send_json(status);
+        power_at = millis();
+    }
+    power_link = route;
     check_serial_cmd();
 
-    if (ble_has_data()) {
-        const char* json = ble_get_data();
+    const bool usb = serial_frame[0]!=0;
+    const char* lan = usb ? nullptr : wifi_take();
+    if (usb || lan || ble_has_data()) {
+        const int source=usb?3:lan?2:1;
+        const char* json = usb ? serial_frame : lan ? lan : ble_get_data();
+        auto reply=[source](const char* text){transport_reply(source,text);};
         AccountList list;
         // Board v2's writes (chats, Desk Status, icons, night, brightness) are
         // writes of their own, routed by their top-level key.
@@ -717,27 +736,61 @@ void loop() {
         // usage payload: it must not reach parse_json, which would read it
         // as "no data". A panel without room for the cards takes it and
         // keeps the usage cards.
-        if (v2_kind != W_NONE && v2_kind != W_LIST) {
+        if (v2_kind == W_FACTORY) {
+            JsonDocument request;
+            const bool ok = !usb && (lan || ble_provision_allowed()) && !deserializeJson(request,json) &&
+                FactoryGate::matches(ble_get_mac_address(),request["factory"].as<const char*>()) &&
+                factory.ask(millis(),ota_active() || ota_ui_visible(),factory_down);
+            if (ok) show_factory();
+            const char* reply=ok ? "{\"aux\":true}" : "{\"err\":true}";
+            if (usb) cable_poll(false); else if (lan) wifi_send(reply); else ble_send_json(reply);
+        } else if (v2_kind == W_WIFI) {
+            if (usb) cable_poll(wifi_provision(json, true));
+            else if (lan || !ble_provision_allowed() || !wifi_provision(json)) {
+                if (lan)
+                    wifi_send("{\"err\":true}");
+                else
+                    ble_send_json("{\"wifi\":{\"ok\":false,\"err\":\"setup\"}}");
+            }
+        } else if (!strcmp(json, "{\"beat\":1}")) {
+            if (lan) {
+                char beat[501];
+                const int prefix = snprintf(beat, sizeof(beat), "{\"beat\":1,\"rssi\":%d,\"ver\":\"%s\","
+                         "\"ms\":%lu,\"reset\":%d,\"vbus\":%s,", wifi_strength(), CLAWD_VERSION,
+                         (unsigned long)millis(), boot_reason(), power_hal_is_vbus_in() ? "true" : "false");
+                if (prefix > 0 && size_t(prefix) < sizeof(beat)-2) {
+                    memory_fields(beat+prefix,sizeof(beat)-prefix-1);
+                    strlcat(beat,"}",sizeof(beat));
+                }
+                wifi_send(beat);
+            } else if (!usb) ble_send_json("{\"beat\":1}");
+            else cable_poll(true);
+            if (source==active_link()) v2_received();
+        } else if (v2_kind != W_NONE && v2_kind != W_LIST) {
             // Only from the link that's up, like the list.
             bool ok = true;
-            if (ble_get_state() == BLE_STATE_CONNECTED) ok = v2_on_write(v2_kind, json);
-            if (ok) ble_send_ack_aux();
-            else    ble_send_nack();
+            if (usb || link_state() == BLE_STATE_CONNECTED) ok = v2_on_write(v2_kind, json);
+            if (ok && (usb || link_state() == BLE_STATE_CONNECTED)) v2_received();
+            if (ok)
+                reply("{\"aux\":true}");
+            else
+                reply("{\"err\":true}");
         } else if (account_list_parse(json, &list)) {
             // Only from the link that's up: a list that arrived just before
             // a disconnect belonged to the computer that left.
-            if (ble_get_state() == BLE_STATE_CONNECTED) {
+            if (usb || link_state() == BLE_STATE_CONNECTED) {
+                v2_received();
                 account_list_set(&list, millis());
                 v2_list_changed();
             }
-            ble_send_ack_aux();
+            reply("{\"aux\":true}");
         } else if (parse_json(json, &usage)) {
+            v2_received();
             // Fast + slow clock bookkeeping: rate sample (replays skipped),
             // hook activity lift, event dedupe. See signals.h.
             const SignalsUpdate sig = signals_ingest(&usage);
             // The account on the device; another one (a button, the app's
             // choice, its most recent account changing) is named for a moment.
-            ui_set_account(usage.account, usage.account_auto, sig.account_switched);
             const bool session_reset = sig.session_reset;
             const int g_before = sig.group_before;
             const int g_after  = sig.group_after;
@@ -757,23 +810,32 @@ void loop() {
             // app's opt-in `c` (reset_chime); the `chime` serial cmd ignores it.
             if (session_reset && usage.chime && v2_sound_ok()) {
                 Serial.println("session reset detected — chime");
-                sound_hal_chime();
+                v2_chime(1);
             }
             // Claude Code hook fired on the host: the same ding. Not gated on
             // `c`: the app only sets `b` when its alert chime is on.
             if (usage.beep && v2_sound_ok()) {
                 Serial.println("attention — chime");
-                sound_hal_chime();
+                v2_chime(4);
             }
             if (usage.pace_marker >= 0) pace_marker_set(usage.pace_marker != 0);
             if (usage.reset_time >= 0)  reset_time_set((ResetTimeMode)usage.reset_time);
             if (usage.screensaver >= 0) screensaver_set(usage.screensaver);
-            if (usage.tap_face >= 0)    tap_face_set(usage.tap_face != 0);
+            if (usage.tap_face >= 0 && (usage.tap_face != 0) != tap_face_get()) {
+                tap_face_set(usage.tap_face != 0);
+                ui_v2_toggle(ToggleIcon::Face, "Big face", usage.tap_face != 0);
+            }
+            const bool remapped =
+                (usage.btn_primary >= 0 && usage.btn_primary != button_action_get(BTN_SLOT_PRIMARY)) ||
+                (usage.btn_secondary >= 0 && usage.btn_secondary != button_action_get(BTN_SLOT_SECONDARY)) ||
+                (usage.btn_pwr >= 0 && usage.btn_pwr != button_action_get(BTN_SLOT_PWR));
+            if (remapped && ui_v2_showing()) ui_v2_toast("Buttons saved", nullptr);
             if (usage.btn_primary >= 0)   button_action_set(BTN_SLOT_PRIMARY, usage.btn_primary);
             if (usage.btn_secondary >= 0) button_action_set(BTN_SLOT_SECONDARY, usage.btn_secondary);
             if (usage.btn_pwr >= 0)       button_action_set(BTN_SLOT_PWR, usage.btn_pwr);
             if (usage.has_theme) theme_set(usage.theme);
             if (usage.has_fable_color) fable_color_set(usage.fable_color);
+            v2_usage(usage);
             ui_update(&usage);
             ota_on_payload();   // a freshly updated image can be kept (ota.h)
             // A prompt (or you're back after a gap): you're at the computer,
@@ -788,30 +850,19 @@ void loop() {
             if (usage.alert_msg[0]) {
                 Serial.println("attention — mascot");
                 idle_note_activity();
-                // Board v2's screens carry the question as a chat card: Clawd
-                // waves from his seat instead of walking on over the cards.
-                if (ui_v2_showing() || ui_v2_night_on()) {
-                    if (!ui_v2_night_on() && mascot_free()) mascot_act("waving", 3);
-                    // No chat card for it (Orca off, down, or another
-                    // session): the question shows as a banner.
-                    if (!ui_v2_chats_visible() && !ui_v2_night_on()) ui_v2_alert(usage.alert_msg);
-                } else {
-                    director_alert(usage.alert_msg);
-                }
+                ui_v2_question(usage.alert_msg);
             }
-            if (usage.alert_clear) {
-                director_alert_clear();
-                ui_v2_alert(nullptr);
-            }
+            if (usage.alert_clear) ui_v2_question(nullptr);
             if (g_after != g_before)
                 Serial.printf("usage rate: group %d -> %d (s=%.2f%%)\n",
                     g_before, g_after, usage.session_pct);
-            ble_send_ack();
+            reply("{\"ack\":true}");
         } else {
-            ble_send_nack();
+            reply("{\"err\":true}");
         }
     }
 
+    serial_frame[0]=0;
     // The mood group also moves without a payload: the 15-min window decays
     // to Idle on its own and a hook activity lift expires. Nothing needs to
     // react (the corner and the performer read the group when they pick), but log
@@ -828,5 +879,6 @@ void loop() {
         }
     }
 
-    delay(board_loop_ms(board_caps()));
+    perf_phase(P_EVENTS, lap);
+    delay(depth_busy() ? 1 : board_loop_ms(board_caps()));
 }

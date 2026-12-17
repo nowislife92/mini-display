@@ -1,0 +1,130 @@
+<!doctype html>
+<html data-theme="dark"><head><meta charset="utf-8"><title>Mini Display · settings, reorganized</title>
+<style>
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+[data-theme=dark]{--desk:#0b0b0c;--side:#151516;--page:#1b1b1d;--card:#222225;--card2:#28282b;--line:#2f2f33;--line2:#3a3a3f;--text:#f3f3f4;--dim:#a1a1a7;--mute:#76767c;--ctl:#2c2c30;--ctlon:#f3f3f4;--ctlonink:#111;--track:#333338;--fill:#ececee;--warn:#e9a84c;--bad:#ef7766;--ok:#8fc26f;--accent:#d97757}
+[data-theme=light]{--desk:#e7e7ea;--side:#f1f1f3;--page:#fbfbfc;--card:#fff;--card2:#f6f6f7;--line:#e6e6e9;--line2:#d9d9de;--text:#141416;--dim:#5f5f66;--mute:#8a8a90;--ctl:#ececef;--ctlon:#141416;--ctlonink:#fff;--track:#e5e5e9;--fill:#141416;--warn:#a5650e;--bad:#c23c2c;--ok:#3f7a25;--accent:#c8603f}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--desk);color:var(--text);font:14px/1.4 var(--font);-webkit-font-smoothing:antialiased}
+body{padding:26px 40px 60px}
+.top h1{font-size:20px;font-weight:680}.top p{color:var(--dim);font-size:13px;max-width:1020px;margin-top:4px;line-height:1.5}
+.tabs{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:3px;gap:2px;margin-top:12px}
+.tabs button{border:0;background:none;color:var(--dim);font:500 13px var(--font);padding:6px 12px;border-radius:7px;cursor:pointer}.tabs button.on{background:var(--ctlon);color:var(--ctlonink)}
+.wrap{display:flex;gap:28px;align-items:flex-start;margin-top:16px}
+.win{width:1020px;height:740px;border-radius:12px;overflow:hidden;display:flex;background:var(--page);box-shadow:0 0 0 1px var(--line2),0 24px 60px rgba(0,0,0,.35);flex:none}
+.side{width:212px;background:var(--side);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;flex:none}
+.lights{display:flex;gap:8px;margin:2px 6px 18px}.lights i{width:12px;height:12px;border-radius:50%;background:var(--line2)}
+.brand{display:flex;align-items:center;gap:9px;padding:0 8px 12px;font-weight:650;font-size:14px}
+.sec{font-size:11px;font-weight:650;color:var(--mute);padding:14px 10px 5px;display:flex;align-items:center;gap:6px}
+.sec .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.sec .st{font-weight:500;color:var(--mute);margin-left:auto}
+.nav a{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:7px;color:var(--dim);font-size:13.5px;cursor:pointer}
+.nav a:hover{background:var(--card2)}.nav a.on{background:var(--card2);color:var(--text);font-weight:550}
+.nav svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.main{flex:1;overflow:auto;padding:26px 36px 40px}
+.h{font-size:22px;font-weight:680;letter-spacing:-.015em}.sub{color:var(--dim);font-size:13px;margin-top:3px}
+h3{font-size:13px;font-weight:650;color:var(--dim);margin:24px 0 9px 2px}
+.group{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.r{display:flex;align-items:center;gap:16px;padding:0 16px;min-height:52px;border-top:1px solid var(--line)}
+.r:first-child{border-top:0}.r .l{flex:1;min-width:0;padding:9px 0}.r .t{font-size:13.5px;font-weight:550}.r .d{font-size:12.5px;color:var(--dim);margin-top:2px}
+.r .c{flex:none;display:flex;align-items:center;gap:8px}
+.seg{display:inline-flex;background:var(--ctl);border-radius:8px;padding:2px;height:28px}
+.seg span{min-width:72px;padding:0 10px;display:flex;align-items:center;justify-content:center;border-radius:6px;font-size:12.5px;color:var(--dim);white-space:nowrap}
+.seg span.on{background:var(--ctlon);color:var(--ctlonink);font-weight:600}
+.sel{height:28px;width:168px;border-radius:8px;background:var(--ctl);display:flex;align-items:center;justify-content:space-between;padding:0 10px;font-size:12.5px}
+.sel.s{width:110px}
+.btn{height:28px;padding:0 13px;border-radius:8px;background:var(--ctl);color:var(--text);font:550 12.5px var(--font);border:0;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.q{background:none;color:var(--dim)}.btn.danger{color:var(--bad)}
+.tog{width:38px;height:22px;border-radius:11px;background:var(--line2);position:relative;flex:none;cursor:pointer}
+.tog::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .15s}
+.tog.on{background:var(--ok)}.tog.on::after{left:18px}
+.chip{height:20px;padding:0 8px;border-radius:10px;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;background:var(--ctl);color:var(--dim)}
+.chip.ok{color:var(--ok)}
+.slider{display:flex;gap:3px;align-items:center}.slider i{width:14px;height:8px;border-radius:2px;background:var(--track)}.slider i.on{background:var(--fill)}.slider b{font-weight:600;font-size:12.5px;width:22px;text-align:right;color:var(--dim)}
+.field{height:28px;width:168px;border-radius:7px;background:var(--ctl);border:1px solid var(--line2);font-size:12.5px;display:flex;align-items:center;padding:0 10px;color:var(--mute)}
+.matrix{width:100%;border-collapse:collapse}
+.matrix th{font-size:11.5px;font-weight:600;color:var(--mute);text-align:center;padding:10px 8px;border-bottom:1px solid var(--line)}
+.matrix th:first-child{text-align:left;padding-left:16px}
+.matrix td{padding:9px 8px;border-top:1px solid var(--line);text-align:center;vertical-align:middle}
+.matrix tr:first-child td{border-top:0}
+.matrix td:first-child{text-align:left;padding-left:16px}.matrix td .t{font-size:13.5px;font-weight:550}.matrix td .d{font-size:12px;color:var(--dim);margin-top:2px}
+.matrix .tog{display:inline-block}
+.snd{display:inline-flex;align-items:center;gap:6px}
+.play{width:24px;height:24px;border-radius:6px;background:var(--ctl);display:inline-flex;align-items:center;justify-content:center;color:var(--dim);font-size:10px}
+.prev{display:flex;gap:18px;align-items:center;padding:16px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.board{width:170px;height:170px;border-radius:16px;background:#000;box-shadow:0 0 0 6px #e9e9e6;flex:none;position:relative;overflow:hidden;font-family:-apple-system,system-ui;color:#EEECE7}
+.light .board{background:#f5f4f0;color:#1a1a1a}
+.note{width:330px;flex:none;color:var(--dim);font-size:13px;line-height:1.55}
+.note h4{color:var(--text);font-size:14px;margin:0 0 6px}.note ul{margin:4px 0 14px 18px}.note b{color:var(--text)}
+.link{color:var(--accent);font-size:12.5px;cursor:pointer}
+.acc{display:flex;align-items:center;gap:10px}
+.mk{width:22px;height:22px;border-radius:6px;background:var(--ctl);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--dim);font-weight:650}
+</style></head><body>
+<div class="top"><h1>Settings, reorganized</h1>
+<p>One sidebar, three groups (<b>Board</b>, <b>Alerts</b>, <b>Mac</b>), and every setting in exactly one place. No page scrolls past two screens, and everything about warnings and sounds, which used to be split between Board, Settings and each account, now lives together. Click around; the note on the right lists what moved.</p>
+<div class="tabs" id="th"><button class="on" data-t="dark">Dark</button><button data-t="light">Light</button></div></div>
+<div class="wrap"><div class="win"><div class="side"><div class="lights"><i></i><i></i><i></i></div>
+<div class="brand"><svg width="20" height="20" viewBox="14 14 72 72"><rect x="28" y="28" width="44" height="44" rx="11" fill="none" stroke="currentColor" stroke-width="8"/><circle cx="69" cy="31" r="15" fill="var(--side)"/><circle cx="69" cy="31" r="9" fill="currentColor"/></svg>Mini Display</div>
+<div class="nav" id="nav"></div></div><div class="main" id="main"></div></div>
+<div class="note" id="note"></div></div>
+<script>
+const ic={usage:'<path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/>',accounts:'<circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21 20a6 6 0 0 0-4-5.7"/>',
+board:'<rect x="6" y="3" width="12" height="18" rx="2.5"/><path d="M10 17h4"/>',display:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/>',
+clawd:'<rect x="5" y="7" width="14" height="9" rx="1"/><path d="M8 16v3M11 16v3M13 16v3M16 16v3M3 10h2M19 10h2"/>',bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
+menubar:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/>',desk:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/>',gear:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>'};
+const NAV=[['usage','Usage'],['accounts','Accounts'],{sec:'Board',st:'On Wi-Fi'},['board','Board'],['display','Display'],['clawd','Clawd & buttons'],{sec:'Alerts'},['bell','Notifications'],{sec:'Mac'},['menubar','Menu bar'],['desk','Desk & Orca'],['gear','General']];
+let P='board';
+const row=(t,d,c)=>`<div class="r"><div class="l"><div class="t">${t}</div>${d?`<div class="d">${d}</div>`:''}</div><div class="c">${c}</div></div>`;
+const seg=(a,on=0)=>`<div class="seg">${a.map((x,i)=>`<span class="${i==on?'on':''}">${x}</span>`).join('')}</div>`;
+const tog=(on=1)=>`<div class="tog ${on?'on':''}" onclick="this.classList.toggle('on')"></div>`;
+const sel=(v,s)=>`<div class="sel ${s?'s':''}">${v}<span style="color:var(--mute)">⌄</span></div>`;
+const sl=(n)=>`<div class="slider">${[...Array(10)].map((_,i)=>`<i class="${i<n?'on':''}"></i>`).join('')}<b>${n}</b></div>`;
+const grp=(h,rows)=>`<h3>${h}</h3><div class="group">${rows.join('')}</div>`;
+const PAGES={
+usage:{h:'Usage',sub:'Your accounts at a glance. No settings here.',body:()=>`<div class="group" style="padding:26px;color:var(--dim)">Unchanged from the approved Usage page: waiting chats, the accounts in use, other accounts and spend.</div>`,
+ note:'<h4>Usage</h4>Only information and the live Desk Status switch. Nothing to configure lives here.'},
+accounts:{h:'Accounts',sub:'Who Mini Display reads, and which Claude account counts as in use',body:()=>grp('Your accounts',[
+ ['Personal','Claude · Max','In use'],['Side project','Claude · Max',''],['Client','Claude · Max',''],['Codex','ChatGPT Pro','In use']].map(([n,p,u])=>`<div class="r"><div class="l acc"><div class="mk">${n[0]}</div><div><div class="t">${n} ${u?`<span class="chip">${u}</span>`:''}</div><div class="d">${p}</div></div></div><div class="c"><span class="chip ok">Live updates on</span><span style="color:var(--mute)">›</span></div></div>`).concat([row('Add account…','Claude or Codex, with a guided folder picker','<button class="btn">Add account…</button>')]))+
+ grp('Which Claude account is "in use"',[row('Choose','Codex is always in use when it has a reading',seg(['Same as Orca','Most recent'],0))])+
+ grp('Account detail (one account, opened from the list)',[row('Name','Shown in the app and the menu panel','<div class="field" style="color:var(--text)">Personal</div>'),row('Name on the board','Up to 12 letters','<div class="field" style="color:var(--text);width:110px">Personal</div>'),row('Live updates','Prompts and replies reach the board the moment they happen','<span class="chip ok">On</span><button class="btn">Review…</button>'),row('Warnings for this account','Set in Notifications & sounds','<span class="link">Open →</span>'),row('Menu bar item','Set in Menu bar','<span class="link">Open →</span>'),row('Folder','~/.claude','<button class="btn q">Show in Finder</button><button class="btn danger">Remove…</button>')]),
+ note:'<h4>Accounts</h4><ul><li>The list, plus "Add account".</li><li>"Which Claude account is in use" moves here from Settings (it was split before).</li><li>Detail keeps only things that belong to one account: names, live updates, folder, remove.</li><li>Warnings and the menu bar item are shown as links to their one home.</li></ul>'},
+board:{h:'Board',sub:'AMOLED 2.16 · mini-2.9.2 · Sending usage over Wi-Fi',body:()=>`<div class="prev"><div class="board"><div style="position:absolute;left:12px;top:8px;font-size:17px">6:52<span style="font-size:8px;opacity:.6"> PM</span></div><div style="position:absolute;right:12px;top:12px;font-size:9px;display:flex;gap:4px;align-items:center"><i style="width:6px;height:6px;border-radius:3px;background:#E0A458"></i>Phone</div><div style="position:absolute;left:12px;top:40px;font-size:9px;opacity:.8">Personal</div><div style="position:absolute;left:12px;top:52px;font-size:20px;color:#E0A458">98%</div><div style="position:absolute;left:92px;top:40px;font-size:9px;opacity:.8">Codex</div><div style="position:absolute;left:92px;top:52px;font-size:20px">23%</div></div><div><div class="t" style="font-weight:650;font-size:15px">Mini Display</div><div class="d" style="color:var(--dim);font-size:12.5px;margin-top:3px">Waveshare AMOLED 2.16 · software mini-2.9.2, matches this app<br>Battery 4.2 V, charging</div><div style="margin-top:10px;display:flex;gap:8px"><span class="chip ok">● Wi-Fi in use</span><span class="chip">USB ready</span><span class="chip">Bluetooth ready</span></div></div></div>`+
+ grp('Connection',[row('Wi-Fi <span class="chip" style="background:var(--ctlon);color:var(--ctlonink)">In use</span>','Home network · strong signal','<button class="btn">Change network…</button><span class="chip ok">Connected</span>'),row('USB cable','Plugged into this Mac','<span class="chip ok">Connected</span>'),row('Bluetooth','Paired with this Mac','<span class="chip ok">Connected</span>')])+
+ grp('Board software',[row('Version','mini-2.9.2, the same as this app’s built-in copy','<button class="btn">Reinstall…</button>'),row('Forget this board','Unpair it from this Mac so it can pair elsewhere','<button class="btn">Forget…</button>'),row('Reset to factory settings','Erases Wi-Fi, pairing and every setting on the board. The installed software stays.','<button class="btn danger">Reset…</button>')]),
+ note:'<h4>Board</h4><ul><li><b>New:</b> a live preview of the board and its status at the top.</li><li>Connection (three links) and Board software, which were at the top and bottom of one very long page.</li><li>Everything about how the board <i>looks</i> moved to Display; Clawd, buttons and knocks to their own page; sounds to Notifications & sounds.</li></ul>'},
+display:{h:'Display',sub:'How the board looks, its brightness, weather and the night clock',body:()=>
+ grp('Look',[row('Appearance','',seg(['Dark','Light'])),row('Big number','What the % on each tile means',seg(['% used','% left'])),row('Clock','',seg(['12-hour','24-hour']))])+
+ grp('Brightness',[row('Adjust','The board has no light sensor, so it follows your Mac’s screen or the time of day',seg(['Follow my Mac','Sunrise and sunset','Manual'])),row('Day','',sl(9)),row('Night','',sl(6))])+
+ grp('Weather',[row('Show weather','In the header, on the night clock and when your Mac is away',tog(1)),row('Location','Rounded to about 1 km, sent only to the weather service',seg(['This Mac','A city'])),row('Units','',seg(['°F','°C']))])+
+ grp('Night and when your Mac is away',[row('Night clock','A big clock through the night',seg(['At night','Off'])),row('When your Mac is away','Asleep, off or out of reach',seg(['Show the time','Screen off']))]),
+ note:'<h4>Display</h4><ul><li>Collects everything visual from the old long Board page: look, brightness, the new weather, and night/away.</li><li>"Big number" sits with the look, not under connection.</li><li>The board’s light and dark mode stay separate from the Mac’s (General).</li></ul>'},
+clawd:{h:'Clawd & buttons',sub:'Clawd’s energy and the board’s buttons and knocks',body:()=>
+ grp('Clawd',[row('Energy','How much Clawd moves about when nothing is happening',sel('Lively')),row('Face on tap','A tap on Clawd shows his big face',tog(1))])+
+ grp('Buttons',[row('Left button','',sel('Next account')),row('Right button','',sel('Desk Status')),row('Power button, short press','',sel('Brightness'))])+
+ grp('Knocks',[row('Knock to switch accounts','Tap the case twice to show the next account',tog(1)),row('Sensitivity','',seg(['Gentle','Normal','Firm'],1))]),
+ note:'<h4>Clawd & buttons</h4><ul><li>Everything you <i>do</i> to the board, in one place.</li><li>The three button menus are the same width.</li><li>Knocks get a sensitivity (new), so taps don’t need slamming.</li></ul>'},
+bell:{h:'Notifications & sounds',sub:'What tells you, where, and how it sounds',body:()=>`<h3>Events</h3><div class="group"><table class="matrix"><tr><th>Event</th><th>On this Mac</th><th>On the board</th><th>Sound</th></tr>
+ ${[['Running out','At 80% and 95% used, or when on pace to run out',1,1,'Fall'],['Limit reached','An account has used everything',1,1,'Fall'],['An account is back','A used-up account resets',1,1,'Rise'],['A chat is waiting','A chat in Orca needs you',1,1,'Strike'],['An agent asks a question','A permission or a choice',1,1,'Double tap'],['Weather heads-up','Rain in 30 minutes, or freezing tonight',0,1,'None']].map(([t,d,m,b,s])=>`<tr><td><div class="t">${t}</div><div class="d">${d}</div></td><td>${tog(m)}</td><td>${tog(b)}</td><td><span class="snd">${sel(s,1)}<span class="play">▶</span></span></td></tr>`).join('')}</table></div>`+
+ grp('Which accounts warn',['Personal','Side project','Client','Codex'].map(n=>row(n,'',tog(1))))+
+ grp('Sounds',[row('Play sounds on','',seg(['The board','This Mac','Both'])),row('Quiet hours','No sounds from 11:00 PM to 7:00 AM',`${tog(1)}<div class="field" style="width:84px;color:var(--text)">11:00 PM</div><div class="field" style="width:84px;color:var(--text)">7:00 AM</div>`),row('Try it','Sends a test to the board and this Mac','<button class="btn">Send a test</button>')]),
+ note:'<h4>Notifications & sounds</h4><ul><li><b>One table</b> replaces four places: Settings → Notifications, the old "Alert types" block, Board → Sounds and "Sounds on this Mac".</li><li>Each event says where it shows and which sound it plays, with ▶ to hear it.</li><li>"Which accounts warn" moves here from each account’s page.</li><li>Quiet hours cover both the board and the Mac.</li></ul>'},
+menubar:{h:'Menu bar',sub:'The items at the top of your screen',body:()=>`<div class="group" style="padding:14px 16px"><div style="height:30px;border-radius:7px;background:var(--ctl);display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 12px;font-size:12.5px;font-variant-numeric:tabular-nums">✳ 98% &nbsp; ⊛ 23% &nbsp; Tue 6:52 PM</div></div>`+
+ grp('Items',[row('The accounts in use','One item for Claude and one for Codex',tog(1)),row('Personal','Extra item · label',`<div class="field" style="width:60px;color:var(--text)">P</div>${tog(0)}`),row('Side project','Extra item · label',`<div class="field" style="width:60px;color:var(--text)">N1</div>${tog(0)}`),row('Client','Extra item · label',`<div class="field" style="width:60px;color:var(--text)">N2</div>${tog(0)}`)])+
+ grp('Number',[row('Show','',seg(['% used','% left']))]),
+ note:'<h4>Menu bar</h4><ul><li>Unchanged in place, but now the only home for menu bar items (account pages link here).</li><li>In-use items read as automatic, so nothing looks switched off while it shows.</li></ul>'},
+desk:{h:'Desk & Orca',sub:'Your desk status and chats from Orca',body:()=>
+ grp('Desk status',[row('Right now','Shown on the board and in the menu panel',seg(['Here','Phone','Away'],1)),row('Tell my PM chat','Changing status sends a note to your PM chat in Orca',tog(1)),row('Status service','The address Mini Display reads and writes','<div class="field">http://localhost:…</div>')])+
+ grp('Orca',[row('Show waiting chats','On the board, in the menu panel and on Usage',tog(1)),row('Project icons','Use each project’s icon from Orca',tog(1))]),
+ note:'<h4>Desk & Orca</h4><ul><li>Desk Status settings and the Orca integration were split between Usage, the menu panel and Settings → Orca. Now one page.</li><li>The live switch still appears on Usage and in the menu panel, as a control, not a setting.</li></ul>'},
+gear:{h:'General',sub:'Mini Display on this Mac',body:()=>
+ grp('This Mac',[row('Appearance','How the Mini Display window looks',seg(['Follow Mac','Light','Dark'])),row('Open at login','',tog(1)),row('Open the menu panel','A keyboard shortcut from anywhere (new)','<div class="field" style="width:110px;color:var(--text)">⌥⌘M</div>')])+
+ grp('About',[row('Mini Display 2.9.2','Built-in board software mini-2.9.2',''),row('Activity log','The last 500 lines, inside the app','<button class="btn">Show…</button>'),row('Reset Mac settings…','Puts every Mac setting back to its default. Accounts and the board are untouched (new)','<button class="btn danger">Reset…</button>'),row('Quit Mini Display','','<button class="btn">Quit</button>')]),
+ note:'<h4>General</h4><ul><li>Only Mac things: window appearance, login, a global shortcut (new), about, log, reset (new), quit.</li><li>"Sounds on this Mac" moved to Notifications & sounds.</li><li>Board software lives only on Board.</li></ul>'}
+};
+function draw(){document.getElementById('nav').innerHTML=NAV.map(n=>n.sec?`<div class="sec">${n.st?'<i class="dot"></i>':''}${n.sec}${n.st?`<span class="st">${n.st}</span>`:''}</div>`:`<a class="${n[0]==P?'on':''}" data-p="${n[0]}"><svg viewBox="0 0 24 24">${ic[n[0]]}</svg>${n[1]}</a>`).join('');
+ const pg=PAGES[P];document.getElementById('main').innerHTML=`<div class="h">${pg.h}</div><div class="sub">${pg.sub}</div>`+pg.body();document.getElementById('note').innerHTML=pg.note;
+ document.querySelectorAll('[data-p]').forEach(a=>a.onclick=()=>{P=a.dataset.p;draw()});
+ document.querySelectorAll('.link').forEach(l=>l.onclick=()=>{P=l.closest('.r').querySelector('.t').textContent.startsWith('Warn')?'bell':'menubar';draw()})}
+document.getElementById('th').onclick=e=>{const t=e.target.dataset.t;if(!t)return;document.documentElement.dataset.theme=t;document.querySelectorAll('#th button').forEach(b=>b.classList.toggle('on',b===e.target))};
+draw();
+</script></body></html>

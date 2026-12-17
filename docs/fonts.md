@@ -22,7 +22,7 @@ lv_font_conv --font assets/TiemposText-400-Regular.otf \
   --size 44 --format lvgl --bpp 4 --no-compress \
   -o firmware/src/font_tiempos_44.c --lv-include "lvgl.h"
 
-for size in 48 44 36 28 24 20 18 16 14 12; do
+for size in 48 44 36 28 26 24 22 20 18 16; do
   lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20-0x7E \
     --size "$size" --format lvgl --bpp 4 --no-compress \
     -o "firmware/src/font_styrene_${size}.c" --lv-include "lvgl.h"
@@ -43,9 +43,23 @@ lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x30-0x3A,0x41,0x4D,0x50
   --size 132 --format lvgl --bpp 4 --no-compress \
   -o firmware/src/font_styrene_132.c --lv-include "lvgl.h"
 
-# The Desk Status picker's words ("Here", "Phone", "Away"), a subset too.
-lv_font_conv --font assets/StyreneB-Regular.otf \
-  -r 0x20,0x41,0x48,0x50,0x61,0x65,0x68,0x6E,0x6F,0x72,0x77,0x79 \
+# Mini Display tile digits, percent, space and dash. Match full ASCII metrics (55 / 12).
+lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x25,0x2D,0x30-0x39 \
+  --size 52 --format lvgl --bpp 4 --no-compress \
+  -o firmware/src/font_styrene_52.c --lv-include "lvgl.h"
+
+# AM and PM at 17 px. Match full ASCII metrics (19 / 4).
+lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x41,0x4D,0x50 \
+  --size 17 --format lvgl --bpp 4 --no-compress \
+  -o firmware/src/font_styrene_17.c --lv-include "lvgl.h"
+
+# Header clock, status and temperature at 30 px. Match full ASCII metrics (31 / 6).
+lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x2B,0x2D,0x30-0x3A,0x41,0x48,0x50,0x61,0x63,0x65,0x68,0x6E,0x6F,0x72-0x74,0x77,0x79 \
+  --size 30 --format lvgl --bpp 4 --no-compress \
+  -o firmware/src/font_styrene_30.c --lv-include "lvgl.h"
+
+# Temperature and percentage at 96 px. Match full ASCII metrics (102 / 22).
+lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x25,0x2D,0x30-0x39 \
   --size 96 --format lvgl --bpp 4 --no-compress \
   -o firmware/src/font_styrene_96.c --lv-include "lvgl.h"
 
@@ -57,7 +71,7 @@ for size in 32 24 18; do
 done
 ```
 
-For the subset fonts (Styrene 32, 96 and 132, Tiempos 44), also add a line under the
+For the subset fonts (Styrene 32, 52, 96 and 132, Tiempos 44), also add a line under the
 `Opts:` header saying which glyphs they hold and that the line metrics are
 the full range's, so nobody draws other text with them.
 

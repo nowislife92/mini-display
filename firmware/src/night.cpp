@@ -20,10 +20,6 @@ NightState night_toggle(NightState s) {
     return s;
 }
 
-bool night_display_awake(bool night_on, bool sleep_rule_dark) {
-    return night_on || !sleep_rule_dark;
-}
-
 // A slow Lissajous walk: two sines with periods of 37 and 53 steps, so the
 // path takes hours to repeat and each step moves a pixel or two.
 void night_drift(uint32_t minute, int16_t* dx, int16_t* dy) {
@@ -47,10 +43,11 @@ static void civil_from_days(int64_t z, int* y, unsigned* m, unsigned* d) {
 }
 
 void night_format(int64_t epoch_utc, int16_t utc_off_min, uint8_t fmt,
-                  char hhmm[6], char ampm[3], char date[12]) {
-    static const char* const DAYS[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
-    static const char* const MONTHS[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-                                          "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
+                  char hhmm[6], char ampm[3], char (&date)[NIGHT_DATE_SIZE]) {
+    static const char* const DAYS[] = {"Sunday", "Monday", "Tuesday", "Wednesday",
+                                       "Thursday", "Friday", "Saturday"};
+    static const char* const MONTHS[] = {"January", "February", "March", "April", "May", "June",
+                                         "July", "August", "September", "October", "November", "December"};
     const int64_t local = epoch_utc + (int64_t)utc_off_min * 60;
     int64_t days = local / 86400, secs = local % 86400;
     if (secs < 0) { secs += 86400; days--; }
@@ -67,7 +64,7 @@ void night_format(int64_t epoch_utc, int16_t utc_off_min, uint8_t fmt,
     unsigned m, d;
     civil_from_days(days, &y, &m, &d);
     const int wd = (int)(((days % 7) + 7 + 4) % 7);   // 1970-01-01 was a Thursday
-    snprintf(date, 12, "%s %s %u", DAYS[wd], MONTHS[m - 1], d);
+    snprintf(date, sizeof(date), "%s, %s %u", DAYS[wd], MONTHS[m - 1], d);
 }
 
 uint8_t bright_level(bool night, uint8_t idx) {

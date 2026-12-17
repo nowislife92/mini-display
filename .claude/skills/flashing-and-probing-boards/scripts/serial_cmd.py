@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Send one serial command to a Clawdmeter board and print its reply.
+"""Send one serial command to a Mini Display board and print its reply.
 
     serial_cmd.py <command...> [--port PORT] [--quiet-ms 600] [--timeout 5]
 
 Examples:
     serial_cmd.py info
-    serial_cmd.py clawd show
-    serial_cmd.py chime 0.7 77 --port /dev/cu.usbmodem101
+    serial_cmd.py charge
+    serial_cmd.py touch trace --port /dev/cu.usbmodem101
 
 The port defaults to the only /dev/ttyACM* (Linux) or /dev/cu.usbmodem*
 (macOS) present. Output is every line the board prints until it has been
@@ -41,7 +41,7 @@ def default_port():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("command", nargs="+", help="command and arguments, e.g. clawd show")
+    ap.add_argument("command", nargs="+", help="command and arguments, e.g. touch trace")
     ap.add_argument("--port")
     ap.add_argument("--quiet-ms", type=int, default=600,
                     help="stop after this long without output (default 600)")
@@ -65,17 +65,34 @@ def main():
 
     start = last = time.monotonic()
     got = False
+    pending = bytearray()
+    retries = 0
+    retry_at = start + 0.1
     while True:
         line = port.readline()
         now = time.monotonic()
         if line:
-            got = True
             last = now
-            print(line.decode("utf-8", errors="replace").rstrip())
+            if cmd == "info":
+                pending.extend(line)
+                if pending.endswith(b"\n"):
+                    got |= b'"env"' in pending and b'}' in pending
+                    print(pending.decode("utf-8", errors="replace").rstrip())
+                    pending.clear()
+            else:
+                got = True
+                print(line.decode("utf-8", errors="replace").rstrip())
         elif got and (now - last) * 1000 >= args.quiet_ms:
             break
         if now - start >= args.timeout:
             break
+        # As in the desktop flasher, prompt a stalled S3 USB reply only
+        # with an identity read. Never repeat a state-changing command.
+        if cmd == "info" and not line and not got and retries < 3 and now >= retry_at:
+            port.write(b"\ninfo\n")
+            port.flush()
+            retries += 1
+            retry_at = now + 0.1
     port.close()
     if not got:
         sys.exit(f"no reply to {cmd!r} on {port_path} within {args.timeout}s")
