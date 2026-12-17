@@ -1,107 +1,72 @@
 # Mini Display
 
-[![As featured on TechCrunch](https://img.shields.io/badge/As%20featured%20on-TechCrunch-0A9E01?style=for-the-badge&logo=techcrunch&logoColor=white)](https://techcrunch.com/2026/05/14/clawdmeter-turns-your-claude-code-usage-stats-into-a-tiny-desktop-dashboard/)
+A small screen on your desk for your Claude and Codex limits. It also tells you when a chat is waiting on you.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/clawdmeter-hero-dark.jpg">
-  <img alt="Two Mini Display devices: Clawd's face on the left, session and weekly usage on the right" src="docs/images/clawdmeter-hero.jpg">
-</picture>
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/mini-display/board-home.png" alt="The board's home screen: four accounts in a grid, each with the percentage used, a bar and when it resets"></td>
+    <td width="33%"><img src="docs/images/mini-display/board-chats.png" alt="The board showing five chats waiting, the three newest listed by project and title"></td>
+    <td width="33%"><img src="docs/images/mini-display/board-night.png" alt="The board's night clock with the date, the weather, desk status and the number of waiting chats"></td>
+  </tr>
+</table>
 
-Mini Display shows your Claude Code usage limits on an [ESP32 development board](#supported-boards) on your desk. Clawd lives on the device. He reacts to prompts, cheers you on, and alerts you when a session needs your attention.
+Mini Display has two parts:
 
-## Supported boards
+- **The board:** a 480 × 480 AMOLED screen that sits next to your Mac.
+- **The Mac app:** reads your usage and sends it to the board over Wi-Fi, with Bluetooth as a backup.
 
-### Flagship
+## On the board
 
-The reference board: everything is developed and tested on it first.
+- **Every account at a glance.** You see the percentage used, when it resets, and when you will run out at your current pace. The board shows up to four Claude and Codex accounts.
+- **Chats waiting on you.** When Claude or Codex asks a question or finishes, the board shows the project and the chat's title on the full screen.
+- **Desk status.** Here, Phone or Away. Change it from the board, the Mac or the menu bar.
+- **Night clock.** During your quiet hours the board becomes a dim clock with the weather. The limits come back when the quiet hours end.
+- **Sound.** A short chime plays when a chat needs you. You can set the volume or turn it off.
 
-|                                                                                                        | Board                                                                                                           |                                                                                               |
-| :----------------------------------------------------------------------------------------------------: | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-|  <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_216.svg" height="90" alt="">   | [Waveshare ESP32-S3-Touch-AMOLED-2.16](https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm?&aff_id=149786) | 480×480 AMOLED, 3 buttons, speaker. Original board.                                           |
+## On the Mac
 
-Using a different board? See [other supported boards](#other-supported-boards).
+<table>
+  <tr>
+    <td width="70%"><img src="docs/images/mini-display/app-usage.png" alt="The Mac app's Usage page: four accounts with pace and reset times, and Claude and Codex spend"></td>
+    <td width="30%"><img src="docs/images/mini-display/menu-bar.png" alt="The menu bar panel: the waiting chat, each account's usage and the desk status"></td>
+  </tr>
+</table>
 
-## Install
+- **Menu bar.** It shows the percentage of the account in use. A small dot tells you a chat is waiting, so you get no extra icon.
+- **Usage.** Each account shows its pace, and Fable has its own weekly bar. Spend is estimated at API prices, from your local logs.
+- **Waiting.** This page lists every chat waiting on you.
+- **Board.** Wi-Fi, brightness, sounds, the night clock and firmware updates.
 
-Mini Display is a local fork of [Clawdmeter](https://github.com/HermannBjorgvin/Clawdmeter).
-Its Mac bundle and firmware are built from this branch. Upstream releases
-are the fallback and do not include this fork's features.
+## Hardware
 
-## Quick start
+Mini Display runs on one board, the [Waveshare ESP32-S3-Touch-AMOLED-2.16](https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm). It has a 480 × 480 AMOLED, touch, three buttons, a speaker and a battery connector.
 
-1. Launch Mini Display. On first launch the app copies settings from
-   ~/.config/clawdmeter into ~/.config/mini-display. The original stays intact.
-2. Pair Mini Display in Bluetooth settings. Review out-of-date hooks on
-   the Hooks page and choose whether to update them.
-3. Add Claude and Codex accounts. Pick the board appearance under Screen
-   and set the Mac appearance separately in Settings.
+## Build it
 
-The [user guide](docs/user-guide.md) covers the optional Wi-Fi connection,
-account tiles, Desk Status and waiting chats. Local spend history is kept in
-~/.config/mini-display/usage-history.json and requires no other cost app.
+You need a Mac, Rust 1.88 or later, and [PlatformIO](https://platformio.org).
 
-## Other supported boards
+```bash
+# Firmware: connect the board with a USB data cable
+pio run -d firmware -e waveshare_amoled_216 -t upload
 
-### Stable
+# Mac app
+(cd desktop && cargo run --release -p mini-display-app)
 
-Supported on every release.
+# Tests
+pio test -d firmware -e native
+(cd desktop && cargo test --workspace --locked)
+```
 
-|                                                                                                        | Board                                                                                                           |                                                                                               |
-| :----------------------------------------------------------------------------------------------------: | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_216_c6.svg" height="90" alt=""> | [Waveshare ESP32-C6-Touch-AMOLED-2.16](https://www.waveshare.com/esp32-c6-touch-amoled-2.16.htm?&aff_id=149786) | 480×480 AMOLED on the ESP32-C6, speaker. No PSRAM: animated corner Clawd, no full-size attention animation. |
-|   <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_18.svg" height="90" alt="">   | [Waveshare ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm?&aff_id=149786)   | 368×448 AMOLED, 2 buttons, speaker.                                                           |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_18_c6.svg" height="90" alt="">  | [Waveshare ESP32-C6-Touch-AMOLED-1.8](https://www.waveshare.com/esp32-c6-touch-amoled-1.8.htm?&aff_id=149786)   | 368×448 AMOLED on the ESP32-C6.                                                               |
-|  <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_206.svg" height="90" alt="">   | [Waveshare ESP32-S3-Touch-AMOLED-2.06](https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm?&aff_id=149786) | 410×502 AMOLED in a watch case.                                                               |
-|    <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_154.svg" height="90" alt="">    | [Waveshare ESP32-S3-Touch-LCD-1.54](https://www.waveshare.com/esp32-s3-lcd-1.54.htm?sku=33869&aff_id=149786)    | 240×240 IPS, 3 buttons, speaker. Smallest supported display.                                  |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/lilygo_t4s3.svg" height="90" alt=""> | [LILYGO T4-S3](https://lilygo.cc/products/t4-s3) | 450×600 AMOLED, one button (BOOT; long-hold cycles brightness / scene). |
-
-### Experimental
-
-Ports contributed by the community. Expect rough edges: bugs, or a layout
-that isn't optimal for the panel. If something is off, fix it and open a PR.
-If everything works, tell us in the
-[Board support reports](https://github.com/HermannBjorgvin/Clawdmeter/discussions/222)
-discussion (env name, firmware version, a photo) and we'll move the board to
-Stable.
-
-|                                                                                                        | Board                                                                                                           |                                                                                               |
-| :----------------------------------------------------------------------------------------------------: | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_147.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-LCD-1.47](https://www.waveshare.com/esp32-s3-touch-lcd-1.47.htm?&aff_id=149786) | 172×320 SPI TFT run as a 320×172 landscape strip. BOOT is the only button (PWR role); no HID buttons. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_147_c6.svg" height="90" alt=""> | [Waveshare ESP32-C6-Touch-LCD-1.47](https://www.waveshare.com/esp32-c6-touch-lcd-1.47.htm?&aff_id=149786) | 172×320 SPI TFT run as a 320×172 landscape strip on the ESP32-C6 (no PSRAM). BOOT is the only button (PWR role); no HID buttons. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_147_c6_nontouch.svg" height="90" alt=""> | [Waveshare ESP32-C6-LCD-1.47 (non-touch)](https://www.waveshare.com/esp32-c6-lcd-1.47.htm?aff_id=149786) | Experimental; 320×172 landscape, 4 MB flash, no touch. BOOT controls brightness and pairing. Display colors and BLE connection checked on hardware. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_183.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-LCD-1.83](https://www.waveshare.com/esp32-s3-touch-lcd-1.83.htm?&aff_id=149786) | 240×284 IPS SPI TFT, BOOT + PWR buttons, rounded watch-style case. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_35_c.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-LCD-3.5-C](https://www.waveshare.com/esp32-s3-touch-lcd-3.5.htm?&aff_id=149786) | 320×480 IPS ST7796 SPI TFT, FT6336 touch, AXP2101, IMU and ES8311 audio. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/esp32_s3_4848s040.svg" height="90" alt=""> | [Guition ESP32-S3-4848S040 (4-inch 480×480)](https://www.aliexpress.com/item/3256806115962222.html) | 480×480 ST7701S RGB panel, GT911 touch, no buttons. Pair from the computer. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_143.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-AMOLED-1.43](https://www.waveshare.com/esp32-s3-touch-amoled-1.43.htm?&aff_id=149786) | 466×466 round AMOLED. BOOT is the only button (push-to-talk); pair by touch hold. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_132.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-AMOLED-1.32](https://www.waveshare.com/esp32-s3-touch-amoled-1.32.htm?&aff_id=149786) | 466×466 round AMOLED. BOOT rotates the UI; no HID buttons. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/esp32_2432s024c.svg" height="90" alt=""> | [ESP32-2432S024C Cheap Yellow Display (portrait)](https://www.amazon.com/dp/B0CLGD2DG6) | 240×320 ST7789, CST820 capacitive touch, classic ESP32 without PSRAM. One button (BOOT = PWR role: brightness, hold to pair). Env `esp32_2432s024c` (portrait) or `esp32_2432s024c_landscape` (320×240). |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/esp32_2432s028r.svg" height="90" alt=""> | [ESP32-2432S028R "Cheap Yellow Display"](https://www.amazon.com/dp/B0BVFXR313) | 240×320 ILI9341, XPT2046 resistive touch, classic ESP32 without PSRAM. One button (BOOT = PWR role: brightness, hold to pair). Env `esp32_2432s028r` (portrait) or `esp32_2432s028r_landscape` (320×240). |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/m5sticks3.svg" height="90" alt=""> | [M5Stack M5StickS3](https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit) | 135×240 ST7789P3 stick, no touch, speaker. BtnA is Space/voice, BtnB is PWR. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/m5stack_fire.svg" height="90" alt=""> | [M5Stack FIRE IoT Development Kit (PSRAM) V2.7](https://shop.m5stack.com/products/m5stack-fire-iot-development-kit-psram-v2-7) | 320×240 IPS, classic ESP32 with PSRAM, no touch screen: A = Space, C = Shift+Tab, B = PWR (brightness, hold to pair). |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/m5stack_core2.svg" height="90" alt=""> | [M5Stack Core2 ESP32 IoT Development Kit](https://shop.m5stack.com/products/m5stack-core2-esp32-iot-development-kit-v1-1) | 320×240 IPS touch screen, classic ESP32 with PSRAM, speaker. The three circles under the screen are touch buttons: A = Space, C = Shift+Tab, B = PWR (brightness, hold to pair). v1.0 (AXP192) and v1.1 (AXP2101) detected at boot. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/lilygo_t_display_s3.svg" height="90" alt=""> | [LILYGO T-Display S3](https://lilygo.cc/products/t-display-s3) | 170×320 IPS TFT, no touch. BOOT is push-to-talk, the second button (IO14) is the PWR role. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_2.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-LCD-2](https://www.waveshare.com/esp32-s3-touch-lcd-2.htm?&aff_id=149786) | 240×320 IPS, 2 inches, touch-only (no usable buttons). |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_epaper_154.svg" height="90" alt=""> | [Waveshare ESP32-S3-ePaper-1.54](https://www.waveshare.com/esp32-s3-epaper-1.54.htm?&aff_id=149786) | 200×200 black-and-white e-paper, no touch. Minimal UI, slow partial refresh. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_epaper_154_c6.svg" height="90" alt=""> | [Waveshare ESP32-C6-ePaper-1.54](https://www.waveshare.com/esp32-c6-epaper-1.54.htm?&aff_id=149786) | 200×200 black-and-white e-paper on an ESP32-C6, no touch. Minimal UI, slow partial refresh. Speaker for the alert chime. No power-off from the firmware: disconnect the battery to switch off. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/xingzhi_cube_183.svg" height="90" alt=""> | [Xingzhi Cube 1.83 inch TFT WiFi (2-mic)](https://www.aliexpress.com/item/1005010442374066.html) | 284×240 landscape TFT, no touch, 3 buttons. Vendor init table on the ST7789 driver. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/freenove_s3_display_nontouch.svg" height="90" alt=""> | [Freenove ESP32-S3 Display 2.8 inch (non-touch, FNK0104A)](https://store.freenove.com/products/fnk0104) | 240×320 IPS, no touch. Minimal UI: meters and a still Clawd; BOOT: brightness, hold to pair. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/sensecap_indicator_d1l.svg" height="90" alt=""> | [Seeed Studio SenseCAP Indicator D1L](https://www.seeedstudio.com/SenseCAP-Indicator-D1L-p-5646.html) | 480×480 RGB touch screen. Side button: brightness / hold to pair; no HID buttons or sound. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/spotpear_s3_154.svg" height="90" alt=""> | [SpotPear ESP32-S3-LCD-1.54 MUMA (touch)](https://spotpear.com/shop/ESP32-S3-AI-1.54-inch-LCD-Display-TouchScreen-N16R8-muma-DeepSeek.html) | 240×240 ST7789 SPI LCD, CST816 touch, no PMU. BOOT is the only button. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_21.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-LCD-2.1](https://www.waveshare.com/esp32-s3-touch-lcd-2.1.htm?aff_id=149786) | 480×480 round ST7701S RGB panel (flat 2.1 or curved-glass 2.1B), CST820 touch, battery gauge, alert beeps. BOOT is the only button; pair by touch hold. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_28c.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-LCD-2.8C](https://www.waveshare.com/esp32-s3-touch-lcd-2.8c.htm?sku=29086&aff_id=149786) | 480×480 round ST7701S RGB panel, GT911 touch, battery gauge, alert beeps. BOOT is the only button; pair by touch hold. Buy the touch version - the plain 2.8C will not work. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_4.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-LCD-4](https://www.waveshare.com/esp32-s3-touch-lcd-4.htm?&aff_id=149786) | 480×480 IPS, 4 inches, one button. V4.0 boards (CH32V003 IO expander) add alert beeps; battery level and brightness steps need a build with `BOARD_HAS_BATTERY 1` and a cell fitted. With a cell, plugging or unplugging USB resets the board. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_175c.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-AMOLED-1.75C](https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm?aff_id=149786) | 466×466 round AMOLED, BOOT and PWR buttons, speaker. |
-| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_175.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-AMOLED-1.75](https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm?aff_id=149786) | 466×466 round AMOLED (1.75, or 1.75-B in a case), BOOT and PWR buttons, auto-rotation. Ships without a speaker; alert sounds need one on its MX1.25 connector. |
+To try the board screens without hardware, use the simulator: `pio run -d firmware -e sim` ([simulator guide](docs/simulator.md)).
 
 ## Docs
 
-- [User guide](docs/user-guide.md): setup, device controls, settings, and connection help.
-- [Development](docs/development.md): builds, simulator, and releases.
-- [Add a board](docs/porting/adding-a-board.md): hardware ports and app integration.
-- [BLE protocol](docs/protocol.md): payload fields and notifications.
-- [Clawd's director](docs/clawd-director.md): behavior and character rules.
-- [Legacy daemon parity](docs/daemon-parity.md): upgrade steps and implementation differences.
+- [User guide](docs/user-guide.md): setup, Wi-Fi, accounts, desk status and waiting chats.
+- [Development](docs/development.md): builds, the simulator and releases.
+- [Protocol](docs/protocol.md): the payload the Mac sends to the board.
 
-## Licensing gray area warning
+## Credits
 
-The software in this repository uses and adheres to the Anthropic brand guidelines and uses the same proprietary fonts that Anthropic has a license for but this software uses without permission as well as using assets from Anthropic such as the copyrighted Clawd mascot so even though the code in this repo is non-proprietary I will not license it myself under a copyleft license since this repo includes proprietary fonts and copyrighted assets. Please be aware of this if you fork or copy the code from this repo. **You have been warned!**
+Mini Display started as a fork of [Clawdmeter](https://github.com/HermannBjorgvin/Clawdmeter) by Hermann Björgvin. The pace, spend and plan logic is adapted from [CodexBar](https://github.com/steipete/CodexBar) by Peter Steinberger, under the MIT License. The full credits are in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Clawd, the Claude mark and the Codex mark belong to their owners. This project is not affiliated with Anthropic or OpenAI. Clawdmeter includes Anthropic's typefaces and the Clawd artwork without a license, and this fork inherits that situation. For that reason the repository has no open-source license. Keep this in mind before you copy or fork it.
