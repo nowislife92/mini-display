@@ -10,9 +10,10 @@ export const BOARD = [ // [role, Dark, Light]  (Light is the first mode)
   ['Bar/Spent', '#3A2420', '#EBD3CC'],
   ['Bar/Pace', '#EEECE7', '#141413'],
   ['Mark/In use', '#D97757', '#C8603F'],
-  ['State/Warn', '#E0A458', '#A86A12'],
+  ['State/Warn', '#E0A458', '#955800'],
   ['State/Bad', '#E07060', '#B8432F'],
   ['State/Ok', '#9FBF7A', '#4F7A2E'],
+  ['Text/Night signal', '#B4B4B4', '#6B6964'],
   ['Surface/Toast', '#000000', '#FFFFFF'],
   ['Line/Toast', '#333333', '#E2E0DB'],
   ['Surface/Icon', '#1E1E1E', '#E4E2DD'],
@@ -20,36 +21,39 @@ export const BOARD = [ // [role, Dark, Light]  (Light is the first mode)
   ['Pill/Away line', '#5A3B33', '#E2B8AA'],
   ['Pill/Away text', '#D79A86', '#A2482C'],
 ];
-export const APP = [
-  ['Surface/Sidebar', '#0E0E0E', '#F2F2F2'],
-  ['Surface/Page', '#141414', '#FAFAFA'],
-  ['Surface/Card', '#191919', '#FFFFFF'],
-  ['Surface/Inset', '#151515', '#F7F7F7'],
-  ['Line/Card', '#242424', '#E6E6E6'],
-  ['Line/Row', '#222222', '#EDEDED'],
-  ['Surface/Control', '#1E1E1E', '#EDEDED'],
-  ['Surface/Selected', '#222222', '#E6E6E6'],
-  ['Text/Primary', '#FFFFFF', '#111111'],
-  ['Text/Body', '#EEEEEE', '#1A1A1A'],
-  ['Text/Dim', '#8A8A8A', '#5F5F5F'],
-  ['Text/Mute', '#6B6B6B', '#8A8A8A'],
-  ['Action/Primary', '#F2F2F2', '#111111'],
-  ['Action/On primary', '#000000', '#FFFFFF'],
-  ['Action/Secondary', '#262626', '#FFFFFF'],
-  ['Line/Control', '#303030', '#DADADA'],
-  ['Meter/Track', '#2A2A2A', '#E6E6E6'],
-  ['Meter/Fill', '#EDEDED', '#111111'],
-  ['Meter/Pace', '#777777', '#8A8A8A'],
-  ['Toggle/Off', '#3A3A3A', '#D6D6D6'],
-  ['Toggle/Knob off', '#BBBBBB', '#FFFFFF'],
-  ['State/Ok', '#9CC27A', '#4F7A2E'],
-  ['State/Warn', '#E3A857', '#A86A12'],
-  ['State/Bad', '#E57A6A', '#B8432F'],
-  ['Mark/In use', '#D97757', '#C8603F'],
-  ['Mark/On in use', '#000000', '#111111'],
-  ['Chart/Account 1', '#EDEDED', '#111111'],
-  ['Chart/Account 2', '#9B9B9B', '#6B6B6B'],
-  ['Chart/Account 3', '#5E5E5E', '#B5B5B5'],
+export const APP = [ // the Mac app's own theme (ui/theme.rs, Theme::dark and Theme::light), role by role
+  ['Surface/Sidebar', '#1C1C1F', '#EDEDF0'],      // bg: sidebar, title bar, inset wells
+  ['Surface/Page', '#17171A', '#F5F5F7'],         // surface
+  ['Surface/Card', '#212125', '#FFFFFF'],         // panel
+  ['Surface/Inset', '#1C1C1F', '#EDEDF0'],        // bg
+  ['Line/Card', '#2C2C31', '#E6E6EA'],            // line
+  ['Line/Row', '#2C2C31', '#E6E6EA'],             // line
+  ['Surface/Control', '#2B2B2F', '#ECECEF'],      // selected: quiet button fill
+  ['Surface/Selected', '#2B2B2F', '#ECECEF'],     // selected
+  ['Text/Primary', '#F2F2F3', '#141416'],         // text
+  ['Text/Body', '#F2F2F3', '#141416'],            // text
+  ['Text/Dim', '#A8A8AE', '#58585E'],             // dim: every word that is not primary
+  ['Text/Mute', '#6E6E75', '#A0A0A6'],            // mark: icons, dots and chevrons only, never words
+  ['Action/Primary', '#F2F2F3', '#141416'],       // accent
+  ['Action/On primary', '#111111', '#FFFFFF'],    // accent_ink
+  ['Action/Secondary', '#2B2B2F', '#ECECEF'],     // selected
+  ['Line/Control', '#3A3A3F', '#D9D9DE'],         // line2
+  ['Meter/Track', '#38383D', '#E2E2E6'],          // meter_track
+  ['Meter/Fill', '#D97757', '#C8603F'],           // brand: the usage bar
+  ['Meter/Spent', '#7A3428', '#E4A193'],          // limit_track
+  ['Meter/Fable', '#9775C7', '#644294'],         // the purple Fable stretch
+  ['Meter/Pace', '#EEECE7', '#141413'],           // meter_ink: the pace tick
+  ['Toggle/On', '#D97757', '#D97757'],
+  ['Toggle/Off', '#3A3A3F', '#D9D9DE'],           // line2
+  ['Toggle/Knob', '#FFFFFF', '#FFFFFF'],
+  ['State/Ok', '#8FC26F', '#32641B'],
+  ['State/Warn', '#E0A458', '#824C00'],
+  ['State/Bad', '#F88978', '#9E3321'],
+  ['Mark/In use', '#D97757', '#C8603F'],          // brand
+  ['Mark/On in use', '#111111', '#111111'],       // count_ink
+  ['Chart/Account 1', '#ECECEE', '#141416'],      // fill
+  ['Chart/Account 2', '#A8A8AE', '#58585E'],
+  ['Chart/Account 3', '#6E6E75', '#A0A0A6'],
   ['Chart/Account 4', '#D97757', '#C8603F'],
 ];
 // The canvas's own colours (one mode).
@@ -67,7 +71,7 @@ export const LOGO = [['Logo/Tile', '#111111'], ['Logo/Mark', '#F4F4F2']];
 
 export const SPACE = [4, 8, 12, 16, 20, 24, 32, 40, 48, 64];
 export const RADIUS = [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 16, 22, 26, 40];
-export const TYPE = [12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 36, 44, 48, 52, 96, 132];
+export const TYPE = [12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 26, 28, 30, 36, 44, 48, 52, 96, 132];
 
 const hex2 = (h) => h.replace('#', '').toUpperCase();
 function parse(h) { h = hex2(h); const n = (i) => parseInt(h.slice(i, i + 2), 16); return { r: n(0), g: n(2), b: n(4), a: h.length === 8 ? n(6) : 255 }; }
@@ -118,6 +122,8 @@ export const primName = (names, hex) => names.get(hex2(hex));
 export const BOARD_FONT = 'Styrene B', APP_FONT = 'Inter';
 export const ROLES = {
   'Board/Time': { f: BOARD_FONT, w: 'Regular', s: 44, lh: 100 },
+  'Board/Header': { f: BOARD_FONT, w: 'Regular', s: 30, lh: 100 },
+  'Board/AM PM': { f: BOARD_FONT, w: 'Regular', s: 17, lh: 100 },
   'Board/Clock': { f: BOARD_FONT, w: 'Regular', s: 132, lh: 100 },
   'Board/Figure': { f: BOARD_FONT, w: 'Regular', s: 48, lh: 112 },
   'Board/Tile figure': { f: BOARD_FONT, w: 'Regular', s: 52, lh: 100, ls: -2 },
@@ -139,6 +145,7 @@ export const ROLES = {
   'App/Row label': { f: APP_FONT, w: 'Medium', s: 14, lh: 130 },
   'App/Help': { f: APP_FONT, w: 'Regular', s: 12, lh: 130 },
   'App/Section label': { f: APP_FONT, w: 'Medium', s: 12, lh: 130, ls: 6, up: true },
+  'App/Big figure': { f: APP_FONT, w: 'SemiBold', s: 44, lh: 100, ls: -2 },
   'App/Figure': { f: APP_FONT, w: 'Medium', s: 22, lh: 120, ls: -2 },
   'App/Small figure': { f: APP_FONT, w: 'Medium', s: 16, lh: 130 },
   'Canvas/Display': { f: APP_FONT, w: 'SemiBold', s: 64, lh: 110, ls: -2 },

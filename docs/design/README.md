@@ -9,7 +9,7 @@
 | 00 Cover | What the file is, how to read it, how to switch Dark and Light. |
 | 01 Foundations | Board and App colour roles in both modes, the type roles, the spacing and radius scales. |
 | 02 Components | Every part the screens use, one section each, each marked Draft with a "when to use it" line. |
-| 10 Board | Screens in six groups, each a Section holding its screens: Start-up (one sequence: drawing, drawn, connecting, reading your usage, first time; then install and updating), Home, Wi-Fi setup, Alerts and settings (Back alert, Limit reached, Brightness, Setting changed, Desk status picker), Chats, No link (Mac offline, Night clock, Night clock with signals). All 480 × 480, radius 40, no bezel. |
+| 10 Board | Screens in six groups, each a Section holding its screens: Start-up (one sequence: drawing, drawn, connecting, reading your usage, first time; then install and updating), Home (with one account, a stale account and the account detail), Wi-Fi setup, Alerts and settings (Back alert, Limit reached, Brightness, Setting changed, Button confirmation, Desk status picker), Chats (one, several, and a question), No link (Mac offline, Night clock, Night clock with signals). All 480 × 480, radius 40, no bezel. |
 | 20 Mac app | Five groups: Waiting (with chats, and with none), Usage, Board, Accounts and settings, Menu bar and notifications. Every window is 1020 × 720 with the page clipped; beside Usage, Usage offline, Board, Accounts and Settings sits a "<Screen>, whole" frame at full length. The Wi-Fi sheet is over the 720 Board window. Menu bar items (600 wide), the menu panel (340) and the notifications (360) keep their own sizes. |
 | 30 Logo | The app icon at 512, 128 and 32, and the menu bar mark on a dark and a light bar. |
 
@@ -52,9 +52,10 @@ Spacing scale: 4, 8, 12, 16, 20, 24, 32, 40, 48, 64 (40, 48, 64 for page layout 
 | Bar/Spent | #3A2420 | #EBD3CC |
 | Bar/Pace | #EEECE7 | #141413 |
 | Mark/In use | #D97757 | #C8603F |
-| State/Warn | #E0A458 | #A86A12 |
+| State/Warn | #E0A458 | #955800 |
 | State/Bad | #E07060 | #B8432F |
 | State/Ok | #9FBF7A | #4F7A2E |
+| Text/Night signal | #B4B4B4 | #6B6964 |
 | Surface/Toast | #000000 | #FFFFFF |
 | Line/Toast | #333333 | #E2E0DB |
 | Surface/Icon | #1E1E1E | #E4E2DD |
@@ -65,41 +66,46 @@ Spacing scale: 4, 8, 12, 16, 20, 24, 32, 40, 48, 64 (40, 48, 64 for page layout 
 ### App roles
 | Role | Dark | Light |
 | --- | --- | --- |
-| Surface/Sidebar | #0E0E0E | #F2F2F2 |
-| Surface/Page | #141414 | #FAFAFA |
-| Surface/Card | #191919 | #FFFFFF |
-| Surface/Inset | #151515 | #F7F7F7 |
-| Line/Card | #242424 | #E6E6E6 |
-| Line/Row | #222222 | #EDEDED |
-| Surface/Control | #1E1E1E | #EDEDED |
-| Surface/Selected | #222222 | #E6E6E6 |
-| Text/Primary | #FFFFFF | #111111 |
-| Text/Body | #EEEEEE | #1A1A1A |
-| Text/Dim | #8A8A8A | #5F5F5F |
-| Text/Mute | #6B6B6B | #8A8A8A |
-| Action/Primary | #F2F2F2 | #111111 |
-| Action/On primary | #000000 | #FFFFFF |
-| Action/Secondary | #262626 | #FFFFFF |
-| Line/Control | #303030 | #DADADA |
-| Meter/Track | #2A2A2A | #E6E6E6 |
-| Meter/Fill | #EDEDED | #111111 |
-| Meter/Pace | #777777 | #8A8A8A |
-| Toggle/Off | #3A3A3A | #D6D6D6 |
-| Toggle/Knob off | #BBBBBB | #FFFFFF |
-| State/Ok | #9CC27A | #4F7A2E |
-| State/Warn | #E3A857 | #A86A12 |
-| State/Bad | #E57A6A | #B8432F |
+| Surface/Sidebar | #1C1C1F | #EDEDF0 |
+| Surface/Page | #17171A | #F5F5F7 |
+| Surface/Card | #212125 | #FFFFFF |
+| Surface/Inset | #1C1C1F | #EDEDF0 |
+| Line/Card | #2C2C31 | #E6E6EA |
+| Line/Row | #2C2C31 | #E6E6EA |
+| Surface/Control | #2B2B2F | #ECECEF |
+| Surface/Selected | #2B2B2F | #ECECEF |
+| Text/Primary | #F2F2F3 | #141416 |
+| Text/Body | #F2F2F3 | #141416 |
+| Text/Dim | #A8A8AE | #58585E |
+| Text/Mute | #6E6E75 | #A0A0A6 |
+| Action/Primary | #F2F2F3 | #141416 |
+| Action/On primary | #111111 | #FFFFFF |
+| Action/Secondary | #2B2B2F | #ECECEF |
+| Line/Control | #3A3A3F | #D9D9DE |
+| Meter/Track | #38383D | #E2E2E6 |
+| Meter/Fill | #D97757 | #C8603F |
+| Meter/Spent | #7A3428 | #E4A193 |
+| Meter/Fable | #9775C7 | #644294 |
+| Meter/Pace | #EEECE7 | #141413 |
+| Toggle/On | #D97757 | #D97757 |
+| Toggle/Off | #3A3A3F | #D9D9DE |
+| Toggle/Knob | #FFFFFF | #FFFFFF |
+| State/Ok | #8FC26F | #32641B |
+| State/Warn | #E0A458 | #824C00 |
+| State/Bad | #F88978 | #9E3321 |
 | Mark/In use | #D97757 | #C8603F |
-| Mark/On in use | #000000 | #111111 |
-| Chart/Account 1 | #EDEDED | #111111 |
-| Chart/Account 2 | #9B9B9B | #6B6B6B |
-| Chart/Account 3 | #5E5E5E | #B5B5B5 |
+| Mark/On in use | #111111 | #111111 |
+| Chart/Account 1 | #ECECEE | #141416 |
+| Chart/Account 2 | #A8A8AE | #58585E |
+| Chart/Account 3 | #6E6E75 | #A0A0A6 |
 | Chart/Account 4 | #D97757 | #C8603F |
 
 ### Text styles
 | Style | Font | Size | Notes |
 | --- | --- | --- | --- |
 | Board/Time | Styrene B Regular | 44 | line height 100% |
+| Board/Header | Styrene B Regular | 30 | line height 100% |
+| Board/AM PM | Styrene B Regular | 17 | line height 100% |
 | Board/Clock | Styrene B Regular | 132 | line height 100% |
 | Board/Figure | Styrene B Regular | 48 | line height 112% |
 | Board/Tile figure | Styrene B Regular | 52 | line height 100%, tracking -2% |
@@ -121,6 +127,7 @@ Spacing scale: 4, 8, 12, 16, 20, 24, 32, 40, 48, 64 (40, 48, 64 for page layout 
 | App/Row label | Inter Medium | 14 | line height 130% |
 | App/Help | Inter Regular | 12 | line height 130% |
 | App/Section label | Inter Medium | 12 | line height 130%, tracking 6%, caps |
+| App/Big figure | Inter SemiBold | 44 | line height 100%, tracking -2% |
 | App/Figure | Inter Medium | 22 | line height 120%, tracking -2% |
 | App/Small figure | Inter Medium | 16 | line height 130% |
 | Canvas/Display | Inter SemiBold | 64 | line height 110%, tracking -2% |
@@ -137,6 +144,8 @@ Spacing scale: 4, 8, 12, 16, 20, 24, 32, 40, 48, 64 (40, 48, 64 for page layout 
 - **Words never sit on Faint.** Board `Text/Faint` (about 3.7:1 Dark, 3.5:1 Light) and App `Text/Mute` are for marks, rules, dots and icons only; every word uses `Text/Dim` or brighter.
 - **Waiting chats (§46, §46a).** Waiting is the first sidebar page, with an orange count (`App/Sidebar` Chats=Waiting) or none (Chats=None). In the menu bar a waiting chat is a 4 pt dot with a 1.25 pt clear ring on an existing item's mark (`App/Menu bar item` Waiting); there is never a third item or a count.
 - **Chat list.** One title size for all rows: the largest of 44, 36 and 28 that fits every title in Styrene B, which is 36.
+- **Mac colours are the app's own.** The App roles are the values of `Theme::dark` and `Theme::light` in `ui/theme.rs` (the board's amber in Light is `#955800`, the Mac's `#824C00`). The usage bar is the brand orange with the board's ink for the pace tick; muted marks (`Text/Mute`) are only icons, dots and chevrons.
+- **Pills are static.** Back, limit, setting and button pills do not slide or fade. Back and limit stay 4 s and follow the Appearance; a saved setting (2 s) and a button confirmation (1.5 s) are always black. The Brightness card, the picker, the night clock and the Mac-offline clock are always dark too, so their frames are pinned to the Dark mode of Board.
 - **Brightness scrim.** `Surface/Scrim` is fully opaque, so the tiles are hidden behind the card.
 - **Sample data** is made up (Work, Side project, Client, Codex; round figures).
 - **Provider marks** (`App/Provider mark`) are one-colour stand-ins: a six-ray starburst for Claude, a nested hexagon outline for Codex. The real logos replace them in the app.

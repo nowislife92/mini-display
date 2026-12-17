@@ -24,7 +24,7 @@ export async function frontPages(ctx) {
     T('Canvas/Display', 'C.Text', 'Mini Display', { name: 'Title' }),
     p('The design file for the Mini Display board and its Mac app. 15 Dec 2026. Everything here is a draft.'),
     h('What the file holds'),
-    p("10 Board: the board's screens at 480 × 480, no bezel. They start at power-on as one start-up sequence (the logo draws, then connects in place), then the home screen and its states, Wi-Fi setup, pop-ups (a setting changed, an account back, an account at its limit), the desk-status picker, waiting chats, the screen shown when the Mac is offline, and the night clock (plain, and with the weather and signals)."),
+    p("10 Board: the board's screens at 480 × 480, no bezel. They start at power-on as one start-up sequence (the logo draws, then connects in place), then the home screen and its states, Wi-Fi setup, pop-ups (a setting changed, a button confirmation, an account back, an account at its limit), the desk-status picker, waiting chats and questions, the screen shown when the Mac is offline, and the night clock (plain, and with the weather and signals)."),
     p("20 Mac app: the app's screens in a 1020 × 720 window, each also drawn whole at full length beside it: Waiting (with chats, and with none), Usage, Usage offline, Board, the Wi-Fi sheet, Accounts and Settings. Then the menu bar items (with the waiting-chat dot), the menu bar panel and the notifications (project-first)."),
     p('30 Logo: the app icon at 512, 128 and 32, and the menu bar mark on a dark and a light bar.'),
     p('02 Components: every part the screens are built from. 01 Foundations: the colour roles in both modes, the type roles and the spacing scale.'),

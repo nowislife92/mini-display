@@ -17,7 +17,7 @@ fs.writeFileSync(out, `# Mini Display design file
 | 00 Cover | What the file is, how to read it, how to switch Dark and Light. |
 | 01 Foundations | Board and App colour roles in both modes, the type roles, the spacing and radius scales. |
 | 02 Components | Every part the screens use, one section each, each marked Draft with a "when to use it" line. |
-| 10 Board | Screens in six groups, each a Section holding its screens: Start-up (one sequence: drawing, drawn, connecting, reading your usage, first time; then install and updating), Home, Wi-Fi setup, Alerts and settings (Back alert, Limit reached, Brightness, Setting changed, Desk status picker), Chats, No link (Mac offline, Night clock, Night clock with signals). All 480 × 480, radius 40, no bezel. |
+| 10 Board | Screens in six groups, each a Section holding its screens: Start-up (one sequence: drawing, drawn, connecting, reading your usage, first time; then install and updating), Home (with one account, a stale account and the account detail), Wi-Fi setup, Alerts and settings (Back alert, Limit reached, Brightness, Setting changed, Button confirmation, Desk status picker), Chats (one, several, and a question), No link (Mac offline, Night clock, Night clock with signals). All 480 × 480, radius 40, no bezel. |
 | 20 Mac app | Five groups: Waiting (with chats, and with none), Usage, Board, Accounts and settings, Menu bar and notifications. Every window is 1020 × 720 with the page clipped; beside Usage, Usage offline, Board, Accounts and Settings sits a "<Screen>, whole" frame at full length. The Wi-Fi sheet is over the 720 Board window. Menu bar items (600 wide), the menu panel (340) and the notifications (360) keep their own sizes. |
 | 30 Logo | The app icon at 512, 128 and 32, and the menu bar mark on a dark and a light bar. |
 
@@ -64,6 +64,8 @@ ${type}
 - **Words never sit on Faint.** Board \`Text/Faint\` (about 3.7:1 Dark, 3.5:1 Light) and App \`Text/Mute\` are for marks, rules, dots and icons only; every word uses \`Text/Dim\` or brighter.
 - **Waiting chats (§46, §46a).** Waiting is the first sidebar page, with an orange count (\`App/Sidebar\` Chats=Waiting) or none (Chats=None). In the menu bar a waiting chat is a 4 pt dot with a 1.25 pt clear ring on an existing item's mark (\`App/Menu bar item\` Waiting); there is never a third item or a count.
 - **Chat list.** One title size for all rows: the largest of 44, 36 and 28 that fits every title in Styrene B, which is 36.
+- **Mac colours are the app's own.** The App roles are the values of \`Theme::dark\` and \`Theme::light\` in \`ui/theme.rs\` (the board's amber in Light is \`#955800\`, the Mac's \`#824C00\`). The usage bar is the brand orange with the board's ink for the pace tick; muted marks (\`Text/Mute\`) are only icons, dots and chevrons.
+- **Pills are static.** Back, limit, setting and button pills do not slide or fade. Back and limit stay 4 s and follow the Appearance; a saved setting (2 s) and a button confirmation (1.5 s) are always black. The Brightness card, the picker, the night clock and the Mac-offline clock are always dark too, so their frames are pinned to the Dark mode of Board.
 - **Brightness scrim.** \`Surface/Scrim\` is fully opaque, so the tiles are hidden behind the card.
 - **Sample data** is made up (Work, Side project, Client, Codex; round figures).
 - **Provider marks** (\`App/Provider mark\`) are one-colour stand-ins: a six-ray starburst for Claude, a nested hexagon outline for Codex. The real logos replace them in the app.

@@ -35,8 +35,8 @@ export function appParts(prim) {
   add('App/Divider', 'A one-pixel line between rows in a card.', Comp('App/Divider', { w: 100, h: 1, bg: 'A.Line/Row' }));
 
   add('App/Toggle', 'An on/off switch.', CSet('App/Toggle', {},
-    Comp('State=On', { w: 36, h: 21, rounded: 'R11', bg: 'A.Action/Primary' }, F('Knob', { x: 17, y: 2, w: 17, h: 17, rounded: 'R9', bg: 'A.Action/On primary' })),
-    Comp('State=Off', { w: 36, h: 21, rounded: 'R11', bg: 'A.Toggle/Off' }, F('Knob', { x: 2, y: 2, w: 17, h: 17, rounded: 'R9', bg: 'A.Toggle/Knob off' }))));
+    Comp('State=On', { w: 36, h: 21, rounded: 'R11', bg: 'A.Toggle/On' }, F('Knob', { x: 17, y: 2, w: 17, h: 17, rounded: 'R9', bg: 'A.Toggle/Knob' })),
+    Comp('State=Off', { w: 36, h: 21, rounded: 'R11', bg: 'A.Toggle/Off' }, F('Knob', { x: 2, y: 2, w: 17, h: 17, rounded: 'R9', bg: 'A.Toggle/Knob' }))));
 
   const btn = (kind, bg, stroke, text) => Comp(`Kind=${kind}`, { flex: 'row', items: 'center', justify: 'center', gap: 'S8', h: 30, px: 'S12', rounded: 'R8', bg, stroke, strokeWidth: stroke ? 1 : undefined },
     F('Icon', { w: 14, h: 14, visible: pv('Icon', false) }, Ico('refresh-cw', 14, text)),
@@ -46,7 +46,7 @@ export function appParts(prim) {
       btn('Quiet', undefined, undefined, 'A.Text/Dim'), btn('Danger', 'A.Action/Secondary', 'A.Line/Control', 'A.State/Bad')));
 
   add('App/Icon button', 'A small quiet icon button.', CSet('App/Icon button', {},
-    ...[['Refresh', 'refresh-cw'], ['Settings', 'settings'], ['Power', 'power'], ['More', 'ellipsis'], ['Play', 'play']].map(([n, ic]) =>
+    ...[['Refresh', 'refresh-cw'], ['Settings', 'settings'], ['Power', 'power'], ['More', 'ellipsis'], ['Play', 'play'], ['Back', 'chevron-left']].map(([n, ic]) =>
       Comp(`Icon=${n}`, { w: 30, h: 30, flex: 'row', items: 'center', justify: 'center' }, Ico(ic, 16, 'A.Text/Dim')))));
 
   add('App/Select', 'A pop-up menu showing its current choice.', Comp('App/Select', { flex: 'row', items: 'center', gap: 'S8', h: 30, pl: 'S12', pr: 'S8', rounded: 'R8', bg: 'A.Surface/Selected', stroke: 'A.Line/Control', strokeWidth: 1 },
@@ -69,35 +69,44 @@ export function appParts(prim) {
     ...['Ok', 'Warn', 'Bad'].map((t) => Comp(`Tone=${t}`, { flex: 'row', items: 'center', gap: 'S8' }, Dot('Dot', 8, `A.State/${t}`),
       T('App/Body', 'A.Text/Dim', 'Board connected over Wi-Fi', { prop: ['Text', 'Board connected over Wi-Fi'], name: 'Message' })))));
 
-  add('App/Section label', 'The small capitals above a card. An optional note sits at the right.', Comp('App/Section label', { w: 746, flex: 'row', items: 'center', justify: 'between', px: 'S4' },
-    T('App/Section label', 'A.Text/Dim', 'Accounts', { prop: ['Label', 'Accounts'], name: 'Label' }),
+  add('App/Section label', 'The bold heading above a card ("In use", "Connection", "Look"). An optional note sits at the right.', Comp('App/Section label', { w: 746, flex: 'row', items: 'center', justify: 'between', px: 'S4' },
+    T('App/Heading', 'A.Text/Primary', 'Accounts', { prop: ['Label', 'Accounts'], name: 'Label' }),
     T('App/Help', 'A.Text/Dim', 'Estimated at API prices', { prop: ['Note', 'Estimated at API prices'], vis: ['Show note', false], name: 'Note' })));
 
+  const NAVS = [['Waiting', 'clock', 'Waiting'], ['Usage', 'gauge', 'Usage'], ['Accounts', 'users', 'Accounts'], ['Board', 'tablet', 'Board'], ['Display', 'sun', 'Display'], ['Clawd', 'gamepad-2', 'Clawd & buttons'],
+    ['Notifications', 'bell', 'Notifications'], ['Menu bar', 'app-window', 'Menu bar'], ['Desk', 'circle-dot', 'Desk & Orca'], ['General', 'settings', 'General']];
   add('App/Nav icon', 'The icon of a sidebar page.', CSet('App/Nav icon', {},
-    ...[['Waiting', 'message-circle'], ['Usage', 'gauge'], ['Board', 'tablet'], ['Accounts', 'users'], ['Settings', 'settings']].map(([n, ic]) => Comp(`Icon=${n}`, { w: 16, h: 16 }, Ico(ic, 16, 'A.Text/Body')))));
+    ...NAVS.map(([n, ic]) => Comp(`Icon=${n}`, { w: 16, h: 16 }, Ico(ic, 16, 'A.Text/Body')))));
   const nav = (st) => Comp(`State=${st}`, { w: 186, flex: 'row', items: 'center', gap: 'S12', px: 'S12', py: 'S8', rounded: 'R8', bg: st === 'Selected' ? 'A.Surface/Selected' : undefined },
     I('App/Nav icon', { Icon: 'Usage' }, { name: 'Icon', exposed: true }),
-    T('App/Body', st === 'Selected' ? 'A.Text/Primary' : 'A.Text/Dim', 'Usage', { prop: ['Label', 'Usage'], name: 'Label', grow: 1 }),
+    T('App/Body', st === 'Selected' ? 'A.Text/Primary' : 'A.Text/Body', 'Usage', { prop: ['Label', 'Usage'], name: 'Label', grow: 1 }),
     F('Badge', { flex: 'row', items: 'center', px: 'S8', rounded: 'R9', bg: 'A.Mark/In use', visible: pv('Badge', false) },
       T('App/Help', 'A.Mark/On in use', '2', { prop: ['Count', '2'], name: 'Count' })));
   add('App/Nav item', 'One page in the sidebar. The page you are on is highlighted; an orange badge counts chats waiting (Waiting only). The icon is a nested part.',
     CSet('App/Nav item', {}, nav('Selected'), nav('Default')));
 
-  const navI = (ic, pg, pageName, o = {}) => I('App/Nav item', { Icon: { Icon: ic }, State: pg === pageName ? 'Selected' : 'Default', Label: ic, ...o }, { name: ic });
-  add('App/Sidebar', 'The Mac window\'s left column: logo, Waiting first, then Usage, Board, Accounts, and Settings at the bottom. Waiting carries an orange count while chats wait; Chats=None hides it when none do.',
-    CSet('App/Sidebar', {}, ...['Waiting', 'Usage', 'Board', 'Accounts', 'Settings'].flatMap((pg) => ['Waiting', 'None'].map((ch) =>
-      Comp(`Page=${pg}, Chats=${ch}`, { w: 210, h: 720, flex: 'col', p: 'S12', gap: 'S4', bg: 'A.Surface/Sidebar', stroke: 'A.Line/Row', strokeWidth: 1, strokeAlign: 'inside', strokeWeights: { right: 1, left: 0, top: 0, bottom: 0 } },
+  const navI = (n, ic, label, pg, o = {}) => I('App/Nav item', { Icon: { Icon: n }, State: pg === n ? 'Selected' : 'Default', Label: label, ...o }, { name: label });
+  const sbGroup = (label, link, ...items) => F(label + ' group', { w: 'fill', flex: 'col', gap: 'S4', pt: 'S16' },
+    F(label + ' head', { w: 'fill', flex: 'row', justify: 'between', items: 'center', px: 'S12', pb: 'S4' }, T('App/Help', 'A.Text/Dim', label, { name: 'Label' }),
+      link ? F('Link', { flex: 'row', items: 'center', gap: 'S4' }, Dot('Dot', 6, 'A.State/Ok'), T('App/Help', 'A.Text/Dim', 'On Wi-Fi', { name: 'Link text' })) : ''), ...items);
+  add('App/Sidebar', 'The Mac window\'s left column: logo, then Waiting, Usage and Accounts; the Board group (Board, Display, Clawd & buttons) with the link; Alerts (Notifications); and the Mac group (Menu bar, Desk & Orca, General). Waiting carries an orange count while chats wait; Chats=None hides it when none do.',
+    CSet('App/Sidebar', {}, ...NAVS.flatMap(([pg]) => ['Waiting', 'None'].map((ch) => {
+      const it = (n) => { const r = NAVS.find((x) => x[0] === n); return navI(n, r[1], r[2], pg, n === 'Waiting' ? { Badge: ch === 'Waiting', Count: '3' } : {}); };
+      return Comp(`Page=${pg}, Chats=${ch}`, { w: 210, h: 720, flex: 'col', p: 'S12', gap: 'S4', bg: 'A.Surface/Sidebar', stroke: 'A.Line/Row', strokeWidth: 1, strokeAlign: 'inside', strokeWeights: { right: 1, left: 0, top: 0, bottom: 0 } },
         F('Window controls', { flex: 'row', gap: 'S8', pb: 'S20', pl: 'S4', pt: 'S4' }, Dot('Close', 12, 'A.Toggle/Off'), Dot('Minimise', 12, 'A.Toggle/Off'), Dot('Zoom', 12, 'A.Toggle/Off')),
         F('Brand', { flex: 'row', items: 'center', gap: 'S12', pl: 'S8', pb: 'S16' }, I('Logo/App icon', { Size: '24' }, { name: 'Logo' }), T('App/Heading', 'A.Text/Primary', 'Mini Display', { name: 'Name' })),
-        navI('Waiting', pg, 'Waiting', { Badge: ch === 'Waiting', Count: '2' }), navI('Usage', pg, 'Usage'), navI('Board', pg, 'Board'), navI('Accounts', pg, 'Accounts'),
-        F('Spacer', { grow: 1, w: 1, h: 1 }),
-        navI('Settings', pg, 'Settings'))))));
+        it('Waiting'), it('Usage'), it('Accounts'),
+        sbGroup('Board', true, it('Board'), it('Display'), it('Clawd')),
+        sbGroup('Alerts', false, it('Notifications')),
+        sbGroup('Mac', false, it('Menu bar'), it('Desk'), it('General')));
+    }))));
 
   // ---- Meters ----
-  const MET = { Row: [326, 6], Thin: [326, 4], Menu: [308, 6] };
-  add('App/Meter', 'The % left bar. The tick marks the pace. Fill and tick are set for each use.', CSet('App/Meter', {},
+  const MET = { Row: [326, 6], Thin: [326, 4], Menu: [308, 6], Card: [325, 6], Compact: [206, 6] };
+  add('App/Meter', 'The usage bar, % used. The orange fill grows as the account is used; the tick marks the pace; an optional purple stretch at the start is Fable\'s share (turn on Fable and set the width of Fable). Fill and tick are set for each use.', CSet('App/Meter', {},
     ...Object.entries(MET).map(([kn, [w, h]]) => Comp(`Kind=${kn}`, { w, h, rounded: 'R3', bg: 'A.Meter/Track' },
       F('Fill', { x: 0, y: 0, w: Math.round(w / 2), h, rounded: 'R3', bg: 'A.Meter/Fill' }),
+      F('Fable', { x: 0, y: 0, w: Math.round(w / 5), h, rounded: 'R3', bg: 'A.Meter/Fable', visible: pv('Fable', false) }),
       kn === 'Thin' ? '' : F('Pace', { x: 0, y: 0, w, h, flex: 'row', items: 'center' }, F('Lead', { w: Math.round(w / 4), h }), F('Tick', { w: 2, h: h + 6, bg: 'A.Meter/Pace' }))))));
 
   const tones = ['Ok', 'Warn', 'Bad'];
@@ -111,9 +120,9 @@ export function appParts(prim) {
       I('App/Meter', { Kind: 'Row' }, { name: 'Meter' }),
       F('Pace line', { flex: 'row', gap: 'S8' },
         T('App/Help', 'A.Text/Dim', 'Resets in 1d 0h', { prop: ['Detail', 'Resets in 1d 0h'], name: 'Detail' }),
-        T('App/Help', `A.State/${tone}`, '8% over pace · out in 10h 49m', { prop: ['Note', '8% over pace · out in 10h 49m'], name: 'Note' }))),
+        T('App/Help', tone === 'Ok' ? 'A.Text/Dim' : `A.State/${tone}`, '8% over pace · out in 10h 49m', { prop: ['Note', '8% over pace · out in 10h 49m'], name: 'Note' }))),
     F('Percent', { w: 100, flex: 'row', items: 'baseline', justify: 'end', gap: 'S4' },
-      T('App/Figure', 'A.Text/Primary', '7%', { prop: ['Percent', '7%'], name: 'Percent' }), T('App/Help', 'A.Text/Dim', 'left', { name: 'Left' })));
+      T('App/Figure', tone === 'Ok' ? 'A.Text/Primary' : `A.State/${tone}`, '7%', { prop: ['Percent', '7%'], name: 'Percent' }), T('App/Help', 'A.Text/Dim', 'left', { name: 'Left' })));
   add('App/Account row', 'One account on the Usage page: name, plan, % left with its meter and pace line. Open shows the chevron down.',
     CSet('App/Account row', {}, ...['Closed', 'Open'].flatMap((o) => tones.map((t) => acc(o, t)))));
 
@@ -121,7 +130,7 @@ export function appParts(prim) {
     Comp('App/Fable row', { w: 746, flex: 'row', items: 'start', gap: 'S20', px: 'S20', pt: 'S8', pb: 'S16' },
       F('Info', { w: 240, pl: 'S24' }, T('App/Help', 'A.Text/Dim', 'Fable, its own weekly limit', { name: 'Label' })),
       F('Meter column', { w: 326, flex: 'col', gap: 'S8' }, I('App/Meter', { Kind: 'Thin' }, { name: 'Meter', overrides: { 'Fill:width': 78 } }),
-        T('App/Help', 'A.State/Ok', '9% under pace · lasts until reset', { name: 'Note' })),
+        T('App/Help', 'A.Text/Dim', '9% under pace · lasts until reset', { name: 'Note' })),
       F('Percent', { w: 100, flex: 'row', items: 'baseline', justify: 'end', gap: 'S4' }, T('App/Small figure', 'A.Text/Primary', '24%', { name: 'Percent' }), T('App/Help', 'A.Text/Dim', 'left', { name: 'Left' }))));
 
   add('App/Stat', 'A labelled figure, with an optional small unit.', Comp('App/Stat', { w: 160, flex: 'col', gap: 'S4' },
@@ -137,7 +146,7 @@ export function appParts(prim) {
       return F('Day ' + (d + 1), { w: 19, h: H, flex: 'col', rounded: 'R2', overflow: 'hidden' }, ...[1, 0].map((i) => seg[i] > 0 ? F(cols[i].replace('Chart/', ''), { w: 19, h: seg[i], bg: 'A.' + cols[i] }) : ''));
     });
   };
-  const chartOne = () => Array.from({ length: 30 }, (_, d) => { const h = Math.round(((d < 9 ? 0.15 : 0.5) + rnd() * 0.5) * 70); return F('Day ' + (d + 1), { w: 19, h, rounded: 'R2', bg: d === 29 ? 'A.Meter/Fill' : 'A.Meter/Pace' }); });
+  const chartOne = () => Array.from({ length: 30 }, (_, d) => { const h = Math.round(((d < 9 ? 0.15 : 0.5) + rnd() * 0.5) * 70); return F('Day ' + (d + 1), { w: 19, h, rounded: 'R2', bg: d === 29 ? 'A.Chart/Account 1' : 'A.Meter/Track' }); });
   add('App/Spend chart', 'Thirty days of spend at API prices: the own figures of one provider (single colour) or Claude and Codex stacked.', CSet('App/Spend chart', {},
     Comp('Kind=Account', { w: 706, h: 70, flex: 'row', items: 'end', gap: 'S4' }, ...chartOne()),
     Comp('Kind=All', { w: 706, h: 90, flex: 'row', items: 'end', gap: 'S4' }, ...chartAll())));
@@ -175,10 +184,11 @@ export function appParts(prim) {
         F('Spacer', { grow: 1, w: 1, h: 1 }), T('App/Help', 'A.Text/Dim', 'Last 30 days', { name: 'Range' }))),
     { slot: 'Providers' });
 
-  add('App/Chat row', 'A chat waiting for you, with who is asking, its age and Open in Orca.', Comp('App/Chat row', { w: 746, flex: 'row', items: 'center', gap: 'S16', px: 'S20', py: 'S16' },
-    F('Icon', { w: 36, h: 36, rounded: 'R9', bg: 'A.Surface/Selected', flex: 'row', items: 'center', justify: 'center' }, T('App/Heading', 'A.Text/Body', 'A', { prop: ['Initial', 'A'], name: 'Initial' })),
-    F('Texts', { grow: 1, flex: 'col', gap: 'S4' }, T('App/Help', 'A.Text/Dim', 'Atlas / main', { prop: ['Who', 'Atlas / main'], name: 'Who' }), T('App/Heading', 'A.Text/Primary', 'Fix the login screen', { prop: ['Title', 'Fix the login screen'], name: 'Title' })),
-    T('App/Help', 'A.Text/Dim', '2 min', { prop: ['Age', '2 min'], name: 'Age' }),
+  add('App/Chat row', 'A chat waiting for you: an orange dot, the project\'s initials, who is asking and what it needs, the chat title, its age, Open in Orca and Hide.', Comp('App/Chat row', { w: 746, flex: 'row', items: 'center', gap: 'S12', px: 'S20', py: 'S16' },
+    Dot('Waiting dot', 6, 'A.Mark/In use'),
+    F('Icon', { w: 36, h: 36, rounded: 'R9', bg: 'A.Surface/Selected', flex: 'row', items: 'center', justify: 'center' }, T('App/Row label', 'A.Text/Body', 'AT', { prop: ['Initial', 'AT'], name: 'Initial' })),
+    F('Texts', { grow: 1, flex: 'col', gap: 'S4' }, T('App/Help', 'A.Text/Dim', 'Atlas / main · Needs approval', { prop: ['Who', 'Atlas / main · Needs approval'], name: 'Who' }), T('App/Row label', 'A.Text/Primary', 'Review the release notes', { prop: ['Title', 'Review the release notes'], name: 'Title' })),
+    T('App/Help', 'A.Text/Dim', '12 min', { prop: ['Age', '12 min'], name: 'Age' }),
     I('App/Button', { Kind: 'Secondary', Label: 'Open in Orca' }, { name: 'Open' }), I('App/Button', { Kind: 'Quiet', Label: 'Hide' }, { name: 'Hide' })));
 
   const desk = (n) => Comp(`Selected=${['Here', 'Phone', 'Away'][n - 1]}`, { flex: 'col', items: 'end', gap: 'S8' },
@@ -228,20 +238,20 @@ export function appParts(prim) {
   const item = (pr, label, value, lab, tone = 'Normal', waiting = false) => I('App/Menu bar item', { Provider: pr, Tone: tone, Label: label, 'Show label': lab, Value: value, Waiting: waiting }, { name: label + ' item' });
   const strip = (name, ...items) => Comp(`Items=${name}`, { h: 28, flex: 'row', items: 'center', justify: 'end', gap: 'S16', px: 'S12', rounded: 'R6', bg: 'A.Surface/Sidebar' }, ...items,
     T('App/Body', 'A.Text/Dim', 'Tue 10:15', { name: 'Time' }));
-  add('App/Menu bar strip', 'The right end of the Mac menu bar, 28 high: In Use is the default (just the account in use), Work and Codex is one of each kind, All Four shows labels because three Claude accounts are showing, Chat Waiting is Work and Codex with the waiting dot on Work\'s mark. Set the Dark or Light mode on the instance to show both bars.',
+  add('App/Menu bar strip', 'The right end of the Mac menu bar, 28 high: In Use is the default (the Claude account in use and Codex), Work Only is just one account, All Four shows labels because three Claude accounts are showing, Chat Waiting is the In Use pair with the waiting dot on Work\'s mark. Set the Dark or Light mode on the instance to show both bars.',
     CSet('App/Menu bar strip', {},
-      strip('In Use', item('Claude', 'W', '7%', false, 'Warn')),
-      strip('Work and Codex', item('Claude', 'W', '7%', false, 'Warn'), item('Codex', 'X', '96%', false)),
-      strip('Chat Waiting', item('Claude', 'W', '7%', false, 'Warn', true), item('Codex', 'X', '96%', false)),
-      strip('All Four', item('Claude', 'W', '7%', true, 'Warn'), item('Claude', 'SP', 'back 3d', true), item('Claude', 'C', 'back 2d', true), item('Codex', 'X', '96%', true))));
+      strip('In Use', item('Claude', 'W', '62%', false), item('Codex', 'X', '42%', false)),
+      strip('Work Only', item('Claude', 'W', '62%', false)),
+      strip('Chat Waiting', item('Claude', 'W', '62%', false, 'Normal', true), item('Codex', 'X', '42%', false)),
+      strip('All Four', item('Claude', 'W', '62%', true), item('Claude', 'SP', '34%', true), item('Claude', 'C', '78%', true), item('Codex', 'X', '42%', true))));
 
   // ---- Settings rows ----
   add('App/Steps', 'Ten brightness steps; the lit ones are the level. Set the width of Lit per use (18 per step, less 4).',
     Comp('App/Steps', { w: 176, h: 8 },
       F('Track', { x: 0, y: 0, w: 176, h: 8, flex: 'row', gap: 'S4' }, ...Array.from({ length: 10 }, (_, i) => F('Off ' + (i + 1), { w: 14, h: 8, rounded: 'R4', bg: 'A.Meter/Track' }))),
-      F('Lit', { x: 0, y: 0, w: 122, h: 8, overflow: 'hidden' }, ...Array.from({ length: 10 }, (_, i) => F('On ' + (i + 1), { x: i * 18, y: 0, w: 14, h: 8, rounded: 'R4', bg: 'A.Meter/Fill' })))));
+      F('Lit', { x: 0, y: 0, w: 122, h: 8, overflow: 'hidden' }, ...Array.from({ length: 10 }, (_, i) => F('On ' + (i + 1), { x: i * 18, y: 0, w: 14, h: 8, rounded: 'R4', bg: 'A.Action/Primary' })))));
   add('App/Row icon', 'The Wi-Fi or Bluetooth icon at the left of a setting.', CSet('App/Row icon', {},
-    Comp('Icon=Wi-Fi', { w: 20, h: 20 }, Ico('wifi', 20, 'A.Text/Dim')), Comp('Icon=Bluetooth', { w: 20, h: 20 }, Ico('bluetooth', 20, 'A.Text/Dim'))));
+    Comp('Icon=Wi-Fi', { w: 20, h: 20 }, Ico('wifi', 20, 'A.Text/Dim')), Comp('Icon=Bluetooth', { w: 20, h: 20 }, Ico('bluetooth', 20, 'A.Text/Dim')), Comp('Icon=USB', { w: 20, h: 20 }, Ico('usb', 20, 'A.Text/Dim'))));
   const ctl = {
     Toggle: () => I('App/Toggle', { State: 'On' }, { name: 'Widget', exposed: true }),
     Segmented: () => I('App/Segmented', { Options: '2', Selected: '1' }, { name: 'Widget', exposed: true }),
@@ -263,44 +273,42 @@ export function appParts(prim) {
   add('App/Settings row', 'A setting: label, an optional line of help, an optional Wi-Fi or Bluetooth icon, and the control on the right. Control says which kind of control it is; the control\'s own choices are set through its nested part.',
     CSet('App/Settings row', {}, ...rowVars));
 
-  const accRow = (upd) => Comp(`Updates=${upd}`, { w: 746, flex: 'row', items: 'center', justify: 'between', gap: 'S24', px: 'S20', py: 'S12' },
-    F('Left', { flex: 'row', items: 'center', gap: 'S16' },
-      F('Icon', { w: 36, h: 36, rounded: 'R9', bg: 'A.Surface/Selected', flex: 'row', items: 'center', justify: 'center' }, T('App/Heading', 'A.Text/Body', 'W', { prop: ['Initial', 'W'], name: 'Initial' })),
-      F('Texts', { flex: 'col', gap: 'S4' },
-        F('Name row', { flex: 'row', items: 'center', gap: 'S8' }, T('App/Row label', 'A.Text/Primary', 'Work', { prop: ['Name', 'Work'], name: 'Name' }), F('Chip slot', { flex: 'row', visible: pv('In use', true) }, I('App/Chip', { Tone: 'Neutral', Label: 'In use' }, { name: 'In use chip' }))),
-        T('App/Help', 'A.Text/Dim', 'Claude · Orca profile 1', { prop: ['Source', 'Claude · Orca profile 1'], name: 'Source' }))),
-    F('Right', { flex: 'row', items: 'center', gap: 'S16' },
-      T('App/Help', 'A.Text/Dim', upd === 'On' ? 'Instant updates' : 'Instant updates not needed', { name: 'Updates label' }),
-      upd === 'On' ? I('App/Toggle', { State: 'On' }, { name: 'Instant updates' }) : '',
-      I('App/Icon button', { Icon: 'More' }, { name: 'More' })));
-  add('App/Account list row', 'An account on the Accounts page, with its Instant updates switch.', CSet('App/Account list row', {}, accRow('On'), accRow('Not Needed')));
+  add('App/Account list row', 'An account on the Accounts page: its provider mark, name (with an In use chip), the provider, plan and % used, and a chevron into the account.',
+    Comp('App/Account list row', { w: 746, flex: 'row', items: 'center', justify: 'between', gap: 'S24', px: 'S20', py: 'S12' },
+      F('Left', { flex: 'row', items: 'center', gap: 'S16' },
+        F('Icon', { w: 36, h: 36, rounded: 'R9', bg: 'A.Surface/Selected', flex: 'row', items: 'center', justify: 'center' }, I('App/Provider mark', { Provider: 'Claude' }, { name: 'Mark', exposed: true })),
+        F('Texts', { flex: 'col', gap: 'S4' },
+          F('Name row', { flex: 'row', items: 'center', gap: 'S8' }, T('App/Row label', 'A.Text/Primary', 'Work', { prop: ['Name', 'Work'], name: 'Name' }), F('Chip slot', { flex: 'row', visible: pv('In use', true) }, I('App/Chip', { Tone: 'Neutral', Label: 'In use' }, { name: 'In use chip' }))),
+          T('App/Help', 'A.Text/Dim', 'Claude · Max 5× · 62% used', { prop: ['Source', 'Claude · Max 5× · 62% used'], name: 'Source' }))),
+      Ico('chevron-right', 14, 'A.Text/Mute')));
 
   // ---- Menu bar panel ----
   add('App/Menu bar', 'The Mac menu bar\'s right end with the default item (the Claude stand-in mark and Work\'s % in amber), and the time.', Comp('App/Menu bar', { w: 340, h: 26, flex: 'row', items: 'center', justify: 'end', gap: 'S16', px: 'S12', rounded: 'R6', bg: 'A.Surface/Sidebar' },
-    I('App/Menu bar item', { Provider: 'Claude', Tone: 'Warn', Label: 'W', 'Show label': false, Value: '7%' }, { name: 'Item' }),
+    I('App/Menu bar item', { Provider: 'Claude', Tone: 'Normal', Label: 'W', 'Show label': false, Value: '62%' }, { name: 'Item' }),
     T('App/Help', 'A.Text/Dim', 'Tue 10:15', { name: 'Time' })));
 
-  add('App/Menu chat', 'The chat waiting for you, at the top of the menu panel.', Comp('App/Menu chat', { w: 316, flex: 'row', items: 'center', gap: 'S12', p: 'S12', rounded: 'R9', bg: 'A.Surface/Selected' },
-    F('Icon', { w: 28, h: 28, rounded: 'R8', bg: 'A.Surface/Control', flex: 'row', items: 'center', justify: 'center' }, T('App/Help', 'A.Text/Body', 'A', { name: 'Initial' })),
-    F('Texts', { grow: 1, flex: 'col' }, T('App/Help', 'A.Text/Dim', 'Atlas / main · waiting', { prop: ['Who', 'Atlas / main · waiting'], name: 'Who' }), T('App/Body', 'A.Text/Primary', 'Fix the login screen', { prop: ['Title', 'Fix the login screen'], name: 'Title' })),
-    T('App/Help', 'A.Text/Dim', '+1', { name: 'More' })));
+  add('App/Menu chat', 'A chat waiting for you in the menu panel: an orange dot, the project\'s initials, who is asking, the chat title and its age.', Comp('App/Menu chat', { w: 316, flex: 'row', items: 'center', gap: 'S12', px: 'S4', py: 'S8' },
+    Dot('Waiting dot', 6, 'A.Mark/In use'),
+    F('Icon', { w: 28, h: 28, rounded: 'R8', bg: 'A.Surface/Control', flex: 'row', items: 'center', justify: 'center' }, T('App/Help', 'A.Text/Body', 'AT', { prop: ['Initial', 'AT'], name: 'Initial' })),
+    F('Texts', { grow: 1, flex: 'col' }, T('App/Help', 'A.Text/Dim', 'Atlas / main · approval', { prop: ['Who', 'Atlas / main · approval'], name: 'Who' }), T('App/Row label', 'A.Text/Primary', 'Review the release notes', { prop: ['Title', 'Review the release notes'], name: 'Title' })),
+    T('App/Help', 'A.Text/Dim', '12 min', { prop: ['Age', '12 min'], name: 'Age' })));
 
   const mrow = (tone) => Comp(`Tone=${tone}`, { w: 316, flex: 'col', gap: 'S8', px: 'S4', py: 'S8' },
     F('Top', { w: 'fill', flex: 'row', items: 'center', justify: 'between' },
       F('Name row', { flex: 'row', items: 'center', gap: 'S8' }, T('App/Body', 'A.Text/Body', 'Work', { prop: ['Name', 'Work'], name: 'Name' }), Dot('In use dot', 6, 'A.Mark/In use', { visible: pv('In use', true) })),
-      F('Percent', { flex: 'row', items: 'baseline', gap: 'S4' }, T('App/Heading', 'A.Text/Primary', '7%', { prop: ['Percent', '7%'], name: 'Percent' }), T('App/Help', 'A.Text/Dim', 'left', { name: 'Left' }))),
+      F('Percent', { flex: 'row', items: 'baseline', gap: 'S4' }, T('App/Heading', tone === 'Ok' ? 'A.Text/Primary' : `A.State/${tone}`, '7%', { prop: ['Percent', '7%'], name: 'Percent' }), T('App/Help', 'A.Text/Dim', 'used', { name: 'Left' }))),
     I('App/Meter', { Kind: 'Menu' }, { name: 'Meter' }),
     F('Sub', { w: 'fill', flex: 'row', items: 'center', justify: 'between' }, T('App/Help', 'A.Text/Dim', 'Resets 1d 0h', { prop: ['Detail', 'Resets 1d 0h'], name: 'Detail' }),
-      T('App/Help', `A.State/${tone}`, 'Out in 10h 49m', { prop: ['Note', 'Out in 10h 49m'], name: 'Note' })));
-  add('App/Menu account row', 'One account in the menu panel: name, % left, meter, reset and run-out.', CSet('App/Menu account row', {}, ...tones.map(mrow)));
+      T('App/Help', tone === 'Ok' ? 'A.Text/Dim' : `A.State/${tone}`, 'Out in 10h 49m', { prop: ['Note', 'Out in 10h 49m'], name: 'Note' })));
+  add('App/Menu account row', 'One account in the menu panel: name, % used, meter, reset and pace.', CSet('App/Menu account row', {}, ...tones.map(mrow)));
 
-  add('App/Notification', 'A macOS-style banner, 360 wide, with the app icon. Project first (§46 N1): the title is the project and branch (or the account), the subtitle the chat title (or what happened), the body what happened and how long. Show project icon puts the project\'s Orca icon at the right when it has one.', Comp('App/Notification', { w: 360, flex: 'row', items: 'start', gap: 'S12', p: 'S16', rounded: 'R16', bg: 'A.Surface/Card', stroke: 'A.Line/Card', strokeWidth: 1 },
+  add('App/Notification', 'A macOS-style banner, 360 wide, with the app icon. Project first (§46 N1): the title is the project and branch (or the account), the subtitle the chat title (or what happened), the body what happened and how long. Show project icon puts the project\'s own Orca icon at the right when it has one (a stand-in image here, never a letter in a tile).', Comp('App/Notification', { w: 360, flex: 'row', items: 'start', gap: 'S12', p: 'S16', rounded: 'R16', bg: 'A.Surface/Card', stroke: 'A.Line/Card', strokeWidth: 1 },
     I('Logo/App icon', { Size: '32' }, { name: 'App icon' }),
     F('Texts', { grow: 1, flex: 'col', gap: 'S4' }, T('App/Row label', 'A.Text/Primary', 'Atlas / main', { prop: ['Title', 'Atlas / main'], name: 'Title', w: 'fill' }),
       T('App/Row label', 'A.Text/Body', 'Fix the login screen', { prop: ['Subtitle', 'Fix the login screen'], name: 'Subtitle', w: 'fill' }),
       T('App/Body', 'A.Text/Dim', 'Claude asked a question · waiting 1 min', { prop: ['Body', 'Claude asked a question · waiting 1 min'], name: 'Body', w: 'fill' })),
     F('Project icon', { w: 24, h: 24, rounded: 'R5', bg: 'A.Surface/Control', flex: 'row', items: 'center', justify: 'center', visible: pv('Show project icon', false) },
-      T('App/Help', 'A.Text/Dim', 'A', { prop: ['Project initial', 'A'], name: 'Initial' })),
+      Ico('folder', 14, 'A.Text/Dim')),
     T('App/Help', 'A.Text/Dim', 'now', { prop: ['Time', 'now'], name: 'Time' })));
 
   const field = Comp('App/Field', { w: 392, flex: 'col', gap: 'S4' },
@@ -308,13 +316,13 @@ export function appParts(prim) {
     F('Input', { w: 392, h: 34, flex: 'row', items: 'center', justify: 'between', px: 'S12', rounded: 'R8', bg: 'A.Surface/Inset', stroke: 'A.Line/Control', strokeWidth: 1 },
       T('App/Body', 'A.Text/Body', 'Home Network', { prop: ['Value', 'Home Network'], name: 'Value' }), F('Chevron', { w: 14, h: 14, visible: pv('Chevron', true) }, Ico('chevron-down', 14, 'A.Text/Dim'))));
   add('App/Field', 'A labelled text field or pop-up in a sheet.', field);
-  add('App/Wi-Fi sheet', 'Sent over Bluetooth once; after that the board joins on its own.', Comp('App/Wi-Fi sheet', { w: 440, flex: 'col', gap: 'S16', p: 'S24', rounded: 'R12', bg: 'A.Surface/Card', stroke: 'A.Line/Control', strokeWidth: 1 },
-    T('App/Heading', 'A.Text/Primary', 'Put the board on Wi-Fi', { name: 'Title' }),
-    T('App/Body', 'A.Text/Dim', 'Sent to the board over Bluetooth, once. After that it joins on its own and the Mac finds it on your network.', { name: 'Intro', w: 'fill' }),
-    I('App/Field', { Label: 'Network', Value: 'Home Network', Chevron: true }, { name: 'Network' }),
-    I('App/Field', { Label: 'Password', Value: '••••••••••••', Chevron: false }, { name: 'Password' }),
-    T('App/Help', 'A.Text/Dim', '2.4 GHz networks only. The board can\'t join 5 GHz.', { name: 'Note', w: 'fill' }),
-    F('Actions', { flex: 'row', justify: 'end', gap: 'S8', w: 'fill' }, I('App/Button', { Kind: 'Secondary', Label: 'Cancel' }, { name: 'Cancel' }), I('App/Button', { Kind: 'Primary', Label: 'Send to board' }, { name: 'Send' }))));
+  add('App/Wi-Fi sheet', 'The Change network sheet: the board uses the 2.4 GHz band; the network in use, Rescan and Other network, and Cancel.', Comp('App/Wi-Fi sheet', { w: 440, flex: 'col', gap: 'S16', p: 'S24', rounded: 'R12', bg: 'A.Surface/Card', stroke: 'A.Line/Control', strokeWidth: 1 },
+    T('App/Heading', 'A.Text/Primary', 'Change network', { name: 'Title' }),
+    T('App/Body', 'A.Text/Dim', 'The board uses your network\'s 2.4 GHz band. Most home Wi-Fi has one.', { name: 'Intro', w: 'fill' }),
+    F('Network', { w: 'fill', flex: 'row', items: 'center', justify: 'between', py: 'S8' }, T('App/Body', 'A.Text/Primary', 'Home Network', { name: 'Name' }),
+      F('Meta', { flex: 'row', items: 'center', gap: 'S12' }, I('App/Chip', { Tone: 'Neutral', Label: 'Current' }, { name: 'Current' }), Ico('lock', 14, 'A.Text/Dim'), Ico('wifi', 14, 'A.Text/Dim'), Ico('chevron-right', 14, 'A.Text/Mute'))),
+    F('Scan', { flex: 'row', gap: 'S8' }, I('App/Button', { Kind: 'Secondary', Label: 'Rescan' }, { name: 'Rescan' }), I('App/Button', { Kind: 'Secondary', Label: 'Other network…' }, { name: 'Other' })),
+    F('Actions', { flex: 'row', justify: 'end', w: 'fill' }, I('App/Button', { Kind: 'Secondary', Label: 'Cancel' }, { name: 'Cancel' }))));
 
   // ---- Settings: the Menu bar group ----
   add('App/Checkbox', 'A tick box.', CSet('App/Checkbox', {},
@@ -323,23 +331,17 @@ export function appParts(prim) {
   add('App/Text field', 'A short editable field, here the two-letter label of a menu bar account.',
     Comp('App/Text field', { w: 56, h: 28, flex: 'row', items: 'center', justify: 'center', rounded: 'R6', bg: 'A.Surface/Inset', stroke: 'A.Line/Control', strokeWidth: 1 },
       T('App/Body', 'A.Text/Body', 'W', { prop: ['Value', 'W'], name: 'Value' })));
-  add('App/Menu bar pick', 'One account in "Also show": a tick box, its provider mark, its name (with an In use chip), an editable label and a drag handle.',
-    CSet('App/Menu bar pick', {}, ...['Claude', 'Codex'].map((pr) => Comp(`Provider=${pr}`, { w: 706, flex: 'row', items: 'center', justify: 'between', py: 'S8' },
+  add('App/Menu bar pick', 'One account in "Always show": its provider mark, name (with the line "Shown while in use" for the account in use), an editable short label and a switch.',
+    CSet('App/Menu bar pick', {}, ...['Claude', 'Codex'].map((pr) => Comp(`Provider=${pr}`, { w: 746, flex: 'row', items: 'center', justify: 'between', px: 'S20', py: 'S12' },
       F('Left', { flex: 'row', items: 'center', gap: 'S12' },
-        I('App/Checkbox', { State: 'Off' }, { name: 'Checkbox', exposed: true }),
         I('App/Provider mark', { Provider: pr }, { name: 'Mark' }),
-        T('App/Row label', 'A.Text/Primary', 'Work', { prop: ['Name', 'Work'], name: 'Name' }),
-        F('Chip slot', { flex: 'row', visible: pv('In use', false) }, I('App/Chip', { Tone: 'Neutral', Label: 'In use' }, { name: 'In use chip' }))),
+        F('Texts', { flex: 'col', gap: 'S4' }, T('App/Row label', 'A.Text/Primary', 'Work', { prop: ['Name', 'Work'], name: 'Name' }),
+          T('App/Help', 'A.Text/Dim', 'Shown while in use', { vis: ['In use', false], name: 'Help' }))),
       F('Right', { flex: 'row', items: 'center', gap: 'S12' },
         I('App/Text field', {}, { name: 'Label field', exposed: true }),
-        Ico('grip-vertical', 16, 'A.Text/Mute'))))));
-  add('App/Also show', 'The "Also show" block of Settings: a title, one line of help, a Label column head and the four accounts. Put the App/Menu bar pick rows in the Accounts slot.',
-    Comp('App/Also show', { w: 746, flex: 'col', gap: 'S8', px: 'S20', py: 'S16' },
-      F('Head', { w: 'fill', flex: 'row', items: 'start', justify: 'between' },
-        F('Texts', { flex: 'col', gap: 'S4' }, T('App/Row label', 'A.Text/Primary', 'Also show', { name: 'Title' }),
-          T('App/Help', 'A.Text/Dim', 'Tick any accounts to keep in the menu bar all the time. Drag to change the order.', { name: 'Help' })),
-        T('App/Help', 'A.Text/Dim', 'Label', { name: 'Label head' })),
-      F('Accounts', { w: 'fill', flex: 'col' })),
+        I('App/Toggle', { State: 'Off' }, { name: 'Show', exposed: true }))))));
+  add('App/Also show', 'The "Always show" block of the Menu bar page: put the App/Menu bar pick rows (and App/Divider between them) in the Accounts slot.',
+    Comp('App/Also show', { w: 746, flex: 'col' }, F('Accounts', { w: 'fill', flex: 'col' })),
     { slot: 'Accounts' });
 
   add('App/Menu panel', 'The menu bar panel, 340 wide: the menu bar on top, then the panel with the waiting chat, one row per account, the desk status and the footer. Put the account rows in the Accounts slot.',
@@ -347,14 +349,65 @@ export function appParts(prim) {
       I('App/Menu bar', {}, { name: 'Menu bar' }),
       F('Panel', { w: 'fill', flex: 'col', gap: 'S8', p: 'S12', rounded: 'R12', bg: 'A.Surface/Card', stroke: 'A.Line/Control', strokeWidth: 1 },
         F('Header', { w: 'fill', flex: 'row', items: 'center', justify: 'between' }, F('Brand', { flex: 'row', items: 'center', gap: 'S8' }, I('Logo/App icon', { Size: '24' }, { name: 'Logo' }), T('App/Heading', 'A.Text/Primary', 'Mini Display', { name: 'Name' })),
-          T('App/Help', 'A.Text/Dim', 'Today $120 · 30 days $7,100', { prop: ['Spend', 'Today $120 · 30 days $7,100'], name: 'Spend' })),
-        F('Chat slot', { w: 'fill', flex: 'row', visible: pv('Show chat', true) }, I('App/Menu chat', {}, { name: 'Chat', w: 'fill' })),
+          T('App/Help', 'A.Text/Dim', 'Board on Wi-Fi', { prop: ['Spend', 'Board on Wi-Fi'], name: 'Spend' })),
+        F('Chat slot', { w: 'fill', flex: 'col', visible: pv('Show chat', true) },
+          F('Waiting head', { w: 'fill', flex: 'row', justify: 'between', px: 'S4' }, T('App/Section label', 'A.Text/Dim', 'Waiting for you', { name: 'Label' }), T('App/Help', 'A.Text/Dim', '3', { name: 'Count' })),
+          I('App/Menu chat', {}, { name: 'Chat 1', w: 'fill' }),
+          I('App/Menu chat', { Who: 'Docs · a question', Title: 'Choose a guide title', Initial: 'DO', Age: '5 min' }, { name: 'Chat 2', w: 'fill' }),
+          I('App/Menu chat', { Who: 'Orbit / app · approval', Title: 'Review sign-in flow', Initial: 'OR', Age: '1 min' }, { name: 'Chat 3', w: 'fill' })),
         F('Accounts', { w: 'fill', flex: 'col' }),
         F('Desk', { w: 'fill', flex: 'row', justify: 'center' }, I('App/Segmented', { Options: '3', Selected: '3', 'Option 1': 'Here', 'Option 2': 'Phone', 'Option 3': 'Away' }, { name: 'Desk status' })),
         I('App/Divider', {}, { name: 'Divider', w: 'fill' }),
-        F('Footer', { w: 'fill', flex: 'row', items: 'center', justify: 'between' }, I('App/Button', { Kind: 'Quiet', Label: 'Open Mini Display' }, { name: 'Open' }),
+        F('Footer', { w: 'fill', flex: 'row', items: 'center', justify: 'between' }, I('App/Button', { Kind: 'Quiet', Label: 'Open Mini Display' }, { name: 'Open' }), T('App/Help', 'A.Text/Dim', 'Updated just now', { name: 'Updated' }),
           F('Tools', { flex: 'row' }, I('App/Icon button', { Icon: 'Refresh' }, { name: 'Refresh' }), I('App/Icon button', { Icon: 'Settings' }, { name: 'Settings' }), I('App/Icon button', { Icon: 'Power' }, { name: 'Quit' }))))),
     { slot: 'Accounts' });
 
-  return PARTS;
+  // ---- Usage (the built Usage page) ----
+  const tile3 = (label, val, prop) => F(label, { w: 'fill', grow: 1, flex: 'col', gap: 'S4', p: 'S12', rounded: 'R9', bg: 'A.Surface/Inset' },
+    T('App/Help', 'A.Text/Dim', label, { name: 'Label' }), T('App/Row label', 'A.Text/Primary', val, { prop: [prop, val], name: prop }));
+  add('App/Usage card', 'An account in use on the Usage page, 365 wide: provider mark, name and plan chip, the % used big, the meter (tick for pace, optional purple Fable stretch), the reset and the pace line, then three tiles: Pace, Runs out, Burn rate. Offline readings show "Updated 55 min ago" and dashes.',
+    Comp('App/Usage card', { w: 365, flex: 'col', gap: 'S12', p: 'S20', rounded: 'R12', bg: 'A.Surface/Card', stroke: 'A.Line/Card', strokeWidth: 1 },
+      F('Head', { w: 'fill', flex: 'row', items: 'center', gap: 'S8' }, I('App/Provider mark', { Provider: 'Claude' }, { name: 'Mark', exposed: true }),
+        T('App/Heading', 'A.Text/Primary', 'Work', { prop: ['Name', 'Work'], name: 'Name' }), I('App/Chip', { Tone: 'Neutral', Label: 'Max 5×' }, { name: 'Plan', exposed: true }),
+        F('Spacer', { grow: 1, w: 1, h: 1 }), Ico('chevron-right', 14, 'A.Text/Mute')),
+      F('Figure row', { flex: 'row', items: 'baseline', gap: 'S8' }, T('App/Big figure', 'A.Text/Primary', '62%', { prop: ['Percent', '62%'], name: 'Percent' }), T('App/Body', 'A.Text/Dim', 'used', { name: 'Unit' })),
+      I('App/Meter', { Kind: 'Card' }, { name: 'Meter', exposed: true }),
+      F('Detail row', { w: 'fill', flex: 'row', justify: 'between' }, T('App/Body', 'A.Text/Dim', 'Resets in 2d 10h', { prop: ['Detail', 'Resets in 2d 10h'], name: 'Detail' }), T('App/Body', 'A.Text/Dim', '3% under pace', { prop: ['Note', '3% under pace'], name: 'Note' })),
+      F('Stats', { w: 'fill', flex: 'row', gap: 'S8' }, tile3('Pace', '−3%', 'Pace value'), tile3('Runs out', 'After reset', 'Runs out value'), tile3('Burn rate', '0.6%/h', 'Burn rate value'))));
+  add('App/Usage row', 'Another account on the Usage page: mark, name, a compact meter, % used, its pace line (or "Updated 55 min ago") and a chevron.',
+    Comp('App/Usage row', { w: 746, flex: 'row', items: 'center', gap: 'S16', px: 'S20', py: 'S16' },
+      I('App/Provider mark', { Provider: 'Claude' }, { name: 'Mark', exposed: true }),
+      T('App/Row label', 'A.Text/Primary', 'Side project', { prop: ['Name', 'Side project'], name: 'Name', w: 140 }),
+      I('App/Meter', { Kind: 'Compact' }, { name: 'Meter', exposed: true }),
+      F('Percent', { w: 96, flex: 'row', items: 'baseline', gap: 'S4' }, T('App/Heading', 'A.Text/Primary', '34%', { prop: ['Percent', '34%'], name: 'Percent' }), T('App/Help', 'A.Text/Dim', 'used', { name: 'Unit' })),
+      T('App/Body', 'A.Text/Dim', '5% under pace', { prop: ['Note', '5% under pace'], name: 'Note', grow: 1, textAlign: 'right' }),
+      Ico('chevron-right', 14, 'A.Text/Mute')));
+  add('App/Limit row', 'One limit on an account\'s page: its name, a meter and the % used.',
+    Comp('App/Limit row', { w: 746, flex: 'row', items: 'center', gap: 'S16', px: 'S20', py: 'S12' },
+      T('App/Row label', 'A.Text/Primary', 'Weekly', { prop: ['Name', 'Weekly'], name: 'Name', w: 120 }),
+      I('App/Meter', { Kind: 'Row' }, { name: 'Meter', exposed: true }),
+      T('App/Row label', 'A.Text/Primary', '62% used', { prop: ['Value', '62% used'], name: 'Value', grow: 1, textAlign: 'right' })));
+  const wbar = (h, today) => F('Day', { w: 38, h, rounded: 'R2', bg: today ? 'A.Chart/Account 1' : 'A.Meter/Track' });
+  add('App/Account summary', 'The top of an account\'s page: a card with the % used this week, when it resets and what the pace means, and a card with the last 7 days of use for the provider (shared by the accounts on this Mac).',
+    Comp('App/Account summary', { w: 746, flex: 'row', gap: 'S16' },
+      F('Week', { w: 365, h: 188, flex: 'col', justify: 'center', gap: 'S12', p: 'S24', rounded: 'R12', bg: 'A.Surface/Card', stroke: 'A.Line/Card', strokeWidth: 1 },
+        F('Figure row', { flex: 'row', items: 'baseline', gap: 'S8' }, T('App/Big figure', 'A.Text/Primary', '62%', { prop: ['Percent', '62%'], name: 'Percent' }), T('App/Body', 'A.Text/Dim', 'used this week', { name: 'Unit' })),
+        T('App/Body', 'A.Text/Dim', 'Resets Sat 10:44 PM (in 2d 10h)', { prop: ['Reset', 'Resets Sat 10:44 PM (in 2d 10h)'], name: 'Reset' }),
+        T('App/Body', 'A.Text/Dim', 'At this pace it lasts until the reset', { prop: ['Pace', 'At this pace it lasts until the reset'], name: 'Pace' })),
+      F('History', { w: 365, h: 188, flex: 'col', gap: 'S16', p: 'S20', rounded: 'R12', bg: 'A.Surface/Card', stroke: 'A.Line/Card', strokeWidth: 1 },
+        T('App/Help', 'A.Text/Dim', 'Claude use, last 7 days (shared by accounts on this Mac)', { name: 'Title', w: 'fill' }),
+        F('Bars', { w: 'fill', h: 92, flex: 'row', items: 'end', gap: 'S4' }, wbar(56), wbar(68), wbar(72), wbar(92), wbar(80), wbar(72), wbar(52, true)),
+        F('Days', { w: 'fill', flex: 'row', justify: 'between' }, T('App/Help', 'A.Text/Dim', 'Fri', { name: 'From' }), T('App/Help', 'A.Text/Dim', 'Today', { name: 'To' })))));
+
+  // ---- Notifications & sounds ----
+  const evCols = (a, b, c, d) => [F('Mac col', { w: 56, flex: 'row', items: 'center', justify: 'center' }, a), F('Board col', { w: 56, flex: 'row', items: 'center', justify: 'center' }, b), F('Sound col', { w: 168, flex: 'row', items: 'center' }, c), F('Play col', { w: 30, flex: 'row', items: 'center', justify: 'center' }, d)];
+  add('App/Event head', 'The column heads of the Events card: Mac, Board, Sound.', Comp('App/Event head', { w: 746, flex: 'row', items: 'center', gap: 'S12', px: 'S20', py: 'S12' },
+    F('Label', { grow: 1, h: 1 }), ...evCols(T('App/Help', 'A.Text/Dim', 'Mac', { name: 'Mac' }), T('App/Help', 'A.Text/Dim', 'Board', { name: 'Board' }), T('App/Help', 'A.Text/Dim', 'Sound', { name: 'Sound' }), F('Spacer', { w: 1, h: 1 }))));
+  add('App/Event row', 'One event: what happened, whether the Mac and the board tell you, and which sound the board plays (with a preview). A sound of None disables the preview.',
+    Comp('App/Event row', { w: 746, flex: 'row', items: 'center', gap: 'S12', px: 'S20', py: 'S12' },
+      T('App/Row label', 'A.Text/Primary', 'Running out', { prop: ['Event', 'Running out'], name: 'Event', grow: 1 }),
+      ...evCols(I('App/Toggle', { State: 'On' }, { name: 'Mac', exposed: true }), I('App/Toggle', { State: 'On' }, { name: 'Board', exposed: true }), I('App/Select', { Value: 'Fall' }, { name: 'Sound', exposed: true }), I('App/Icon button', { Icon: 'Play' }, { name: 'Preview' }))));
+
+  const RETIRED = new Set(['App/Account row', 'App/Fable row', 'App/Checkbox']);
+  return PARTS.filter((x) => !RETIRED.has(x.name));
 }
