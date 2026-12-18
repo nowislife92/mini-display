@@ -6,6 +6,7 @@
 //! wins. Writing edits
 //! the file line by line so comments, blank lines, unknown keys and their
 //! order survive a round trip through the GUI.
+use crate::usage::Provider;
 
 use std::fmt;
 use std::fs;
@@ -795,6 +796,18 @@ pub struct Settings {
     pub menu_in_use: bool,
     /// Show percent used in place of percent remaining.
     pub menu_used: bool,
+    /// Mac-only GitHub account. Never added to a path list.
+    pub copilot: bool,
+    /// Insertion index in the Mac list, default last.
+    pub copilot_position: Option<usize>,
+    /// Optional custom Mac name.
+    pub copilot_name: String,
+    /// Pin a third menu item explicitly.
+    pub copilot_menu: bool,
+    /// Short name for the menu.
+    pub copilot_label: String,
+    /// Opt out of Mac alerts.
+    pub copilot_muted: bool,
     /// Additional menu items, keyed by profile folder.
     pub menu_also: Vec<PathBuf>,
     /// Independent ordering for the menu bar.
@@ -1041,29 +1054,32 @@ impl Settings {
             && if back { self.notify_back } else { self.notify_running_out }
     }
 
-    /// Every account: the Claude Code folders, then the Codex ones (`true`).
-    pub fn accounts(&self) -> impl Iterator<Item = (&PathBuf, bool)> {
-        self.config_dirs.iter().map(|d| (d, false)).chain(self.codex_dirs.iter().map(|d| (d, true)))
+    /// Folder accounts only. This is the complete board and local log domain.
+    pub fn accounts(&self) -> impl Iterator<Item = (&PathBuf, Provider)> {
+        self.config_dirs
+            .iter()
+            .map(|d| (d, Provider::Claude))
+            .chain(self.codex_dirs.iter().map(|d| (d, Provider::Codex)))
     }
 
     /// Every account in `account_order`: the listed folders first (each
     /// once, only those that are accounts), then the rest as `accounts()`
     /// gives them. For showing them; picking the shown one never reads it.
-    pub fn accounts_in_order(&self) -> Vec<(&PathBuf, bool)> {
+    pub fn accounts_in_order(&self) -> Vec<(&PathBuf, Provider)> {
         self.ordered_accounts(&self.account_order)
     }
 
     /// The menu bar list in display order, including unchecked accounts.
-    pub fn menu_accounts(&self) -> Vec<(&PathBuf, bool)> {
+    pub fn menu_accounts(&self) -> Vec<(&PathBuf, Provider)> {
         if self.menu_order.is_empty() {
             return self.accounts_in_order();
         }
         self.ordered_accounts(&self.menu_order)
     }
 
-    fn ordered_accounts(&self, order: &[PathBuf]) -> Vec<(&PathBuf, bool)> {
-        let all: Vec<(&PathBuf, bool)> = self.accounts().collect();
-        let mut out: Vec<(&PathBuf, bool)> = Vec::with_capacity(all.len());
+    fn ordered_accounts(&self, order: &[PathBuf]) -> Vec<(&PathBuf, Provider)> {
+        let all: Vec<(&PathBuf, Provider)> = self.accounts().collect();
+        let mut out: Vec<(&PathBuf, Provider)> = Vec::with_capacity(all.len());
         for want in order {
             if let Some(a) = all.iter().find(|(d, _)| *d == want) {
                 if !out.iter().any(|(d, _)| *d == a.0) {
@@ -1085,6 +1101,9 @@ impl Settings {
         self.app_appearance = 0;
         self.menu_key = "M".into();
         self.menu_used = false;
+        self.copilot_menu = false;
+        self.copilot_label.clear();
+        self.copilot_muted = false;
         self.menu_in_use = true;
         self.menu_also.clear();
         self.menu_order.clear();
@@ -1106,6 +1125,15 @@ impl Settings {
     pub fn mac_label(&self, dir: &PathBuf) -> Option<&str> {
         self.mac_labels.iter().find(|(d, _)| d == dir).map(|(_, l)| l.as_str()).or_else(|| self.account_label(dir))
     }
+    /// Board event order is chat, back, warning, then limit, question, weather.
+    pub fn board_sounds(&self) -> ([u8; 3], [u8; 3]) {
+        if self.board_sound {
+            (self.sounds, self.other_sounds)
+        } else {
+            ([0; 3], [0; 3])
+        }
+    }
+
     /// Look up any notification sound by event number.
     pub fn event_sound(&self, i: usize) -> u8 {
         self.sounds.iter().chain(self.other_sounds.iter()).nth(i).copied().unwrap_or_default()
@@ -1166,7 +1194,7 @@ impl Settings {
             reset_chime: on_off(cfg.get("reset_chime").or_else(|| cfg.get("chime")), false),
             alert_chime: on_off(cfg.get("alert_chime").or_else(|| cfg.get("beep")), false),
             other_sounds: [
-                ("sound_limit", 3),
+                ("sound_limit", 7),
                 (
                     "sound_question",
                     if on_off(cfg.get("alert_chime").or_else(|| cfg.get("beep")), true) { 6 } else { 0 },
@@ -1258,6 +1286,12 @@ impl Settings {
             notify_chats: on_off(cfg.get("notify_chats"), false),
             menu_in_use: on_off(cfg.get("menu_in_use"), true),
             menu_used: on_off(cfg.get("menu_used"), false),
+            copilot: on_off(cfg.get("copilot"), false),
+            copilot_position: cfg.get("copilot_position").and_then(|p| p.parse().ok()),
+            copilot_name: cfg.get("copilot_name").unwrap_or_default().to_owned(),
+            copilot_menu: on_off(cfg.get("copilot_menu"), false),
+            copilot_label: cfg.get("copilot_label").unwrap_or_default().to_owned(),
+            copilot_muted: on_off(cfg.get("copilot_muted"), false),
             menu_also: parse_dir_list(cfg.get("menu_also").unwrap_or(""), paths),
             menu_order: parse_dir_list(cfg.get("menu_order").unwrap_or(""), paths),
             keep_awake,
@@ -1375,6 +1409,24 @@ impl Settings {
     pub fn apply_to(&self, cfg: &mut ConfigFile, paths: &Paths) {
         let mut current = Settings::from_config(cfg, paths, None);
         current.apply_codex_default(cfg, self.codex_default.clone());
+        for (key, val, old) in [
+            ("copilot_name", &self.copilot_name, &current.copilot_name),
+            ("copilot_label", &self.copilot_label, &current.copilot_label),
+        ] {
+            if val != old {
+                if val.trim().is_empty() {
+                    cfg.remove(key)
+                } else {
+                    cfg.set(key, val.trim())
+                }
+            }
+        }
+        if self.copilot_position != current.copilot_position {
+            match self.copilot_position {
+                Some(index) => cfg.set("copilot_position", &index.to_string()),
+                None => cfg.remove("copilot_position"),
+            }
+        }
         let home = &paths.home;
         let list = |dirs: &[PathBuf]| -> String {
             dirs.iter()
@@ -1416,6 +1468,9 @@ impl Settings {
             ("reset_chime", "chime", self.reset_chime, current.reset_chime),
             ("alert_chime", "beep", self.alert_chime, current.alert_chime),
             ("percent_used", "", self.percent_used, current.percent_used),
+            ("copilot", "", self.copilot, current.copilot),
+            ("copilot_menu", "", self.copilot_menu, current.copilot_menu),
+            ("copilot_muted", "", self.copilot_muted, current.copilot_muted),
             ("knock", "", self.knock, current.knock),
             ("follow_orca", "", self.follow_orca, current.follow_orca),
             ("offline_clock", "", self.offline_clock, current.offline_clock),
@@ -1753,7 +1808,7 @@ mod tests {
         let s = settings("config_dirs = ~/p, ~/w, ~/d\ncodex_dirs = ~/.codex\naccount_order = ~/w, ~/.codex, ~/p\n");
         let order: Vec<PathBuf> = s.accounts_in_order().into_iter().map(|(d, _)| d.clone()).collect();
         assert_eq!(order, vec![home("w"), home(".codex"), home("p"), home("d")]);
-        let codex: Vec<bool> = s.accounts_in_order().into_iter().map(|(_, c)| c).collect();
+        let codex: Vec<bool> = s.accounts_in_order().into_iter().map(|(_, c)| c == Provider::Codex).collect();
         assert_eq!(codex, vec![false, true, false, false]);
         // accounts() itself is unchanged: picking the shown account doesn't read the order.
         assert_eq!(s.accounts().next().map(|(d, _)| d.clone()), Some(home("p")));
@@ -1852,6 +1907,29 @@ mod tests {
         assert_eq!(settings("brightness_day = 1\n").brightness_day, 8, "the old four-step key");
         assert_eq!(odd.desk_url, DEFAULT_DESK_URL);
         assert_eq!(settings("desk_url = http://h:1/\n").desk_url, "http://h:1");
+    }
+
+    #[test]
+    fn ding_defaults_preserve_explicit_sounds_and_legacy_mutes() {
+        let fresh = settings("");
+        assert_eq!(fresh.sounds, [1, 2, 3]);
+        assert_eq!(fresh.other_sounds, [7, 6, 0]);
+        let mut seen = std::collections::HashSet::new();
+        for sound in fresh.sounds.into_iter().chain(fresh.other_sounds) {
+            assert!(sound == 0 || seen.insert(sound), "duplicate event default {sound}");
+        }
+        let saved = settings("sound_chat = 4\nsound_back = 5\nsound_warning = 0\nsound_limit = 8\nsound_question = 7\nsound_weather = 3\nboard_volume = 40\n");
+        assert_eq!(saved.sounds, [4, 5, 0]);
+        assert_eq!(saved.other_sounds, [8, 7, 3]);
+        assert_eq!(saved.board_volume, 40);
+        let mut quiet = saved;
+        quiet.board_sound = false;
+        assert_eq!(quiet.board_sounds(), ([0; 3], [0; 3]));
+        quiet.board_sound = true;
+        assert_eq!(quiet.board_sounds(), ([4, 5, 0], [8, 7, 3]));
+        let muted = settings("beep = off\n");
+        assert_eq!(muted.sounds[0], 0);
+        assert_eq!(muted.other_sounds[1], 0);
     }
 
     #[test]
@@ -2015,10 +2093,10 @@ mod tests {
 
         // The listed account it names, Claude Code folders first.
         let s = settings("config_dirs = ~/.claude, ~/b\ncodex_dirs = ~/.codex\ndevice_account = ~/b/\n");
-        let accounts: Vec<(&PathBuf, bool)> = s.accounts().collect();
+        let accounts: Vec<(&PathBuf, Provider)> = s.accounts().collect();
         let (claude, b, codex) =
             (PathBuf::from("/home/u/.claude"), PathBuf::from("/home/u/b"), PathBuf::from("/home/u/.codex"));
-        assert_eq!(accounts, vec![(&claude, false), (&b, false), (&codex, true)]);
+        assert_eq!(accounts, vec![(&claude, Provider::Claude), (&b, Provider::Claude), (&codex, Provider::Codex)]);
         // As the list spells it (`~/b`, not `~/b/`), whatever the OS's separator.
         assert_eq!(s.chosen_account().map(|d| d.as_os_str()), Some(s.config_dirs[1].as_os_str()));
         assert_eq!(settings("device_account = ~/elsewhere\n").chosen_account(), None, "not listed: automatic");

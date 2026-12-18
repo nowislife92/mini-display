@@ -12,6 +12,9 @@ bool wifi_scan_page(char* out, size_t capacity);
 void wifi_forget();
 const char* wifi_take();
 bool wifi_send(const char* json);
+uint32_t wifi_owner();
+bool wifi_busy();
+bool wifi_send_to(uint32_t peer, const char* json);
 bool ble_provision_allowed();
 #else
 inline void wifi_check() {}
@@ -35,6 +38,9 @@ inline void wifi_forget() {}
 inline const char* wifi_take() {
     return nullptr;
 }
+inline uint32_t wifi_owner() { return 0; }
+inline bool wifi_busy() { return false; }
+inline bool wifi_send_to(uint32_t, const char*) { return false; }
 inline bool wifi_send(const char*) {
     return false;
 }
@@ -45,6 +51,7 @@ inline bool ble_provision_allowed() {
 bool cable_online();
 bool cable_event(const char* json);
 int active_link();
+int displayed_link();
 int saved_link();
 void transport_start();
 void cable_poll(bool ok);

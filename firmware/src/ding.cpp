@@ -96,8 +96,9 @@ float ding_value_style(uint32_t n, uint32_t rate, DingStyle style) {
         return 0.7f * pitched(t - 0.0f, 659.3f, 0.008f, 0.22f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate) +
                0.7f * pitched(t - 0.13f, 987.8f, 0.008f, 0.22f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate);
     case 3:
-        return 0.7f * pitched(t - 0.0f, 987.8f, 0.008f, 0.22f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate) +
-               0.7f * pitched(t - 0.13f, 659.3f, 0.008f, 0.22f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate);
+        return 0.78f * pitched(t, 784.0f, 0.008f, 0.07f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate) +
+               0.78f * pitched(t - 0.18f, 659.3f, 0.008f, 0.07f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate) +
+               0.82f * pitched(t - 0.36f, 523.25f, 0.008f, 0.26f, 0.0f, 0.05f, 0.0f, 0.0f, 0.0f, rate);
     case 4:
         return 0.86f * pitched(t - 0.0f, 784.0f, 0.002f, 0.09f, 0.012f, 0.25f, 0.08f, 0.0f, 0.0f, rate);
     case 5:

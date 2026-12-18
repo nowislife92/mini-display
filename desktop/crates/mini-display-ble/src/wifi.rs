@@ -1,5 +1,6 @@
 //! Owner-provisioned board transport. Discovery, handshakes and WebSocket IO
 //! stay on a worker thread. Only the daemon decides which writer gets a frame.
+mod update;
 use crate::{device_event, DeviceEvent, MAX_WRITE, TX_UUID};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use ring::{
@@ -20,6 +21,7 @@ use std::{
 };
 use tokio::sync::Notify;
 use tungstenite::{Message, WebSocket};
+pub use update::Flash;
 
 type Result<T> = std::result::Result<T, ()>;
 const PORT: u16 = 4280;
@@ -254,7 +256,7 @@ impl Session {
         Ok(aead::Nonce::assume_unique_for_key(iv))
     }
     fn seal(&mut self, bytes: &[u8], tag: [u8; 4]) -> Result<Message> {
-        if bytes.is_empty() || bytes.len() > MAX_WRITE {
+        if bytes.is_empty() || !update::valid_outgoing(bytes) {
             return Err(());
         }
         let mut data = bytes.to_vec();
@@ -293,6 +295,7 @@ fn boot_sample(reply: &[u8]) -> Option<(u64, u64, Option<bool>)> {
 }
 
 struct Socket {
+    flash: Option<Flash>,
     version: Option<String>,
     ws: WebSocket<TcpStream>,
     session: Session,
@@ -320,7 +323,7 @@ impl Socket {
             return Err(());
         };
         let session = Session::derive(&profile.key, &mac, &board)?;
-        let mut sock = Self { ws, session, version: None };
+        let mut sock = Self { ws, session, version: None, flash: None };
         sock.send(br#"{"hello":1}"#)?;
         if sock.receive().ok().flatten().as_deref() != Some(br#"{"ready":1}"#) {
             log::warn!("Wi-Fi: auth failed (no verified ready reply)");
@@ -338,6 +341,12 @@ impl Socket {
         if let Some((ms, reason, vbus)) = boot_sample(&reply) {
             log::info!("Wi-Fi: board uptime {ms} ms, reset reason {reason}, VBUS {vbus:?}");
         }
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&reply) {
+            if let (Some(free), Some(largest)) = (v["mem"][0].as_u64(), v["mem"][1].as_u64()) {
+                log::info!("Wi-Fi connected: internal free {free}, largest {largest}");
+            }
+        }
+        sock.flash = serde_json::from_slice(&reply).ok();
         sock.version = serde_json::from_slice::<serde_json::Value>(&reply)
             .ok()
             .and_then(|v| v["ver"].as_str().filter(|x| x.starts_with("mini-")).map(str::to_owned));
@@ -360,8 +369,12 @@ impl Socket {
         }
     }
 }
-type Write = (Vec<u8>, tokio::sync::oneshot::Sender<bool>);
+enum Write {
+    Payload(Vec<u8>, tokio::sync::oneshot::Sender<bool>),
+    Update(update::Upload),
+}
 enum State {
+    Flash(Flash),
     Ready(IpAddr, Instant, Option<String>),
     Ack(Instant),
     Signal(i32),
@@ -405,6 +418,9 @@ fn run(profile: Profile, queue: Receiver<Write>, tx: SyncSender<State>, transiti
     };
     log::info!("Wi-Fi: authenticated and acknowledged at {} ms", epoch.elapsed().as_millis());
     tx.send(State::Ready(ip, Instant::now(), sock.version.take())).map_err(|_| ())?;
+    if let Some(f) = sock.flash.take() {
+        tx.send(State::Flash(f)).map_err(|_| ())?;
+    }
     transition.notify_one();
     serve_socket(sock, queue, tx)
 }
@@ -419,7 +435,12 @@ fn serve_socket(mut sock: Socket, queue: Receiver<Write>, tx: SyncSender<State>)
     while ack.elapsed() < ACK_LIMIT {
         if pending.is_none() {
             match queue.try_recv() {
-                Ok((frame, done)) => {
+                Ok(Write::Update(upload)) => {
+                    let result = upload.run(&mut sock, &tx);
+                    let _ = upload.result.send(result);
+                    return Ok(());
+                }
+                Ok(Write::Payload(frame, done)) => {
                     if done.is_closed() {
                         return Err(());
                     }
@@ -442,6 +463,11 @@ fn serve_socket(mut sock: Socket, queue: Receiver<Write>, tx: SyncSender<State>)
             if let Some(rssi) = pulse.filter(|s| *s < 0) {
                 let _ = tx.try_send(State::Signal(rssi));
             }
+            if pulse.is_some() {
+                if let Ok(f) = serde_json::from_slice::<Flash>(&frame) {
+                    tx.try_send(State::Flash(f)).map_err(|_| ())?;
+                }
+            }
             if payload_ack || pulse.is_some() {
                 ack = Instant::now();
                 awaiting_probe = false;
@@ -454,6 +480,11 @@ fn serve_socket(mut sock: Socket, queue: Receiver<Write>, tx: SyncSender<State>)
             } else if frame == br#"{"err":true}"# {
                 log::warn!("Wi-Fi: board rejected a payload");
                 return Err(());
+            }
+            // The heartbeat carries a battery sample for the OTA check,
+            // but lacks the separate gauge event's weather fields.
+            if pulse.is_some() {
+                continue;
             }
             let event = if frame == br#"{"refresh":true}"# {
                 Some(DeviceEvent::Refresh)
@@ -469,6 +500,7 @@ fn serve_socket(mut sock: Socket, queue: Receiver<Write>, tx: SyncSender<State>)
     Err(())
 }
 struct Worker {
+    flash: Option<Flash>,
     version: Option<String>,
     queue: SyncSender<Write>,
     events: Receiver<State>,
@@ -489,7 +521,7 @@ impl Worker {
                 transition.notify_one();
             })
             .ok()?;
-        Some(Self { queue, events, version: None, acknowledged: None })
+        Some(Self { queue, events, flash: None, version: None, acknowledged: None })
     }
 
     fn live(&self) -> bool {
@@ -621,7 +653,7 @@ impl Lan {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let why = match self.worker.as_ref().filter(|w| w.live()) {
             None => "no current receipt",
-            Some(w) if w.queue.try_send((bytes.to_vec(), tx)).is_err() => "session stopped before send",
+            Some(w) if w.queue.try_send(Write::Payload(bytes.to_vec(), tx)).is_err() => "session stopped before send",
             Some(_) => match tokio::time::timeout(WRITE_ACK_TIMEOUT, rx).await {
                 Ok(Ok(true)) => {
                     self.retried = false;
@@ -712,7 +744,8 @@ impl Lan {
         if pending["id"].is_string() != usb {
             return;
         }
-        if usb && reply["ok"] == true && pending["ssid"].is_string() && reply["id"] != pending["id"] {
+        let expected = pending["id"].as_str().or_else(|| self.saved_id());
+        if reply["ok"] == true && pending["ssid"].is_string() && expected.is_some_and(|id| reply["id"] != id) {
             return;
         }
         self.answer(reply);
@@ -753,6 +786,7 @@ impl Lan {
             self.reply(reply["err"].as_str().unwrap_or("Wi-Fi setup failed"));
             return;
         }
+        let previous = self.profile.clone();
         if w["forget"] == true && reply["forgotten"] == true {
             self.profile = None;
         } else {
@@ -771,6 +805,7 @@ impl Lan {
         if self.persist().is_ok() {
             self.reply("OK")
         } else {
+            self.profile = previous;
             self.reply("Could not save the board link")
         }
     }
@@ -803,6 +838,7 @@ impl Lan {
         if let Some(w) = self.worker.as_mut() {
             loop {
                 match w.events.try_recv() {
+                    Ok(State::Flash(f)) => w.flash = Some(f),
                     Ok(State::Signal(v)) => self.signal = Some(v),
                     Ok(State::Ack(at)) => {
                         self.settled = w.acknowledged.is_some();
@@ -846,7 +882,41 @@ impl Lan {
 mod tests {
     use super::*;
     #[test]
-    fn usb_reset_forgets_only_the_matching_network() {
+    fn reconnect_repair_and_failed_join_preserve_the_saved_profile() {
+        let root = std::env::temp_dir().join(format!("mini-profile-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut lan = Lan::new(&root);
+        let id = "aa:bb:cc:dd:ee:ff";
+        lan.profile =
+            Some(Profile { ssid: "Fixture".into(), ip: "192.0.2.4".parse().unwrap(), id: id.into(), key: [7; 32] });
+        lan.persist().unwrap();
+        let before = fs::read(root.join(PROFILE)).unwrap();
+        // Losing the BLE bond, entering pair-again, then reconnecting the
+        // same owner is a pause, never a Forget request.
+        for paused in [false, true, false] {
+            lan.tick_with(1, paused, true, mock_worker);
+            lan.restart();
+            assert_eq!(Lan::new(&root).saved_id(), Some(id));
+        }
+        private_file(&root, REQUEST, &setup("Replacement", "dummy", "UTC0").unwrap()).unwrap();
+        assert!(lan.setup_frame(2, true, None).is_some());
+        lan.answer_from(&serde_json::json!({"ok":true,"ip":"192.0.2.2","id":"not-this-board"}), false);
+        assert!(lan.pending.is_some());
+        lan.answer_from(&serde_json::json!({"ok":false,"err":"auth"}), false);
+        assert!(fs::read(root.join(PROFILE)).unwrap() == before);
+        private_file(&root, REQUEST, &setup("Replacement", "dummy", "UTC0").unwrap()).unwrap();
+        assert!(lan.setup_frame(4, true, None).is_some());
+        lan.answer_from(&serde_json::json!({"ok":true,"ip":"192.0.2.5","id":id}), false);
+        assert_eq!(known_network(&root).as_deref(), Some("Replacement"));
+        let new = Lan::new(&root).profile.unwrap();
+        assert!(new.key != [7; 32]);
+        lan.forget_board(id).unwrap();
+        assert!(Lan::new(&root).profile.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn explicit_unpair_forgets_only_the_matching_network() {
         let root = std::env::temp_dir().join(format!("mini-reset-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let mut lan = Lan::new(&root);
@@ -871,7 +941,7 @@ mod tests {
         assert!(lan.network().is_none());
         let (queue, _rx) = mpsc::sync_channel(1);
         let (tx, events) = mpsc::sync_channel(4);
-        lan.worker = Some(Worker { queue, events, version: None, acknowledged: None });
+        lan.worker = Some(Worker { queue, events, flash: None, version: None, acknowledged: None });
         assert!(lan.network().is_none());
         let start = Instant::now();
         tx.send(State::Ready("192.0.2.1".parse().unwrap(), start, Some("mini-2.9.2".into()))).unwrap();
@@ -892,7 +962,7 @@ mod tests {
     fn mock_worker(_: Profile, _: Arc<Notify>) -> Option<Worker> {
         let (queue, _) = mpsc::sync_channel(1);
         let (_, events) = mpsc::sync_channel(1);
-        Some(Worker { queue, events, version: None, acknowledged: None })
+        Some(Worker { queue, events, flash: None, version: None, acknowledged: None })
     }
 
     #[test]
@@ -902,7 +972,7 @@ mod tests {
             Some(Profile { ssid: "Test".into(), ip: "127.0.0.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
         let (queue, _rx) = mpsc::sync_channel(1);
         let (tx, events) = mpsc::sync_channel(1);
-        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        lan.worker = Some(Worker { queue, events, flash: None, version: None, acknowledged: Some(Instant::now()) });
         // A healthy connection suppresses all work. A lost one earns one immediate try.
         lan.tick_with(99, false, true, |_, _| panic!("healthy session must not be restarted"));
         assert!(lan.network().is_some());
@@ -920,7 +990,8 @@ mod tests {
         for confirmed in [true, false] {
             let (queue, _rx) = mpsc::sync_channel::<Write>(1);
             let (tx, events) = mpsc::sync_channel(1);
-            lan.worker = Some(Worker { queue, events, version: None, acknowledged: confirmed.then(Instant::now) });
+            lan.worker =
+                Some(Worker { queue, events, flash: None, version: None, acknowledged: confirmed.then(Instant::now) });
             drop(tx);
             lan.tick_with(100, false, true, mock_worker);
             assert_eq!(lan.retry, if confirmed { 100 } else { 160 });
@@ -935,7 +1006,7 @@ mod tests {
                 Some(Profile { ssid: "Test".into(), ip: "192.0.2.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
             let (queue, _rx) = mpsc::sync_channel::<Write>(1);
             let (tx, events) = mpsc::sync_channel(1);
-            lan.worker = Some(Worker { queue, events, version: None, acknowledged: None });
+            lan.worker = Some(Worker { queue, events, flash: None, version: None, acknowledged: None });
             drop(tx);
             lan.tick(100, false, standby);
             assert_eq!(lan.retry, 100 + delay);
@@ -970,7 +1041,7 @@ mod tests {
         let mut lan = Lan::new(&std::env::temp_dir().join("mini-usb-lost"));
         let (queue, _rx) = mpsc::sync_channel::<Write>(1);
         let (_tx, events) = mpsc::sync_channel(1);
-        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        lan.worker = Some(Worker { queue, events, flash: None, version: None, acknowledged: Some(Instant::now()) });
         lan.retry_unavailable();
         assert!(lan.worker.is_some());
         lan.worker.as_mut().unwrap().acknowledged = None;
@@ -1009,9 +1080,9 @@ mod tests {
         let mut lan = Lan::new(&std::env::temp_dir().join("mini-slow-ack-test"));
         let (queue, rx) = mpsc::sync_channel::<Write>(1);
         let (_tx, events) = mpsc::sync_channel(1);
-        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        lan.worker = Some(Worker { queue, events, flash: None, version: None, acknowledged: Some(Instant::now()) });
         let board = std::thread::spawn(move || {
-            let (_, done) = rx.recv().unwrap();
+            let Write::Payload(_, done) = rx.recv().unwrap() else { panic!() };
             std::thread::sleep(Duration::from_millis(2200));
             let _ = done.send(true);
         });
@@ -1024,11 +1095,11 @@ mod tests {
         let mut lan = Lan::new(&std::env::temp_dir().join("mini-ack-test-empty"));
         let (queue, rx) = mpsc::sync_channel::<Write>(1);
         let (_tx, events) = mpsc::sync_channel(1);
-        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        lan.worker = Some(Worker { queue, events, flash: None, version: None, acknowledged: Some(Instant::now()) });
         let board = std::thread::spawn(move || {
-            let (_, done) = rx.recv().unwrap();
+            let Write::Payload(_, done) = rx.recv().unwrap() else { panic!() };
             done.send(true).unwrap();
-            let (_, dropped) = rx.recv().unwrap();
+            let Write::Payload(_, dropped) = rx.recv().unwrap() else { panic!() };
             drop(dropped);
         });
         assert!(lan.write(b"write").await);
@@ -1153,7 +1224,7 @@ mod tests {
             Some(Profile { ssid: "Live".into(), ip: "127.0.0.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
         let (queue, _rx) = mpsc::sync_channel(1);
         let (_tx, events) = mpsc::sync_channel(1);
-        lan.worker = Some(Worker { queue, events, version: None, acknowledged: Some(Instant::now()) });
+        lan.worker = Some(Worker { queue, events, flash: None, version: None, acknowledged: Some(Instant::now()) });
         for id in [None, Some("A")] {
             private_file(&root, REQUEST, br#"{"wifi":{"scan":22}}"#).unwrap();
             lan.retry_unavailable();

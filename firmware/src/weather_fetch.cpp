@@ -48,6 +48,7 @@ struct Job {
 };
 static std::atomic<bool> complete;
 static Job* in_flight;
+bool weather_fetching() { return in_flight != nullptr; }
 static esp_err_t receive(esp_http_client_event_t* e) {
     if (e->event_id != HTTP_EVENT_ON_DATA)
         return ESP_OK;
@@ -200,6 +201,7 @@ int64_t weather_now() {
 void weather_tls_setup() {}
 void weather_setup() {}
 void weather_configure(const WeatherOptions& next) { options = next; }
+bool weather_fetching() { return false; }
 void weather_tick() {}
 void weather_preview(const Forecast& value, WeatherNotice notice) {
     current = value;

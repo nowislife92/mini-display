@@ -1,4 +1,4 @@
-use super::super::widgets::{menu_button, menu_row, popover_menu};
+use super::super::widgets::{menu_button, menu_row, popover_menu, Rows};
 use super::*;
 use gpui::{Corner, Div, FontWeight};
 fn other_app_connected(home: &Path, id: Option<&str>) -> bool {
@@ -43,13 +43,18 @@ pub(super) fn panel(t: &Theme) -> Div {
         .flex_col()
         .flex_shrink_0()
         .rounded(px(10.))
-        .border(px(0.5))
+        .border(t.hairline)
         .border_color(t.line)
         .bg(t.panel)
         .px(px(14.))
         .text_color(t.text)
         .text_size(px(14.))
 }
+pub(super) fn group(t: &Theme) -> Rows {
+    // The panel already provides the 14 pt horizontal inset.
+    Rows::new(panel(t), t, 0.)
+}
+
 pub(super) fn title(t: &Theme, name: &'static str, subtitle: impl Into<SharedString>) -> Div {
     div()
         .flex()
@@ -74,27 +79,21 @@ pub(super) fn line(
     sub: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> Div {
+    row_label(t, name, sub).child(control)
+}
+
+pub(super) fn row_label(t: &Theme, name: impl Into<SharedString>, sub: impl Into<SharedString>) -> Div {
     let sub = sub.into();
-    div()
-        .flex()
-        .items_center()
-        .flex_wrap()
-        .gap(px(16.))
-        .min_h(px(52.))
-        .py(px(9.))
-        .border_b(px(0.5))
-        .border_color(t.line)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(112.))
-                .gap(px(3.))
-                .child(div().text_size(px(13.5)).font_weight(FontWeight(550.)).child(name.into()))
-                .when(!sub.is_empty(), |d| d.child(div().text_size(px(12.5)).text_color(t.dim).child(sub))),
-        )
-        .child(control)
+    div().flex().items_center().flex_wrap().gap(px(16.)).min_h(px(52.)).py(px(9.)).child(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(112.))
+            .gap(px(3.))
+            .child(div().text_size(px(13.5)).font_weight(FontWeight(550.)).child(name.into()))
+            .when(!sub.is_empty(), |d| d.child(div().text_size(px(12.5)).text_color(t.dim).child(sub))),
+    )
 }
 fn offline_outline(t: &Theme) -> Div {
     div()
@@ -156,6 +155,27 @@ impl SettingsView {
         cx: &mut Context<Self>,
         change: impl Fn(&mut Settings, usize) + Copy + 'static,
     ) -> Div {
+        self.pick_action(t, id, choices, selected, window, cx, move |v, i| {
+            v.save(|s, _| change(s, i));
+        })
+    }
+    fn preview_event(&mut self, event: usize, sound: u8) {
+        self.sound_feedback = (sound > 0).then(|| {
+            let sent = crate::preview::play(&self.paths.state_dir, sound, None).is_ok();
+            (event, std::time::Instant::now(), sent)
+        });
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn pick_action(
+        &self,
+        t: &Theme,
+        id: &'static str,
+        choices: &[&'static str],
+        selected: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+        change: impl Fn(&mut Self, usize) + Copy + 'static,
+    ) -> Div {
         let mut el = div().flex().flex_col().items_end().child(menu_button(
             t,
             id,
@@ -183,7 +203,7 @@ impl SettingsView {
                         cx.listener(move |v, _, w, cx| {
                             v.picker = None;
                             w.blur();
-                            v.save(|s, _| change(s, i));
+                            change(v, i);
                             cx.notify()
                         }),
                     )
@@ -208,6 +228,20 @@ impl SettingsView {
         }
         el
     }
+    fn adjust_level(&mut self, night: bool, step: u8) {
+        self.save(|s, _| {
+            if night {
+                s.brightness_night = step;
+            } else {
+                // Sunrise and sunset uses this slider as its daytime target.
+                if s.brightness_mode == 0 {
+                    s.brightness_mode = 2;
+                }
+                s.brightness_day = step;
+            }
+        });
+    }
+
     fn levels(&self, t: &Theme, night: bool, cx: &mut Context<Self>) -> Div {
         let step = if night { self.settings.brightness_night } else { self.settings.brightness_day };
         let mut bars = div().flex().items_center();
@@ -215,18 +249,19 @@ impl SettingsView {
             let id = format!("{}-{}", if night { "night" } else { "day" }, i);
             bars = bars.child(
                 div()
-                    .id(SharedString::from(id))
+                    .id(SharedString::from(id.clone()))
+                    .debug_selector(move || id)
                     .tooltip(crate::ui::widgets::tooltip(format!("Brightness {}", i + 1)))
                     .py(px(11.))
                     .on_click(cx.listener(move |v, _, _, cx| {
-                        v.save(|s, _| if night { s.brightness_night = i } else { s.brightness_day = i });
+                        v.adjust_level(night, i);
                         cx.notify()
                     }))
                     .on_mouse_move(cx.listener(move |v, ev: &gpui::MouseMoveEvent, _, cx| {
                         if !ev.dragging() || step == i {
                             return;
                         }
-                        v.save(|s, _| if night { s.brightness_night = i } else { s.brightness_day = i });
+                        v.adjust_level(night, i);
                         cx.notify()
                     }))
                     .child(
@@ -246,7 +281,7 @@ impl SettingsView {
     }
     pub(super) fn display_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
-        let screen = panel(t)
+        let screen = group(t)
             .child(line(
                 t,
                 "Appearance",
@@ -281,27 +316,39 @@ impl SettingsView {
                     |s, v| s.clock = v,
                 ),
             ));
-        let brightness = panel(t)
+        let monitor = self.snap.as_ref().is_some_and(|s| s.connections.monitor_brightness);
+        let target = cx.entity().downgrade();
+        let brightness = group(t)
             .child(line(
                 t,
                 "Adjust",
                 match s.brightness_mode {
-                    0 => "Follows your Mac. Day and Night apply when its screen is unavailable.",
+                    0 if !monitor => "This monitor doesn't share its brightness. Choose Manual to set it here.",
+                    1 if !monitor => {
+                        "Uses the day and night levels for your time zone. Match Mac isn't available with this monitor."
+                    }
+                    _ if !monitor => "Uses the levels you set below. Match Mac isn't available with this monitor.",
+                    0 => "Follows your Mac. Keeps the last level while the display is asleep.",
                     1 => "Uses the day and night levels for your time zone.",
                     _ => "Uses the levels you set below.",
                 },
-                Self::select(
+                crate::ui::widgets::segmented_options(
                     t,
                     "auto-light",
-                    &[(0, "Follow my Mac"), (1, "Sunrise and sunset"), (2, "Manual")],
-                    s.brightness_mode,
-                    cx,
-                    |s, v| s.brightness_mode = v,
+                    &[(0, "Match Mac"), (1, "Sunrise and sunset"), (2, "Manual")],
+                    &s.brightness_mode,
+                    move |v| *v != 0 || monitor,
+                    move |mode, _, cx| {
+                        let _ = target.update(cx, |v, cx| {
+                            v.save(|s, _| s.brightness_mode = mode);
+                            cx.notify()
+                        });
+                    },
                 ),
             ))
             .child(line(t, "Day", "", self.levels(t, false, cx)))
             .child(line(t, "Night", "", self.levels(t, true, cx)));
-        let away = panel(t)
+        let away = group(t)
             .child(line(
                 t,
                 "Night clock",
@@ -336,7 +383,7 @@ impl SettingsView {
     }
     pub(super) fn controls_pane(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
-        let clawd = panel(t)
+        let clawd = group(t)
             .child(line(
                 t,
                 "Energy",
@@ -364,7 +411,7 @@ impl SettingsView {
                     |s, i| s.screensaver = ScreensaverAfter::ALL[i],
                 ),
             ));
-        let mut buttons = panel(t);
+        let mut buttons = group(t);
         const ACTIONS: [ButtonAction; 5] = [
             ButtonAction::None,
             ButtonAction::Brightness,
@@ -392,7 +439,7 @@ impl SettingsView {
                 ),
             ));
         }
-        let knocks = panel(t).child(line(
+        let knocks = group(t).child(line(
             t,
             "Knock on the case",
             "Knock to open Desk status, then knock again or touch a choice",
@@ -514,7 +561,7 @@ impl SettingsView {
             (_, true) => 1,
             _ => 0,
         };
-        let mut sounds = panel(t).child(line(
+        let mut sounds = group(t).child(line(
             t,
             "Play sounds on",
             "",
@@ -540,7 +587,7 @@ impl SettingsView {
         let narrow = window.viewport_size().width < px(860.);
         let column = if narrow { 48. } else { 58. };
         let menu = if narrow { 120. } else { 168. };
-        let mut events = panel(t).child(
+        let mut events = group(t).child(
             div()
                 .flex()
                 .items_center()
@@ -599,19 +646,22 @@ impl SettingsView {
             } else {
                 "Preview on the board"
             };
-            let pick = self.pick(
+            let pick = self.pick_action(
                 t,
                 id,
                 &["None", "Strike", "Rise", "Fall", "Pluck", "Glass", "Double tap", "Knock", "Chord"],
                 current as usize,
                 window,
                 cx,
-                move |s, n| {
-                    if i < 3 {
-                        s.sounds[i] = n as u8;
-                    } else {
-                        s.other_sounds[i - 3] = n as u8;
-                    }
+                move |v, n| {
+                    v.save(|s, _| {
+                        if i < 3 {
+                            s.sounds[i] = n as u8;
+                        } else {
+                            s.other_sounds[i - 3] = n as u8;
+                        }
+                    });
+                    v.preview_event(i, n as u8);
                 },
             );
             let detail = match self.sound_feedback.filter(|(id, time, _)| *id == i && time.elapsed().as_secs() < 3) {
@@ -627,8 +677,6 @@ impl SettingsView {
                     .items_center()
                     .min_h(px(52.))
                     .py(px(9.))
-                    .border_b(px(0.5))
-                    .border_color(t.line)
                     .child(
                         div()
                             .flex_1()
@@ -651,8 +699,7 @@ impl SettingsView {
                         help,
                         current > 0,
                         cx.listener(move |v, _, _, cx| {
-                            let sent = crate::preview::play(&v.paths.state_dir, current, None).is_ok();
-                            v.sound_feedback = Some((i, std::time::Instant::now(), sent));
+                            v.preview_event(i, current);
                             cx.notify();
                         }),
                     ))),
@@ -679,8 +726,8 @@ impl SettingsView {
                 })
                 .child(Self::flip(t, "quiet-sound", s.quiet_sound, cx, |s, v| s.quiet_sound = v)),
         ));
-        let mut accounts = panel(t);
-        for (i, (dir, codex)) in s.accounts().enumerate() {
+        let mut accounts = group(t);
+        for (i, (dir, codex)) in s.mac_accounts(false).into_iter().enumerate() {
             accounts =
                 accounts.child(line(t, self.account(dir, codex).label, "", self.toggle_account(t, i, dir, true, cx)));
         }
@@ -705,7 +752,7 @@ impl SettingsView {
             .child(title(t, "Desk & Orca", "Your desk status and chats from Orca"))
             .child(heading_group(t, "Desk status"))
             .child(
-                panel(t)
+                group(t)
                     .child(line(
                         t,
                         "Right now",
@@ -722,7 +769,7 @@ impl SettingsView {
             )
             .child(heading_group(t, "Orca"))
             .child(
-                panel(t)
+                group(t)
                     .child(line(
                         t,
                         "Show waiting chats",
@@ -752,7 +799,10 @@ impl SettingsView {
             .bg(color(0xf9f8f5, 0x090909))
             .text_color(color(0x242421, 0xeeece7))
             .text_size(px(10.));
-        let Some(data) = snap.filter(|s| s.connected_over().is_some() && !s.accounts.is_empty()) else {
+        let Some(data) = snap.filter(|s| {
+            s.connected_over().is_some()
+                && s.accounts.iter().any(|r| r.provider != mini_display_core::usage::Provider::Copilot)
+        }) else {
             return screen
                 .justify_center()
                 .items_center()
@@ -765,7 +815,7 @@ impl SettingsView {
             ClockMode::H24 => false,
             _ => mini_display_core::platform::prefers_12h(),
         };
-        let active = match data.connected_over() {
+        let active = match data.displayed_link() {
             Some("USB") => "usb",
             Some("Wi-Fi") => "wifi",
             _ => "bluetooth",
@@ -805,7 +855,14 @@ impl SettingsView {
             header = header.child(div().size(px(4.)).rounded_full().bg(gpui::rgb(dot))).child(status);
         }
         screen = screen.child(header);
-        for pair in data.accounts.iter().take(4).collect::<Vec<_>>().chunks(2) {
+        for pair in data
+            .accounts
+            .iter()
+            .filter(|r| r.provider != mini_display_core::usage::Provider::Copilot)
+            .take(4)
+            .collect::<Vec<_>>()
+            .chunks(2)
+        {
             let mut group = div().flex().flex_1().gap(px(4.));
             for row in pair {
                 let name = self.settings.account_label(&PathBuf::from(&row.folder)).unwrap_or(&row.label);
@@ -855,6 +912,8 @@ impl SettingsView {
         };
         let version = snap.and_then(|s| s.device_ver.clone());
         let links = snap.map(|s| s.connections.clone()).unwrap_or_default();
+        let job = snap.and_then(|s| s.firmware_update.as_ref());
+        let installing = job.is_some_and(ipc::UpdateSnapshot::running);
         let usb = links.usb;
         let lan = links.wifi || snap.is_some_and(|s| s.using_lan);
         let linked = snap.is_some_and(|s| s.bluetooth);
@@ -863,7 +922,7 @@ impl SettingsView {
             .or_else(|| snap.and_then(|s| s.device_name.as_deref())?.strip_prefix("Wi-Fi · ").map(str::to_owned));
         let needs_access = !linked && links.ble_needs_permission;
         let trying_ble = !needs_access && links.ble_pending;
-        let active = snap.and_then(|s| s.connected_over()).map(|path| if path == "USB" { "USB cable" } else { path });
+        let active = snap.and_then(|s| s.displayed_link()).map(|path| if path == "USB" { "USB cable" } else { path });
         let last = snap
             .and_then(|s| s.last_write_at)
             .map(|at| format!("Last update {} s ago", (chrono::Utc::now().timestamp() - at).max(0)))
@@ -877,7 +936,11 @@ impl SettingsView {
         } else {
             ""
         };
-        let (summary, subtitle, color) = if let Some(path) = active {
+        let (summary, subtitle, color) = if installing {
+            ("Board update in progress".into(), "Keep the board on and this Mac awake.".into(), t.accent)
+        } else if links.wifi_handover && snap.is_some_and(|s| s.last_write_at.is_none()) {
+            ("Connecting over Wi-Fi…".into(), last, t.dim)
+        } else if let Some(path) = active {
             (format!("Sending usage over {path}"), format!("{last}{backup}"), t.ok)
         } else {
             (
@@ -976,7 +1039,6 @@ impl SettingsView {
                 .gap(px(11.))
                 .min_h(px(65.))
                 .py(px(9.))
-                .when(glyph != "bluetooth", |d| d.border_b(px(0.5)).border_color(t.line))
                 .child(
                     div()
                         .size(px(32.))
@@ -1036,7 +1098,7 @@ impl SettingsView {
             let hint = setup_hint(linked, needs_access);
             wifi_text = if ssid.is_some() { format!("{wifi_text}\n{hint}") } else { hint.into() };
         }
-        let connection = panel(t)
+        let connection = group(t)
             .child(radio(
                 "usb",
                 "USB cable",
@@ -1064,7 +1126,7 @@ impl SettingsView {
                     "Set up Wi-Fi…"
                 },
                 ButtonKind::Normal,
-                !self.wifi_pending && (unavailable || can_setup),
+                !installing && !self.wifi_pending && (unavailable || can_setup),
                 cx.listener(move |v, _, w, cx| {
                     w.focus(&v.reset_focus);
                     if unavailable && !can_setup {
@@ -1118,22 +1180,102 @@ impl SettingsView {
             Some(fw) if supported => format!("Included with Mini Display · {}", fw.version()),
             _ => crate::board_software::MISSING.to_owned(),
         };
-        let mut software = panel(t)
-            .child(line(
+        let available = update && supported && !installing;
+        let wireless = links.flash.as_ref().filter(|_| snap.is_some_and(|s| s.using_lan));
+        let target = snap.and_then(|s| s.board_id.clone());
+        let confirm = available && wireless.is_some() && target.is_some() && self.confirm_update == target;
+        let power = wireless.is_some_and(|f| !f.vbus && !(30..=100).contains(&f.battery));
+        let (label, summary) = match job {
+            Some(u) if installing => ("Updating board", update_text(u, mini_display_core::unix_now())),
+            Some(u) if u.state == "failed" => {
+                ("Update stopped", u.error.clone().unwrap_or_else(|| "Try again.".into()))
+            }
+            Some(u) if u.state == "done" => ("Update complete", format!("{} · Up to date", u.version)),
+            _ if available && power => ("Update available", "Plug in the board or charge it to at least 30%.".into()),
+            _ if available => ("Update available", detail),
+            _ => ("Installed version", format!("{} · {detail}", version.as_deref().unwrap_or("–"))),
+        };
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .when(available && wireless.is_some() && !confirm, |d| {
+                d.child(button(
+                    t,
+                    "wifi-update",
+                    "Update over Wi-Fi",
+                    ButtonKind::Normal,
+                    !power && target.is_some(),
+                    cx.listener(move |v, _, _, cx| {
+                        v.confirm_update = target.clone();
+                        cx.notify();
+                    }),
+                ))
+            })
+            .when(available && wireless.is_none(), |d| {
+                d.child(button(
+                    t,
+                    "check-board",
+                    "Update over USB…",
+                    ButtonKind::Normal,
+                    true,
+                    cx.listener(|_, _, _, cx| cx.emit(Navigate(Page::Flash))),
+                ))
+            })
+            .when(job.is_some_and(|u| u.state == "sending"), |d| {
+                d.child(button(
+                    t,
+                    "wifi-stop",
+                    "Cancel",
+                    ButtonKind::Normal,
+                    true,
+                    cx.listener(|v, _, _, _| command(&v.paths, AppCommand::CancelFirmwareUpdate)),
+                ))
+            });
+        let mut status = div().flex().flex_col().child(line(t, label, summary, actions));
+        if let Some(u) = job.filter(|u| u.state == "sending") {
+            status = status.child(div().pb(px(11.)).child(super::super::widgets::bar(t, u.fraction(), t.accent)));
+        }
+        if confirm {
+            status = status.child(line(
                 t,
-                "Board software",
-                format!("{} · {detail}", version.as_deref().unwrap_or("–")),
-                div().when(update && supported, |d| {
-                    d.child(button(
+                "Install over Wi-Fi?",
+                "Keep the board on and this Mac awake until it restarts.",
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(button(
                         t,
-                        "check-board",
-                        "Update…",
+                        "cancel-install",
+                        "Cancel",
                         ButtonKind::Normal,
                         true,
-                        cx.listener(|_, _, _, cx| cx.emit(Navigate(Page::Flash))),
+                        cx.listener(|v, _, _, cx| {
+                            v.confirm_update = None;
+                            cx.notify()
+                        }),
                     ))
-                }),
-            ))
+                    .child(button(
+                        t,
+                        "approve-install",
+                        "Install",
+                        ButtonKind::Primary,
+                        !power,
+                        cx.listener(|v, _, _, cx| {
+                            if let (Some(s), Some(fw)) = (v.snap.as_ref(), crate::board_software::bundled()) {
+                                if v.confirm_update.is_some() && v.confirm_update == s.board_id {
+                                    v.notice =
+                                        crate::wifi_update::bundled(&v.paths, s, fw).err().map(|e| (Tone::Bad, e));
+                                }
+                            }
+                            v.confirm_update = None;
+                            cx.notify()
+                        }),
+                    )),
+            ));
+        }
+        let mut software = group(t)
+            .child(status)
             .child(line(
                 t,
                 "Reinstall over USB",
@@ -1147,7 +1289,7 @@ impl SettingsView {
                     "reinstall",
                     "Reinstall…",
                     ButtonKind::Normal,
-                    supported,
+                    supported && !installing,
                     cx.listener(|_, _, _, cx| cx.emit(Navigate(Page::Flash))),
                 ),
             ))
@@ -1160,7 +1302,9 @@ impl SettingsView {
                     "forget",
                     "Forget…",
                     ButtonKind::Destructive,
-                    !self.device.busy && snap.and_then(|s| s.board_id.as_deref()).is_some_and(ipc::valid_board_id),
+                    !installing
+                        && !self.device.busy
+                        && snap.and_then(|s| s.board_id.as_deref()).is_some_and(ipc::valid_board_id),
                     cx.listener(|v, _, _, cx| {
                         v.confirm_forget = v.snap.as_ref().and_then(|s| s.board_id.clone());
                         cx.notify()
@@ -1177,7 +1321,7 @@ impl SettingsView {
                 "reset-board",
                 "Reset…",
                 ButtonKind::Destructive,
-                reset_id.is_some(),
+                !installing && reset_id.is_some(),
                 cx.listener(move |v, _, w, cx| {
                     if let Some(id) = reset_id.clone() {
                         v.reset_sheet = Some(reset::Sheet::Confirm(id));
@@ -1190,8 +1334,8 @@ impl SettingsView {
         if self.confirm_forget.is_some() {
             software = software.child(line(
                 t,
-                "Clear this board's pairing and Wi-Fi?",
-                "You’ll need to set it up again.",
+                "Forget this board?",
+                "This removes its pairing and saved Wi-Fi network. You’ll need to set it up again.",
                 div()
                     .flex()
                     .gap(px(8.))
@@ -1226,10 +1370,29 @@ impl SettingsView {
                 .child("Remove Mini Display in System Settings → Bluetooth if it’s still listed. Keep your board nearby.")
                 .child(button(t,"pair-now","Pair again",ButtonKind::Primary,true,cx.listener(|v,_,_,cx|v.pair_again(cx)))));
         }
-        for (label, content) in [("Connection", connection), ("Board software", software)] {
+        let mut sections = [("Connection", connection), ("Board software", software.into_element())];
+        if available || job.is_some() {
+            sections.reverse();
+        }
+        for (label, content) in sections {
             page = page.child(heading_group(t, label)).child(content)
         }
         page
+    }
+}
+
+fn update_text(u: &ipc::UpdateSnapshot, now: i64) -> String {
+    match u.state.as_str() {
+        "sending" if u.done > 0 && u.total >= u.done => {
+            let elapsed = (now - (u.id / 1000) as i64).max(1);
+            let remaining = (elapsed as f64 * (u.total - u.done) as f64 / u.done as f64).ceil() as u64;
+            let pct = u64::from(u.done) * 100 / u64::from(u.total);
+            format!("{pct}% · About {} s left", remaining.max(1))
+        }
+        "verifying" => "Checking the downloaded software…".into(),
+        "restarting" => "Restarting and checking the connection…".into(),
+        "confirming" => "Confirm on the board to continue.".into(),
+        _ => "Preparing the update…".into(),
     }
 }
 

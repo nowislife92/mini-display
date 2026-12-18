@@ -20,6 +20,7 @@ static int32_t btn_actions[BTN_SLOT_COUNT] = {
     BTN_ACT_PRIMARY_DEFAULT, BTN_ACT_SECONDARY_DEFAULT, BTN_ACT_PWR_DEFAULT,
 };
 static DisplaySleepMode display_sleep = DISPLAY_SLEEP_OFF;
+static bool pace_marker = false;
 static ResetTimeMode reset_time = RESET_TIME_COUNTDOWN;
 
 static bool display_sleep_apply(DisplaySleepMode mode) {
@@ -44,7 +45,7 @@ void clawd_prefs_init(void) {
     prefs.end();
     director_set_liveliness(clawd_liveliness_clamp(lively));
     director_set_attn_anim(clawd_attn_anim_clamp(attn));
-    pace_marker_set(pace);
+    pace_marker = pace;
     reset_time = reset;
     director_set_screensaver(clawd_screensaver_clamp(saver));
     director_set_tap_face(tap);
@@ -97,7 +98,16 @@ void attn_anim_set(int seconds) {
     Serial.printf("Attention animation: %d s\n", seconds);
 }
 
-static bool pace_marker = false;
+void clawd_report_settings() {
+    uint32_t palette[TH_COUNT];
+    for (int i = 0; i < TH_COUNT; ++i) palette[i] = theme_hex(ThemeColor(i));
+    char hex[THEME_HEX_LEN + 1];
+    theme_format_hex(palette, hex);
+    Serial.printf(R"({"theme":"%s","fc":%lu,"ds":%d,"ss":%d,"lv":%d,"aa":%d,"pk":%d,"pm":%d,"rt":%d,"buttons":[%ld,%ld,%ld]})" "\n",
+                  hex, (unsigned long)theme_fable_hex(), int(display_sleep), clawd_screensaver(),
+                  clawd_liveliness(), clawd_attn_anim(), int(tap_face_get()), int(pace_marker), int(reset_time),
+                  (long)btn_actions[0], (long)btn_actions[1], (long)btn_actions[2]);
+}
 
 void pace_marker_set(bool on) {
     if (on == pace_marker) return;

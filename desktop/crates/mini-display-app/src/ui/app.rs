@@ -199,7 +199,7 @@ impl AppView {
     fn sidebar(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let locked = self.flasher.read(cx).flashing();
         let n = self.overview.read(cx).waiting_count();
-        let link = self.overview.read(cx).snap.as_ref().and_then(|s| s.connected_over());
+        let link = self.overview.read(cx).snap.as_ref().and_then(|s| s.displayed_link());
         let group = |name: &'static str, status: bool| {
             div()
                 .flex()
@@ -479,7 +479,11 @@ mod tests {
             snap.accounts.push(ipc::AccountRowSnap {
                 folder: d.display().to_string(),
                 label: "Account".into(),
-                codex: is_codex,
+                provider: if is_codex {
+                    mini_display_core::usage::Provider::Codex
+                } else {
+                    mini_display_core::usage::Provider::Claude
+                },
                 in_use: true,
                 pct: Some(42),
                 ..Default::default()

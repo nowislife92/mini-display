@@ -28,6 +28,7 @@ OPTIONS:
     wifi-scan         Count Wi-Fi networks visible to the board over Bluetooth
     wifi-setup SSID POSIX_TZ    Send Wi-Fi setup via the tray app (password on stdin)
     wifi-forget       Remove Wi-Fi from the board and Mac
+    wifi-update IMAGE.bin mini-X.Y.Z   Install a local build on the paired Wi-Fi board
     preview-sound N   Preview sound 1–8 on the Mac and connected board
     --once            Poll /usage for every account once, print the payload, exit (no BLE)
     --ports           List attached Espressif USB ports
@@ -96,6 +97,13 @@ fn main() {
                 page => ui::run(page.flatten(), paths),
             }
         }
+        "wifi-update" => match mini_display_app::wifi_update::command(&paths, &args) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        },
         "preview-sound" => match args.get(1).and_then(|s| s.parse::<u8>().ok()).filter(|n| (1..=8).contains(n)) {
             Some(n) if mini_display_app::preview::play(&paths.state_dir, n, None).is_ok() => 0,
             _ => {
@@ -118,6 +126,15 @@ fn main() {
             0
         }
         "--info" => match args.get(1) {
+            Some(port)
+                if mini_display_app::usb_install::selected_port(
+                    mini_display_app::ipc::read_status(&paths).and_then(|s| s.board_id).as_deref(),
+                )
+                .is_none_or(|p| p.path != *port) =>
+            {
+                eprintln!("Cannot identify this port as your Mini Display.");
+                1
+            }
             Some(port) => match mini_display_flash::device::probe_info(port, std::time::Duration::from_secs(2)) {
                 Ok(Some(i)) => {
                     println!("env={} ver={} rev={} link={}", i.env, i.ver, i.rev, i.link);

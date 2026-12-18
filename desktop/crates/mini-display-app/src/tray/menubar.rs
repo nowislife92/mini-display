@@ -1,6 +1,7 @@
 //! The Settings preview and the native status items share the same selection.
 use crate::ipc::{AccountRowSnap, StatusSnapshot};
 use mini_display_core::config::Settings;
+use mini_display_core::usage::Provider;
 use std::path::Path;
 
 /// Status items and their Settings preview use the same point sizes.
@@ -10,15 +11,26 @@ pub(crate) const NUMBER_SIZE: f32 = 11.;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Item {
     pub page: crate::Page,
-    pub codex: bool,
+    pub provider: Provider,
     pub name: String,
     pub title: String,
     pub stale: bool,
     pub waiting: bool,
 }
 
-pub(crate) fn initials(name: &str, codex: bool) -> String {
-    if codex {
+impl Item {
+    /// Staleness changes button opacity. The page selects the panel.
+    /// Neither changes the status image or its accessibility label.
+    pub(super) fn same_template(&self, other: &Self) -> bool {
+        self.provider == other.provider
+            && self.title == other.title
+            && self.name == other.name
+            && self.waiting == other.waiting
+    }
+}
+
+pub(crate) fn initials(name: &str, provider: Provider) -> String {
+    if provider == Provider::Codex {
         return "X".into();
     }
     let short: String = name
@@ -35,6 +47,9 @@ pub(crate) fn initials(name: &str, codex: bool) -> String {
 }
 
 fn number(row: &AccountRowSnap, used: bool) -> String {
+    if row.unlimited() {
+        return "Unlimited".into();
+    }
     match row.pct {
         None => "–".into(),
         Some(p) => format!("{}%", if used { p.min(100) } else { 100u32.saturating_sub(p) }),
@@ -47,8 +62,8 @@ pub(crate) fn automatic<'a>(cfg: &Settings, snap: &'a StatusSnapshot) -> Vec<&'a
     let mut visible = Vec::new();
     let rows = &snap.accounts;
     if cfg.menu_in_use {
-        for kind in [false, true] {
-            let mut eligible = rows.iter().filter(|r| r.codex == kind);
+        for kind in [Provider::Claude, Provider::Codex] {
+            let mut eligible = rows.iter().filter(|r| r.provider == kind);
             if let Some(row) = eligible
                 .clone()
                 .find(|r| r.in_use)
@@ -65,8 +80,9 @@ pub(crate) fn automatic<'a>(cfg: &Settings, snap: &'a StatusSnapshot) -> Vec<&'a
 pub(crate) fn items(cfg: &Settings, snap: &StatusSnapshot, now: i64) -> Vec<Item> {
     let mut visible = automatic(cfg, snap);
     let rows = &snap.accounts;
-    for (path, _) in cfg.menu_accounts() {
-        if !cfg.menu_also.contains(path) {
+    for (path, provider) in cfg.mac_accounts(true) {
+        let pinned = if provider == Provider::Copilot { cfg.copilot_menu } else { cfg.menu_also.contains(path) };
+        if !pinned {
             continue;
         }
         if let Some(row) = rows.iter().find(|r| Path::new(&r.folder) == path) {
@@ -81,12 +97,12 @@ pub(crate) fn items(cfg: &Settings, snap: &StatusSnapshot, now: i64) -> Vec<Item
     let mut waiting = None;
     for chat in snap.chats.iter().filter(|chat| !chat.hidden) {
         waiting = Some(0);
-        let codex = match chat.agent.as_str() {
-            "codex" => true,
-            "claude" | "claude-code" => false,
+        let provider = match chat.agent.as_str() {
+            "codex" => Provider::Codex,
+            "claude" | "claude-code" => Provider::Claude,
             _ => continue,
         };
-        if let Some(index) = visible.iter().position(|row| row.codex == codex && row.in_use) {
+        if let Some(index) = visible.iter().position(|row| row.provider == provider && row.in_use) {
             waiting = Some(index);
             break;
         }
@@ -97,18 +113,18 @@ pub(crate) fn items(cfg: &Settings, snap: &StatusSnapshot, now: i64) -> Vec<Item
         .map(|(index, row)| {
             let row = snap.menu_row(row, now);
             let mut title = number(&row, cfg.menu_used);
-            if visible.iter().filter(|r| r.codex == row.codex).count() > 1 {
+            if visible.iter().filter(|r| r.provider == row.provider).count() > 1 {
                 let label = cfg
                     .menu_labels
                     .iter()
                     .find(|(d, _)| d == Path::new(&row.folder))
                     .map(|(_, l)| l.chars().take(4).collect())
-                    .unwrap_or_else(|| initials(&row.label, row.codex));
+                    .unwrap_or_else(|| initials(&row.label, row.provider));
                 title = format!("{label} {title}");
             }
             Item {
                 page: crate::Page::detail(&row.folder),
-                codex: row.codex,
+                provider: row.provider,
                 title,
                 name: row.label.clone(),
                 stale: row.stale,
@@ -124,6 +140,45 @@ mod tests {
     use mini_display_core::{config::ConfigFile, paths::Paths};
 
     #[test]
+    fn copilot_is_pin_only_and_never_steals_an_active_dot() {
+        use mini_display_core::copilot::{Reading, ID};
+        let mut cfg = Settings::from_config(
+            &ConfigFile::parse("copilot = on\nmenu_used = on\npercent_used = off\n"),
+            &Paths::under(Path::new("/h")),
+            None,
+        );
+        let mut s = StatusSnapshot::default();
+        for provider in [Provider::Claude, Provider::Codex] {
+            s.accounts.push(AccountRowSnap {
+                folder: provider.name().into(),
+                provider,
+                in_use: true,
+                ..Default::default()
+            });
+        }
+        s.accounts.push(AccountRowSnap {
+            folder: ID.into(),
+            provider: Provider::Copilot,
+            pct: Some(22),
+            ..Default::default()
+        });
+        let before = items(&cfg, &s, 0);
+        assert_eq!(before.len(), 2);
+        cfg.copilot_menu = true;
+        let pinned = items(&cfg, &s, 0);
+        assert_eq!(pinned[..2], before);
+        assert_eq!(pinned[2].title, "22%");
+        cfg.menu_used = false;
+        assert_eq!(items(&cfg, &s, 0)[2].title, "78%");
+        s.accounts[2].pct = None;
+        s.accounts[2].copilot = Some(Reading { plan: None, monthly: None });
+        assert_eq!(items(&cfg, &s, 0)[2].title, "Unlimited");
+        let panel = crate::tray::header::Header::new(&s, crate::ui::overview::RefreshState::Ready, 0, false);
+        assert!(!panel.rows[2].metered);
+        assert_eq!(panel.rows[2].value, "Unlimited");
+    }
+
+    #[test]
     fn waiting_moves_one_dot_without_changing_titles_or_item_count() {
         let cfg = Settings::from_config(
             &ConfigFile::parse("config_dirs = ~/w\ncodex_dirs = ~/x\n"),
@@ -134,7 +189,7 @@ mod tests {
         for codex in [false, true] {
             s.accounts.push(AccountRowSnap {
                 folder: format!("/h/{codex}"),
-                codex,
+                provider: if codex { Provider::Codex } else { Provider::Claude },
                 pct: Some(36),
                 in_use: true,
                 ..Default::default()
@@ -162,6 +217,23 @@ mod tests {
     }
 
     #[test]
+    fn stale_opacity_and_focus_do_not_replace_the_status_template() {
+        let item = Item {
+            page: crate::Page::Detail(1),
+            provider: Provider::Claude,
+            name: "Work".into(),
+            title: "70%".into(),
+            stale: false,
+            waiting: false,
+        };
+        assert!(item.same_template(&Item { stale: true, page: crate::Page::Detail(2), ..item.clone() }));
+        assert!(!item.same_template(&Item { waiting: true, ..item.clone() }));
+        assert!(!item.same_template(&Item { title: "71%".into(), ..item.clone() }));
+        assert!(!item.same_template(&Item { name: "Other".into(), ..item.clone() }));
+        assert!(!item.same_template(&Item { provider: Provider::Codex, ..item.clone() }));
+    }
+
+    #[test]
     fn board_used_and_menu_left_are_independent() {
         let mut cfg = Settings::from_config(
             &ConfigFile::parse("config_dirs = ~/w\ncodex_dirs = ~/x\npercent_used = on\n"),
@@ -172,7 +244,7 @@ mod tests {
         for (kind, pct) in [(false, 97), (true, 11)] {
             s.accounts.push(AccountRowSnap {
                 folder: format!("/h/{kind}"),
-                codex: kind,
+                provider: if kind { Provider::Codex } else { Provider::Claude },
                 pct: Some(pct),
                 in_use: true,
                 ..Default::default()
@@ -198,7 +270,7 @@ mod tests {
             folder: format!("/h/{dir}"),
             label: label.into(),
             pct,
-            codex,
+            provider: if codex { Provider::Codex } else { Provider::Claude },
             in_use: codex,
             resets_at: Some(20 + 3 * 86400),
             ..Default::default()

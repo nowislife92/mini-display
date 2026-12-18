@@ -222,9 +222,9 @@ static void my_touch_cb(lv_indev_t* indev, lv_indev_data_t* data) {
 }
 
 // Parse a JSON line into UsageData (payload.cpp holds the pure parser).
-static bool parse_json(const char* json, UsageData* out) {
+static bool parse_json(const char* json, UsageData* out, bool* usage_frame) {
     const char* err = nullptr;
-    if (!payload_parse(json, out, &err)) {
+    if (!payload_parse(json, out, &err, usage_frame)) {
         Serial.printf("JSON parse error: %s\n", err ? err : "?");
         return false;
     }
@@ -355,7 +355,7 @@ static void check_serial_cmd() {
                 sound_hal_chime();
             else if (strncmp(cmd_buf, "chime ", 6) == 0) {
                 // Dev tool for tuning a board's speaker: `chime <gain> [volume]`,
-                // e.g. `chime 0.6 70` (until reboot).
+                // e.g. `chime 0.6 70` (one audition).
                 float g = 0;
                 int v = -1;
                 if (sscanf(cmd_buf + 6, "%f %d", &g, &v) >= 1) {
@@ -399,6 +399,11 @@ static void check_serial_cmd() {
             else if (strcmp(cmd_buf, "unpair") == 0) {
                 clear_pairing("serial");
                 Serial.println("{\"unpair\":true}");
+            }
+            else if (strcmp(cmd_buf, "settings") == 0) {
+                brightness_report_settings();
+                clawd_report_settings();
+                v2_report_settings();
             }
             else if (strcmp(cmd_buf, "buttons") == 0) {
                 // QA: what the primary, secondary and PWR buttons do (`k1`..`k3`).
@@ -601,6 +606,17 @@ static void button_press(ButtonSlot slot) {
 }
 
 void loop() {
+    // Give the receiver and flash first use of the loop. No weather job,
+    // scan, transition or animation until success, failure or a lost peer.
+    // Bluetooth's local confirmation still needs the normal input handlers.
+    if (ota_wifi_receiving(wifi_owner())) {
+        wifi_tick();
+        ota_tick();
+        ota_ui_tick();
+        lv_timer_handler();
+        delay(1);
+        return;
+    }
     uint32_t lap = micros();
     idle_tick();
     ota_ui_tick();   // before drawing: back over anything raised since (the screensaver face)
@@ -627,6 +643,7 @@ void loop() {
     ble_tick();
     wifi_tick();
     ota_tick();
+    if (ota_wifi_receiving(wifi_owner())) return;
     perf_phase(P_RADIO, lap);
     lap = micros();
     // If the first frame ran alongside a snapshot, service the FIFO on
@@ -676,7 +693,7 @@ void loop() {
     was_right = right;
 
     ble_state_t bs = link_state();
-    ui_v2_transport(active_link());
+    ui_v2_transport(displayed_link());
     if (bs != last_ble_state) {
         last_ble_state = bs;
         idle_set_computer_linked(bs == BLE_STATE_CONNECTED);
@@ -729,6 +746,7 @@ void loop() {
         const char* json = usb ? serial_frame : lan ? lan : ble_get_data();
         auto reply=[source](const char* text){transport_reply(source,text);};
         AccountList list;
+        bool usage_frame = false;
         // Board v2's writes (chats, Desk Status, icons, night, brightness) are
         // writes of their own, routed by their top-level key.
         const WriteKind v2_kind = v2_classify(json);
@@ -756,7 +774,9 @@ void loop() {
             if (lan) {
                 char beat[501];
                 const int prefix = snprintf(beat, sizeof(beat), "{\"beat\":1,\"rssi\":%d,\"ver\":\"%s\","
+                         "\"env\":\"%s\",\"slot\":%lu,\"running\":%lu,\"pending\":%s,\"battery\":%d,"
                          "\"ms\":%lu,\"reset\":%d,\"vbus\":%s,", wifi_strength(), CLAWD_VERSION,
+                         CLAWD_ENV, (unsigned long)ota_slot_size(), (unsigned long)ota_running(), ota_pending() ? "true" : "false", pct,
                          (unsigned long)millis(), boot_reason(), power_hal_is_vbus_in() ? "true" : "false");
                 if (prefix > 0 && size_t(prefix) < sizeof(beat)-2) {
                     memory_fields(beat+prefix,sizeof(beat)-prefix-1);
@@ -784,7 +804,7 @@ void loop() {
                 v2_list_changed();
             }
             reply("{\"aux\":true}");
-        } else if (parse_json(json, &usage)) {
+        } else if (parse_json(json, &usage, &usage_frame)) {
             v2_received();
             // Fast + slow clock bookkeeping: rate sample (replays skipped),
             // hook activity lift, event dedupe. See signals.h.
@@ -837,7 +857,7 @@ void loop() {
             if (usage.has_fable_color) fable_color_set(usage.fable_color);
             v2_usage(usage);
             ui_update(&usage);
-            ota_on_payload();   // a freshly updated image can be kept (ota.h)
+            if (usage_frame) ota_on_payload(source);   // a freshly updated image can be kept (ota.h)
             // A prompt (or you're back after a gap): you're at the computer,
             // so a dimmed or dark panel wakes before Clawd notices you. A
             // Stop or tool activity doesn't: Claude working alone isn't you.

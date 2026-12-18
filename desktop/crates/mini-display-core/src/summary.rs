@@ -73,6 +73,7 @@ impl AccountDetail {
         }
         let plan = match r.provider {
             Provider::Claude => r.claude_plan.clone(),
+            Provider::Copilot => None,
             Provider::Codex => r.codex_plan.as_deref().and_then(|plan| {
                 Some(
                     match plan {
@@ -120,7 +121,7 @@ pub struct SpendSeries {
 impl UsageSummary {
     /// Select only accounts still configured, also when a scan raced a removal.
     pub fn collect<'a>(
-        accounts: impl Iterator<Item = (&'a PathBuf, bool)>,
+        accounts: impl Iterator<Item = (&'a PathBuf, Provider)>,
         index: &BTreeMap<PathBuf, PathBuf>,
         reports: &BTreeMap<PathBuf, Report>,
         today: NaiveDate,
@@ -129,7 +130,8 @@ impl UsageSummary {
         let mut seen = BTreeSet::new();
         let mut models = BTreeMap::<&str, Totals>::new();
         let accounts: Vec<_> = accounts.collect();
-        for &(dir, codex) in &accounts {
+        for &(dir, provider) in &accounts {
+            let codex = provider == Provider::Codex;
             let Some(root) = index.get(dir) else {
                 out.missing += 1;
                 continue;
@@ -225,7 +227,8 @@ mod tests {
         r.windows.push((123, totals.clone()));
         r.models.insert(day, BTreeMap::from([("test model".to_owned(), totals)]));
         let reports = BTreeMap::from([(a.clone(), r)]);
-        let s = UsageSummary::collect([(&b, false), (&a, false)].into_iter(), &index, &reports, day);
+        let s =
+            UsageSummary::collect([(&b, Provider::Claude), (&a, Provider::Claude)].into_iter(), &index, &reports, day);
         assert_eq!(s.sources.len(), 1);
         assert_eq!(s.sources[0].folders, ["second", "first"]);
         assert_eq!(s.sources[0].windows[0].1.tokens, 100);
@@ -234,7 +237,8 @@ mod tests {
         assert!(s.totals(Some(true), 30).is_none());
         assert_eq!(s.sources[0].daily[29].tokens, 100);
         assert_eq!(s.top_model.as_deref(), Some("test model"));
-        let incomplete = UsageSummary::collect([(&a, false), (&c, true)].into_iter(), &index, &reports, day);
+        let incomplete =
+            UsageSummary::collect([(&a, Provider::Claude), (&c, Provider::Codex)].into_iter(), &index, &reports, day);
         assert_eq!(incomplete.missing, 1);
         assert!(incomplete.top_model.is_none());
     }

@@ -526,6 +526,18 @@ pub fn segmented<V: Clone + PartialEq + 'static>(
     enabled: bool,
     on_select: impl Fn(V, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    segmented_options(t, id, options, selected, move |_| enabled, on_select)
+}
+
+/// A segmented control with individually unavailable choices.
+pub(super) fn segmented_options<V: Clone + PartialEq + 'static>(
+    t: &Theme,
+    id: &str,
+    options: &[(V, &str)],
+    selected: &V,
+    enabled: impl Fn(&V) -> bool,
+    on_select: impl Fn(V, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let on_select = std::rc::Rc::new(on_select);
     let mut row = div().relative().flex().flex_shrink_0().h(px(28.)).p(px(2.)).rounded(px(R_ITEM)).bg(t.selected);
     let width = options.iter().map(|(_, s)| s.chars().count()).max().unwrap_or(0) as f32;
@@ -551,7 +563,7 @@ pub fn segmented<V: Clone + PartialEq + 'static>(
         let seg = segment(label, on, t.dim)
             .id(SharedString::from(format!("{id}-{i}")))
             .debug_selector(|| format!("{id}-{i}"));
-        row = if enabled {
+        row = if enabled(value) {
             row.child(
                 seg.on_click(move |_, w, cx| {
                     if !on {
@@ -561,7 +573,7 @@ pub fn segmented<V: Clone + PartialEq + 'static>(
                 .respond(t, Kind::Segment),
             )
         } else {
-            row.child(seg)
+            row.child(seg.opacity(0.6))
         };
     }
     if let Some(index) = options.iter().position(|(value, _)| value == selected) {
@@ -569,7 +581,7 @@ pub fn segmented<V: Clone + PartialEq + 'static>(
             id: format!("segment-thumb-{id}").into(),
             pos: index as f32,
             width,
-            color: if enabled { t.accent } else { t.dim },
+            color: if enabled(selected) { t.accent } else { t.dim },
             labels: options.iter().map(|(value, label)| segment(label, value == selected, t.accent_ink)).collect(),
         });
     }
@@ -586,9 +598,45 @@ pub fn card(t: &Theme) -> gpui::Div {
     div().flex().flex_col().p(px(16.)).gap(px(10.)).rounded(px(R_M)).bg(t.panel)
 }
 
-/// Inset rule for adjacent list items. The row owns its entire pointer target.
-pub(super) fn hairline(t: &Theme) -> gpui::Div {
-    div().absolute().top(px(0.)).left(px(14.)).right(px(14.)).h(px(0.5)).bg(t.line)
+/// The group owns its separators. Insert one before each row after the
+/// first, even when rows are conditional or come from a variable-length list.
+pub(super) struct Rows {
+    body: gpui::Div,
+    line: Rgba,
+    width: Pixels,
+    inset: Pixels,
+    empty: bool,
+}
+
+impl Rows {
+    pub(super) fn new(body: gpui::Div, t: &Theme, inset: f32) -> Self {
+        Self { body, line: t.line, width: t.hairline, inset: px(inset), empty: true }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.empty
+    }
+}
+
+impl ParentElement for Rows {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        for row in elements {
+            if !self.empty {
+                let rule = div().flex_none().mx(self.inset).h(self.width).bg(self.line);
+                self.body.extend([rule.into_any_element()]);
+            }
+            self.empty = false;
+            self.body.extend([row]);
+        }
+    }
+}
+
+impl IntoElement for Rows {
+    type Element = gpui::Div;
+
+    fn into_element(self) -> Self::Element {
+        self.body
+    }
 }
 
 #[cfg(test)]

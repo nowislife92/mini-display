@@ -70,7 +70,7 @@ pub fn label(raw: &str) -> String {
 pub fn entry(
     label_text: &str,
     r: Option<&UsageReading>,
-    codex: bool,
+    provider: crate::usage::Provider,
     in_use: bool,
     stale: bool,
     now: DateTime<Utc>,
@@ -82,7 +82,7 @@ pub fn entry(
         wf: None,
         s: None,
         sr: None,
-        cx: codex.then_some(1),
+        cx: (provider == crate::usage::Provider::Codex).then_some(1),
         u: in_use.then_some(1),
         st: None,
         e: None,
@@ -155,7 +155,7 @@ mod tests {
             provider: crate::usage::Provider::Codex,
             ..Default::default()
         };
-        let e = entry("Codex", Some(&session_only), true, false, false, now);
+        let e = entry("Codex", Some(&session_only), crate::usage::Provider::Codex, false, false, now);
         assert_eq!((e.w, e.wr), (None, None), "no week: unknown, never 0 %");
         assert_eq!(e.s, Some(35));
     }

@@ -76,6 +76,10 @@ pins and hardware gotchas, which loads when you work in that folder.
   `ui.cpp` (white bars, "Codex" pill); the Resets card is all in
   `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd
   never reacts to them.
+- **Updates over Wi-Fi** use the paired WebSocket with an explicit Mac
+  confirmation. Only the current authenticated peer can send the binary
+  frames. Flash writes run on the loop. See `docs/protocol.md` and
+  `test_ota_install` for power checks, interrupted writes and rollback.
 - **Updates over Bluetooth**: `ota_proto.cpp` holds the frames, the receive
   window and ring (pure, native `test_ota`); `ota.cpp` asks on the board
   first (CONFIRMING, decided by the pure `OtaGate` in `ota_proto`: a tap via
@@ -85,8 +89,9 @@ pins and hardware gotchas, which loads when you work in that folder.
   then does the flash work on
   the loop task (the BLE callback only fills the ring and asks for resends)
   and overrides `verifyRollbackLater`, so a new image stays pending until the
-  owner's computer reconnects and a payload parses (`ota_on_payload`, or a
-  minute passes); `ota_ui.cpp` is the progress screen on
+  owner's computer reconnects and a usage payload parses on that transport
+  (`ota_on_payload`). A missing confirmation triggers rollback after 90 s.
+  `ota_ui.cpp` is the progress screen on
   `lv_layer_top` (serial `ota_ui <pct>|confirm|off` shows it, `ota_allow`
   allows a waiting update; in the sim too, which
   stubs `ota.h` in `boards/sim/ota_sim.cpp`). While the screen is up it

@@ -2,18 +2,21 @@ use super::*;
 use crate::metrics::{Metrics, FABLE_INK};
 use crate::ui::interaction::{Kind, Respond};
 use crate::ui::theme::MeterState;
+use crate::ui::widgets::Rows;
 use chrono::{DateTime, Local};
 use gpui::{Div, FontWeight};
+#[cfg(test)]
 use mini_display_core::runs_out::WEEK_SECS;
+use mini_display_core::usage::Provider;
 use mini_display_core::{cost::Totals, summary::UsageSummary};
 fn card(t: &Theme) -> Div {
-    div().flex().flex_col().flex_shrink_0().rounded(px(10.)).bg(t.panel).border(px(0.5)).border_color(t.line)
+    div().flex().flex_col().flex_shrink_0().rounded(px(10.)).bg(t.panel).border(t.hairline).border_color(t.line)
 }
 fn label(t: &Theme, text: impl Into<SharedString>) -> Div {
     div().text_size(px(12.)).text_color(t.dim).whitespace_nowrap().child(text.into())
 }
-fn row(t: &Theme, first: bool) -> Div {
-    div().flex().items_center().px(px(16.)).gap(px(12.)).when(!first, |d| d.border_t_1().border_color(t.line))
+fn row() -> Div {
+    div().flex().items_center().px(px(16.)).gap(px(12.))
 }
 fn money(v: Option<&Totals>) -> String {
     let Some(t) = v else { return "–".into() };
@@ -42,23 +45,20 @@ fn window_age(end: i64, now: i64) -> Option<usize> {
     let age = (now - end).div_euclid(604800) + 1;
     (0..=2).contains(&age).then_some(age as usize)
 }
-pub(in crate::ui) fn kind(codex: bool) -> &'static str {
-    if codex {
-        "Codex"
-    } else {
-        "Claude"
-    }
+pub(in crate::ui) fn kind(provider: Provider) -> &'static str {
+    provider.name()
 }
-pub(in crate::ui) fn glyph(t: &Theme, codex: bool, size: f32) -> gpui::Svg {
-    icon(if codex { "codex" } else { "claude" }, size, t.text)
+pub(in crate::ui) fn glyph(t: &Theme, provider: Provider, size: f32) -> gpui::Svg {
+    icon(provider.icon(), size, t.text)
 }
 pub(in crate::ui) fn info(s: &StatusSnapshot, a: &AccountRowSnap) -> String {
-    let provider = kind(a.codex);
+    let provider = kind(a.provider);
     let plan = s
         .usage
         .limits
         .get(&a.folder)
         .and_then(|x| x.plan.as_deref())
+        .or_else(|| a.copilot.as_ref()?.plan.as_deref())
         .map(str::trim)
         .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case(provider));
     if a.label.eq_ignore_ascii_case(provider) {
@@ -95,6 +95,9 @@ fn value_color(t: &Theme, a: &AccountRowSnap) -> Rgba {
     }
 }
 fn reset(a: &AccountRowSnap, now: i64) -> String {
+    if let Some(m) = a.monthly() {
+        return m.reset_label();
+    }
     a.resets_at.filter(|&v| v > now && a.pct.is_some()).map_or_else(
         || "".into(),
         |v| format!("{} in {}", if a.pct >= Some(100) { "Back" } else { "Resets" }, crate::countdown(v - now)),
@@ -190,7 +193,7 @@ fn history(t: &Theme, s: &StatusSnapshot, a: &AccountRowSnap) -> Div {
     }
     let day = s.usage.through.map(|end| (end - chrono::Days::new(6)).format("%a").to_string()).unwrap_or_default();
     let heading = if series.is_some_and(|x| x.folders.len() > 1) {
-        if a.codex {
+        if a.provider == Provider::Codex {
             "Codex use, last 7 days (shared by accounts on this Mac)"
         } else {
             "Claude use, last 7 days (shared by accounts on this Mac)"
@@ -234,15 +237,14 @@ fn provider(t: &Theme, u: &UsageSummary, codex: bool, now: i64) -> Div {
         .min_w_0()
         .px(px(18.))
         .py(px(16.))
-        .when(codex, |d| d.border_l_1().border_color(t.line))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(7.))
                 .font_weight(FontWeight(650.))
-                .child(glyph(t, codex, 14.))
-                .child(kind(codex)),
+                .child(glyph(t, if codex { Provider::Codex } else { Provider::Claude }, 14.))
+                .child(kind(if codex { Provider::Codex } else { Provider::Claude })),
         )
         .child(metrics)
 }
@@ -289,31 +291,38 @@ fn spend(t: &Theme, u: &UsageSummary, narrow: bool, now: i64) -> Div {
     }
     let date =
         |days| u.through.map(|end| (end - chrono::Days::new(days)).format("%b %-d").to_string()).unwrap_or_default();
-    card(t).child(div().px(px(16.)).py(px(12.))
-                .when(!u.sources.is_empty(), |d| {
-                    d.child(plot).child(
-                        div()
-                            .mt(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_color(t.dim)
-                            .text_size(px(11.))
-                            .child(date(29)).child(date(22)).child(date(15)).child(date(8))
-                            .child("Today"),
-                    )
-                })
-                .when(u.sources.is_empty(), |d| d.child(label(t, "Waiting for local usage history").mt(px(12.)))),
+    let rows = Rows::new(card(t), t, 18.).child(
+        div()
+            .px(px(18.))
+            .py(px(12.))
+            .when(!u.sources.is_empty(), |d| {
+                d.child(plot).child(
+                    div()
+                        .mt(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_color(t.dim)
+                        .text_size(px(11.))
+                        .child(date(29))
+                        .child(date(22))
+                        .child(date(15))
+                        .child(date(8))
+                        .child("Today"),
+                )
+            })
+            .when(u.sources.is_empty(), |d| d.child(label(t, "Waiting for local usage history").mt(px(12.)))),
+    );
+    let claude = provider(t, u, false, now);
+    let codex = provider(t, u, true, now);
+    let rows = if narrow {
+        rows.child(claude).child(codex)
+    } else {
+        rows.child(
+            div().flex().child(claude).child(div().flex_none().my(px(16.)).w(t.hairline).bg(t.line)).child(codex),
         )
-        .child(
-            div()
-                .flex()
-                .when(narrow, |d| d.flex_col())
-                .border_t_1()
-                .border_color(t.line)
-                .child(provider(t, u, false, now))
-                .child(provider(t, u, true, now)),
-        )
+    };
+    rows.into_element()
         .child(
             div().px(px(18.)).pb(px(14.)).child(
                 label(t, "“Since reset” follows each provider’s weekly limit. The 7-day total includes today and the six days before it.").text_size(px(12.)),
@@ -331,8 +340,14 @@ fn heading(t: &Theme, title: &'static str) -> Div {
         .child(title)
 }
 fn hero(t: &Theme, s: &StatusSnapshot, a: &AccountRowSnap, now: i64, narrow: bool) -> Div {
-    let m = Metrics::new(s, a, now, WEEK_SECS, t.show_used);
-    let plan = s.usage.limits.get(&a.folder).and_then(|d| d.plan.clone()).filter(|v| !v.is_empty());
+    let m = Metrics::new(s, a, now, a.period(), t.show_used);
+    let plan = s
+        .usage
+        .limits
+        .get(&a.folder)
+        .and_then(|d| d.plan.clone())
+        .or_else(|| a.copilot.as_ref()?.plan.clone())
+        .filter(|v| !v.is_empty());
     let tone = if a.stale { t.dim } else { t.usage(m.state).number };
     let cell = |name: &'static str, value: &str, color: Rgba| {
         div()
@@ -354,27 +369,22 @@ fn hero(t: &Theme, s: &StatusSnapshot, a: &AccountRowSnap, now: i64, narrow: boo
                     .child(value.to_owned()),
             )
     };
-    card(t)
-        .p(px(16.))
-        .when(!narrow, |d| d.flex_1())
-        .when(narrow, |d| d.w_full())
-        .min_w_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(glyph(t, a.codex, 15.))
-                .child(div().min_w_0().truncate().font_weight(FontWeight(650.)).child(a.label.clone()))
-                .when_some(plan, |d, plan| {
-                    d.child(label(t, plan).text_size(px(11.)).rounded(px(5.)).bg(t.selected).px(px(6.)).py(px(1.)))
-                })
-                .child(div().flex_1())
-                .child(icon("chevron-right", 14., t.mark)),
-        )
-        .child(div().mt(px(6.)).child(big(t, a, unit(t), narrow, tone)))
+    let head = card(t).p(px(16.)).when(!narrow, |d| d.flex_1()).when(narrow, |d| d.w_full()).min_w_0().child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(glyph(t, a.provider, 15.))
+            .child(div().min_w_0().truncate().font_weight(FontWeight(650.)).child(a.label.clone()))
+            .when_some(plan, |d, plan| {
+                d.child(label(t, plan).text_size(px(11.)).rounded(px(5.)).bg(t.selected).px(px(6.)).py(px(1.)))
+            })
+            .child(div().flex_1())
+            .child(icon("chevron-right", 14., t.mark)),
+    );
+    head.child(div().mt(px(6.)).child(big(t, a, unit(t), narrow, tone)))
         .child(bar(t, a, &m).w_full().mt(px(12.)).debug_selector({
-            let codex = a.codex;
+            let codex = a.provider == Provider::Codex;
             move || format!("weekly-meter-{codex}")
         }))
         .child(
@@ -404,7 +414,53 @@ fn hero(t: &Theme, s: &StatusSnapshot, a: &AccountRowSnap, now: i64, narrow: boo
                 .child(cell("Burn rate", &m.rate, t.text)),
         )
 }
+fn grouped(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',')
+        }
+        out.push(c)
+    }
+    out
+}
 pub(in crate::ui) fn details(t: &Theme, s: &StatusSnapshot, a: &AccountRowSnap, narrow: bool) -> Div {
+    if a.provider == Provider::Copilot {
+        let now = mini_display_core::unix_now();
+        let mut panel = card(t)
+            .p(px(18.))
+            .mt(px(18.))
+            .gap(px(10.))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Monthly credits"));
+        let m = Metrics::new(s, a, now, a.period(), t.show_used);
+        if let Some(monthly) = a.monthly() {
+            panel = panel
+                .child(big(t, a, unit(t), narrow, if a.stale { t.dim } else { t.usage(m.state).number }))
+                .child(bar(t, a, &m))
+                .when_some(monthly.credits, |d, (used, total)| {
+                    d.child(label(t, format!("{} of {} credits used", grouped(used), grouped(total))))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .child(label(t, monthly.reset_label()))
+                        .child(label(t, m.caption).text_color(if a.stale {
+                            t.dim
+                        } else {
+                            t.usage(m.caption_state).caption
+                        })),
+                );
+        } else if a.unlimited() {
+            panel = panel.child("Unlimited").when(a.stale, |d| d.child(label(t, a.last_update(now))))
+        } else {
+            panel = panel.child(label(t, m.caption))
+        }
+        return panel;
+    }
     let (caption, limit) = match s.usage.limits.get(&a.folder).and_then(|d| d.spend_period.as_deref()) {
         Some("day") => ("left today", "Daily spend"),
         Some("month") => ("left this month", "Monthly spend"),
@@ -481,8 +537,8 @@ pub(in crate::ui) fn details(t: &Theme, s: &StatusSnapshot, a: &AccountRowSnap, 
                 ),
         )
         .child(history(t, s, a).when(narrow, |d| d.w_full()).when(!narrow, |d| d.flex_1()));
-    let metric = |name: String, pct: Option<u32>, tick: Option<u32>, forecast: Option<&str>, first: bool| {
-        row(t, first)
+    let metric = |name: String, pct: Option<u32>, tick: Option<u32>, forecast: Option<&str>| {
+        row()
             .min_h(px(44.))
             .child(div().w(px(120.)).font_weight(FontWeight::SEMIBOLD).child(name))
             .child(meter(t, pct, tick, None).flex_1())
@@ -498,11 +554,10 @@ pub(in crate::ui) fn details(t: &Theme, s: &StatusSnapshot, a: &AccountRowSnap, 
                     .child(if pct.is_some() { format!("{} {}", number(t, pct), unit(t)) } else { "–".to_owned() }),
             )
     };
-    let mut limits = card(t).child(metric(limit.into(), a.pct, a.expected, a.runs_out.as_deref(), true));
+    let mut limits = Rows::new(card(t), t, 16.).child(metric(limit.into(), a.pct, a.expected, a.runs_out.as_deref()));
     if let Some(d) = s.usage.limits.get(&a.folder) {
         for l in &d.other {
-            limits =
-                limits.child(metric(l.name.replace(" limit", ""), Some(l.used), l.expected, l.pace.as_deref(), false));
+            limits = limits.child(metric(l.name.replace(" limit", ""), Some(l.used), l.expected, l.pace.as_deref()));
         }
     }
     div().flex().flex_col().text_size(px(14.)).child(cards).child(heading(t, "Limits")).child(limits)
@@ -528,7 +583,7 @@ impl OverviewView {
         let s = self.snap.as_ref().unwrap_or(&empty);
         let chats = s.chats.iter().filter(|c| !c.hidden);
         if chats.clone().next().is_some() {
-            let mut box_ = card(t);
+            let mut box_ = Rows::new(card(t), t, 16.);
             for (i, c) in chats.enumerate() {
                 let paths = self.paths.clone();
                 let ep = c.episode.clone();
@@ -552,7 +607,7 @@ impl OverviewView {
                     );
                 let (below, beside) = if narrow { (Some(actions), None) } else { (None, Some(actions)) };
                 box_ = box_.child(
-                    row(t, i == 0)
+                    row()
                         .min_h(px(62.))
                         .py(px(10.))
                         .child(div().size(px(7.)).flex_none().rounded_full().bg(t.brand))
@@ -672,18 +727,16 @@ impl OverviewView {
             .when(self.desk_status, |d| d.child(Self::desk_switcher(&self.paths, t, s, narrow)));
         let mut page = div().flex().flex_col().text_color(t.text).text_size(px(14.)).child(header);
         let mut active = div().flex().gap(px(14.)).when(narrow, |d| d.flex_col());
-        let mut rest = card(t);
-        let mut n = 0;
+        let mut rest = Rows::new(card(t), t, 14.);
         let mut rows = s.accounts.iter().collect::<Vec<_>>();
-        rows.sort_by_key(|a| if a.in_use { u8::from(a.codex) } else { 2 });
+        rows.sort_by_key(|a| if a.in_use { u8::from(a.provider == Provider::Codex) } else { 2 });
         for (i, a) in rows.into_iter().enumerate() {
             let page_id = Page::detail(&a.folder);
             let body = if a.in_use {
                 hero(t, s, a, now, narrow)
             } else {
-                let m = Metrics::new(s, a, now, WEEK_SECS, t.show_used);
-                let first = n == 0;
-                n += 1;
+                let m = Metrics::new(s, a, now, a.period(), t.show_used);
+                let missing = a.provider == Provider::Copilot && a.pct.is_none();
                 let caption = if narrow { m.brief.clone() } else { m.caption.clone() };
                 let recovery = (!a.stale && !narrow && m.state == MeterState::Limit)
                     .then(|| reset(a, now).to_lowercase())
@@ -696,33 +749,40 @@ impl OverviewView {
                     .flex()
                     .items_center()
                     .gap(px(if narrow { 8. } else { 14. }))
-                    .when(!first, |d| d.child(crate::ui::widgets::hairline(t)))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(7.))
                             .w(px(if narrow { 101. } else { 140. }))
-                            .child(glyph(t, a.codex, 14.))
+                            .child(glyph(t, a.provider, 14.))
                             .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(a.label.clone())),
                     )
-                    .child(bar(t, a, &m).flex_1().min_w(px(24.)))
-                    .child(
-                        div()
-                            .w(px(if narrow { 72. } else { 90. }))
-                            .flex()
-                            .justify_end()
-                            .gap(px(4.))
-                            .items_baseline()
-                            .child(
-                                div()
-                                    .text_color(if a.stale { t.dim } else { t.usage(m.state).number })
-                                    .font_weight(FontWeight(650.))
-                                    .text_size(px(16.))
-                                    .child(number(t, a.pct)),
-                            )
-                            .when(a.pct.is_some(), |d| d.child(label(t, unit(t)))),
-                    )
+                    .when(missing, |d| {
+                        d.child(div().flex_1().text_right().text_color(t.dim).child(if a.unlimited() {
+                            "Unlimited"
+                        } else {
+                            ""
+                        }))
+                    })
+                    .when(!missing, |d| {
+                        d.child(bar(t, a, &m).flex_1().min_w(px(24.))).child(
+                            div()
+                                .w(px(if narrow { 72. } else { 90. }))
+                                .flex()
+                                .justify_end()
+                                .gap(px(4.))
+                                .items_baseline()
+                                .child(
+                                    div()
+                                        .text_color(if a.stale { t.dim } else { t.usage(m.state).number })
+                                        .font_weight(FontWeight(650.))
+                                        .text_size(px(16.))
+                                        .child(number(t, a.pct)),
+                                )
+                                .when(a.pct.is_some(), |d| d.child(label(t, unit(t)))),
+                        )
+                    })
                     .child(
                         div()
                             .flex()
@@ -750,8 +810,11 @@ impl OverviewView {
         if s.accounts.iter().any(|a| a.in_use) {
             page = page.child(heading(t, "In use")).child(active);
         }
-        if n > 0 {
+        if !rest.is_empty() {
             page = page.child(heading(t, "Other accounts")).child(rest);
+        }
+        if !s.accounts.is_empty() && s.accounts.iter().all(|a| a.provider == Provider::Copilot) {
+            return page;
         }
         let all = |days| money(s.usage.totals(None, days).as_ref());
         let partial = s.usage.missing > 0 || s.usage.sources.iter().any(|s| s.partial);

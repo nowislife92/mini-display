@@ -103,23 +103,57 @@ pub enum MeterKind {
     Spend,
 }
 
-/// Whose usage a reading is: the account is a Claude config dir or a Codex
-/// home ([`crate::codex`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Usage source. Only Claude and Codex have folders and board rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub enum Provider {
     /// Claude Code.
     #[default]
     Claude,
     /// OpenAI Codex (a trial).
     Codex,
+    /// A single GitHub CLI account on this Mac.
+    Copilot,
+}
+
+/// Read the old serialized codex flag without keeping a second provider field.
+pub fn deserialize_provider<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Provider, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Old(bool),
+        New(Provider),
+    }
+    Ok(match <Value as serde::Deserialize>::deserialize(d)? {
+        Value::Old(true) => Provider::Codex,
+        Value::Old(false) => Provider::Claude,
+        Value::New(p) => p,
+    })
 }
 
 impl Provider {
+    /// Human-readable provider name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Copilot => "GitHub Copilot",
+        }
+    }
+    /// Bundled monochrome artwork.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Copilot => "copilot",
+        }
+    }
+
     /// Who runs the usage endpoint, for "Usage paused by … until …".
     pub fn company(self) -> &'static str {
         match self {
             Provider::Claude => "Anthropic",
             Provider::Codex => "OpenAI",
+            Provider::Copilot => "GitHub",
         }
     }
 }
@@ -141,6 +175,7 @@ impl NetworkCheck {
         let host = match provider {
             Provider::Claude => "api.anthropic.com",
             Provider::Codex => "chatgpt.com",
+            Provider::Copilot => "api.github.com",
         };
         match self {
             Self::Dns => (host, 443).to_socket_addrs().is_ok_and(|mut addrs| addrs.next().is_some()),

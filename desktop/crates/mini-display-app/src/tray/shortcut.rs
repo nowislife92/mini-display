@@ -29,6 +29,7 @@ extern "C" {
 static OPEN: AtomicBool = AtomicBool::new(false);
 extern "C" fn pressed(_: Handle, _: Handle, _: Handle) -> i32 {
     OPEN.store(true, Ordering::Release);
+    super::event_loop::wake();
     0
 }
 #[derive(Default)]

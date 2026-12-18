@@ -147,6 +147,15 @@ bool night_parse(const char* json, NightCmd* out) {
     const int s = nc["s"] | 0;
     n.style = (uint8_t)(s >= 0 && s <= 2 ? s : 0);
     n.quiet_signals = (nc["q"] | 0) == 1;
+    const auto hours = nc["hours"];
+    if (!hours.isUnbound()) {
+        if (!hours.is<JsonArrayConst>() || hours.size() != 2 ||
+            !hours[0].is<uint16_t>() || !hours[1].is<uint16_t>()) return false;
+        n.from = hours[0].as<uint16_t>();
+        n.to = hours[1].as<uint16_t>();
+        n.has_hours = 1;
+        if (!n.prefs().valid()) return false;
+    }
     *out = n;
     return true;
 }
@@ -157,7 +166,7 @@ static int8_t level_or_absent(JsonVariantConst v) {
     return (int8_t)(n >= 0 && n < BRIGHT_LEVELS ? n : -1);
 }
 
-bool bright_parse(const char* json, int8_t* day, int8_t* night, int8_t* mode, int8_t* mac) {
+bool bright_parse(const char* json, int8_t* day, int8_t* night, int8_t* mode, int8_t* mac, uint32_t* ack) {
     if (!json || !strstr(json, "\"br\"")) return false;
     JsonDocument parsed;
     if (!parse_object(json, parsed)) return false;
@@ -167,6 +176,7 @@ bool bright_parse(const char* json, int8_t* day, int8_t* night, int8_t* mode, in
         int m = br["mode"] | 2;
         *mode = m >= 0 && m <= 2 ? m : 2;
     }
+    if (ack) *ack = br["ack"] | uint32_t(0);
     if (mac) *mac = level_or_absent(br["mac"]);
     *day = level_or_absent(br["d"]);
     *night = level_or_absent(br["n"]);

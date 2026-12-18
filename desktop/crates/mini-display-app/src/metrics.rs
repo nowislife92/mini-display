@@ -93,27 +93,40 @@ impl Metrics {
                 _ => delta.map_or_else(|| "Too early".into(), runs_out::pace_label),
             }
         };
+        if a.unlimited() && !a.stale {
+            brief.clear()
+        } else if a.provider == mini_display_core::usage::Provider::Copilot
+            && a.pct.is_none()
+            && s.errors.iter().any(|e| e.dir == a.folder)
+        {
+            brief = "Can’t read usage".into();
+        }
         let mut caption = if let Some(RunsOut::In(t)) = m.forecast {
             format!("{brief} · {}", runs_out::label(RunsOut::In(t)))
         } else {
             brief.clone()
         };
-        let fable = a.pct.filter(|&w| w < 100 && !a.codex && period == WEEK_SECS && has_period).and_then(|week| {
-            let f = detail?.other.iter().find(|l| l.name == "Fable")?;
-            let warning = match runs_out::metrics(f.used, f.reset, now, WEEK_SECS).forecast {
-                Some(RunsOut::LimitReached) => Some((MeterState::Limit, "Fable used up".into())),
-                Some(RunsOut::In(t)) if !matches!(m.forecast, Some(RunsOut::In(w)) if w <= t) => {
-                    Some((MeterState::RunningOut, format!("Fable out in {}", duration(t))))
+        let fable = a
+            .pct
+            .filter(|&w| {
+                w < 100 && a.provider == mini_display_core::usage::Provider::Claude && period == WEEK_SECS && has_period
+            })
+            .and_then(|week| {
+                let f = detail?.other.iter().find(|l| l.name == "Fable")?;
+                let warning = match runs_out::metrics(f.used, f.reset, now, WEEK_SECS).forecast {
+                    Some(RunsOut::LimitReached) => Some((MeterState::Limit, "Fable used up".into())),
+                    Some(RunsOut::In(t)) if !matches!(m.forecast, Some(RunsOut::In(w)) if w <= t) => {
+                        Some((MeterState::RunningOut, format!("Fable out in {}", duration(t))))
+                    }
+                    _ => None,
+                };
+                if let Some((ink, line)) = warning.filter(|_| !a.stale) {
+                    caption_state = ink;
+                    brief = line.clone();
+                    caption = line;
                 }
-                _ => None,
-            };
-            if let Some((ink, line)) = warning.filter(|_| !a.stale) {
-                caption_state = ink;
-                brief = line.clone();
-                caption = line;
-            }
-            Some(overlay(week, f.used, show_used))
-        });
+                Some(overlay(week, f.used, show_used))
+            });
         let mut curve = Curve::default();
         if let (Some(end), Some(pct)) = (a.resets_at.filter(|_| has_period), a.pct) {
             let start = end.saturating_sub(period);
@@ -163,7 +176,16 @@ mod tests {
     const NOW: i64 = WEEK_SECS / 2;
     fn sample(used: u32, wf: Option<u32>, codex: bool) -> Metrics {
         let mut s = StatusSnapshot::default();
-        let a = AccountRowSnap { pct: Some(used), resets_at: Some(WEEK_SECS), codex, ..Default::default() };
+        let a = AccountRowSnap {
+            pct: Some(used),
+            resets_at: Some(WEEK_SECS),
+            provider: if codex {
+                mini_display_core::usage::Provider::Codex
+            } else {
+                mini_display_core::usage::Provider::Claude
+            },
+            ..Default::default()
+        };
         if let Some(w) = wf {
             s.usage.limits.entry(a.folder.clone()).or_default().other.push(Limit {
                 name: "Fable".into(),

@@ -1,5 +1,5 @@
-//! The only installable firmware is compiled into the signed executable.
-//! Both transports resolve this same image independently of IPC and caches.
+//! All UI installs resolve the firmware embedded in the signed executable.
+//! The explicit wifi-update developer command validates local images separately.
 use mini_display_flash::{device, sha256_hex};
 use std::sync::OnceLock;
 
@@ -45,6 +45,9 @@ impl Software {
     /// USB always uses the merged image.
     pub fn merged(&self) -> &'static [u8] {
         self.merged
+    }
+    pub(crate) fn application(&self) -> &[u8] {
+        self.app
     }
     pub(crate) fn for_request(&self, env: &str, version: &str, sha256: &str) -> Option<&'static [u8]> {
         (env == BOARD && version == self.version && sha256_hex(self.app) == sha256).then_some(self.app)

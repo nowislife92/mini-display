@@ -50,6 +50,32 @@ struct Lane {
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct Warnings(BTreeMap<PathBuf, BTreeMap<String, Lane>>);
 impl Warnings {
+    /// Record Copilot only for the Mac notification outbox. Never enters the device event queue.
+    pub fn observe_copilot(&mut self, m: &crate::copilot::Monthly, now: i64) -> Option<Notice> {
+        let duration = m.duration()?;
+        let l = self.0.entry(crate::copilot::KEY.clone()).or_default().entry("monthly".into()).or_default();
+        if now <= l.at || now >= m.reset {
+            return None;
+        }
+        let back = l.depleted && l.end.is_some_and(|old| old <= now && old < m.reset) && m.pct < 100;
+        let reached = l.at != 0 && !l.depleted && m.pct >= 100;
+        let forecast = matches!(runs_out::metrics(m.pct, Some(m.reset), now, duration).forecast, Some(RunsOut::In(_)));
+        let warn = forecast && (l.end != Some(m.reset) || !l.forecast);
+        l.forecast = forecast || (l.end == Some(m.reset) && l.forecast);
+        l.end = Some(m.reset);
+        l.at = now;
+        l.depleted = m.pct >= 100;
+        if back {
+            Some(Notice::Back)
+        } else if reached {
+            Some(Notice::Threshold(100))
+        } else if warn {
+            Some(Notice::Forecast)
+        } else {
+            None
+        }
+    }
+
     /// Consume only actual measurements. Missing windows keep their prior state.
     pub fn observe(&mut self, dir: &Path, r: &UsageReading, now: i64, probe: bool) -> Vec<Event> {
         let mut out = vec![];

@@ -38,6 +38,19 @@ static DeskState desk = {};
 static DeskState proposed = {};
 static bool      desk_asked = false;      // a press is waiting for the app's answer
 static uint32_t  desk_asked_ms = 0;
+static ClockPreferences clock_prefs;
+const ClockPreferences& v2_clock_prefs() { return clock_prefs; }
+
+static bool store_clock(const ClockPreferences& next) {
+    if (next == clock_prefs) return true;
+    Preferences pref;
+    if (!pref.begin("mini", false)) return false;
+    const bool ok = pref.putBytes("clock_v1", &next, sizeof(next)) == sizeof(next);
+    pref.end();
+    if (ok) clock_prefs = next;
+    return ok;
+}
+
 static NightState night_state = {};
 static NightCmd  night_cmd = {};
 static bool      night_cmd_have = false;
@@ -189,7 +202,7 @@ static void picker_close(const char* why) {
     if (why) ui_v2_toast("Cancelled", why);
 }
 
-static uint8_t picks[] = {1, 2, 3, 3, 6, 0};
+static uint8_t picks[sizeof(DING_DEFAULTS)];
 static void play_pick(unsigned pick, bool preview = false) {
     if (pick > 8 || (!pick && !preview) || (pick && !v2_sound_ok())) {
         if (preview) Serial.println("preview: quiet mode");
@@ -210,6 +223,17 @@ static void store_choices(DisplayChoices choices) {
     if (pref.putUChar("display", choices.encode()) == 1) saved_choices = choices;
     else Serial.println("Mini Display: unable to save display options");
     pref.end();
+}
+
+// Read-only serial audit. Never expose coordinates, profiles, keys or accounts.
+void v2_report_settings() {
+    const auto& w = weather_settings();
+    Serial.printf(R"({"vol":%u,"sounds":[%u,%u,%u,%u,%u,%u],"used":%d,"knock":%d,"sens":%u,"away":%d,)"
+                  R"("fmt":%u,"signals":%u,"hours":[%u,%u],"weather":[%u,%u,%u,%u],"network":%d})" "\n",
+                  ding_volume(), picks[0], picks[1], picks[2], picks[3], picks[4], picks[5],
+                  int(saved_choices.used), int(saved_choices.knock), saved_choices.sensitivity,
+                  int(saved_choices.offline_clock), clock_prefs.fmt, clock_prefs.signals,
+                  clock_prefs.from, clock_prefs.to, w.enabled, w.celsius, w.board, w.mac, int(*wifi_network() != 0));
 }
 
 static bool knocks_enabled = true;
@@ -238,7 +262,8 @@ static bool mini_write(const char* json) {
         if (md["preview"].as<uint8_t>() > 8) return false;
         // A slider release carries its own gain so it never auditions the old setting.
         if (!vol.isUnbound()) set_volume(vol.as<uint8_t>());
-        Serial.printf("preview: received at %lu ms, level %u%%\n", (unsigned long)millis(), ding_volume());
+        Serial.printf("preview: received at %lu ms, sound %u, level %u%%\n", (unsigned long)millis(),
+                      md["preview"].as<unsigned>(), ding_volume());
         play_pick(md["preview"].as<uint8_t>(), true);
         return true;
     }
@@ -256,7 +281,8 @@ static bool mini_write(const char* json) {
     }
     const auto sounds = md["sounds"].as<JsonArrayConst>();
     if (sounds.size() != 3) return false;
-    uint8_t next[sizeof(picks)] = {1, 2, 3, 3, 6, 0};
+    uint8_t next[sizeof(picks)];
+    memcpy(next, DING_DEFAULTS, sizeof(next));
     for (int i = 0; i < 3; i++) {
         if (!sounds[i].is<uint8_t>() || sounds[i].as<uint8_t>() > 8) return false;
         next[i] = sounds[i].as<uint8_t>();
@@ -330,10 +356,15 @@ static bool mini_write(const char* json) {
 static lv_point_t press_point;
 void v2_press_point(int x,int y){press_point={x,y};}
 void v2_setup(void) {
+    memcpy(picks, DING_DEFAULTS, sizeof(picks));
     ble_set_board_v2(ui_v2_capable());
     if (!ui_v2_capable()) return;
     Preferences pref;
     if (pref.begin("mini", true)) {
+        ClockPreferences saved_clock;
+        if (pref.getBytesLength("clock_v1") == sizeof(saved_clock) &&
+            pref.getBytes("clock_v1", &saved_clock, sizeof(saved_clock)) == sizeof(saved_clock) &&
+            saved_clock.valid()) clock_prefs = saved_clock;
         saved_choices = DisplayChoices::decode(pref.getUChar("display", 0xFF));
         const auto volume = pref.getUChar("vol", 100);
         if (ding_volume_valid(volume)) ding_volume() = volume;
@@ -441,6 +472,7 @@ bool v2_on_write(WriteKind kind, const char* json) {
         // The time, format and signals come with an "off" too (the app
         // seeds them), so a night clock turned on by hand has a time.
         if (n.on || n.epoch > 0) {
+            if (!store_clock(n.prefs())) return false;
             night_cmd = n;
             night_cmd_have = true;
             night_cmd_ms = millis();
@@ -454,10 +486,10 @@ bool v2_on_write(WriteKind kind, const char* json) {
     }
     case W_BRIGHT: {
         int8_t d, n, mode, mac;
-        if (!bright_parse(json, &d, &n, &mode, &mac)) return false;
+        uint32_t ack;
+        if (!bright_parse(json, &d, &n, &mode, &mac, &ack)) return false;
         const uint8_t was = brightness_index();
-        brightness_source(mode,mac);
-        brightness_set_levels(d, n);
+        if (!brightness_receive(d, n, mode, mac, ack)) return false;
         if (mode==2 && was != brightness_index()) ui_v2_toast("Brightness saved", nullptr);
         return true;
     }
@@ -541,8 +573,7 @@ void v2_tick(void) {
             if (shown) v2_chime(5);
             delivery.finish(shown || !weather_settings().board, now);
         }
-        brightness_tick(link_state()==BLE_STATE_CONNECTED && now-last_frame<120000,
-                        valid ? t.tm_yday : -1, t.tm_hour*60 + t.tm_min);
+        brightness_tick(valid ? t.tm_yday : -1, t.tm_hour*60 + t.tm_min);
     }
     if (previewing && (now - preview_started > 8000 || ota_ui_visible())) v2_preview("clear");
     if (ui_v2_capable() && (ble_has_owner() || *wifi_network()) && offline_clock && !offline_shown && now - last_frame >= (last_frame ? 20000u : 120000u) && !ota_ui_visible()) {
@@ -679,17 +710,26 @@ void v2_preview(const char* mode) {
         if (!strcmp(mode, "one")) list.n = 1;
         ui_v2_rows(&list);
         if (!strcmp(mode, "sample")) ui_v2_detail_tap(100, 160);
-    } else if (!strcmp(mode, "chat") || !strcmp(mode, "several")) {
+    } else if (!strcmp(mode, "chat") || !strcmp(mode, "several") || !strcmp(mode, "night-all")) {
         ChatList l{};
         chats_parse(
             R"({"wc":{"r":1,"n":5,"c":[["deadbeef","Mini Display","main","Board layout review","","MD","505048"],["abcde123","Status","test","Design check","","S","ab344d"],["b1b2b3b4","Dev","api","Final results","","D","527694"]]}})",
             &l);
         if (!strcmp(mode, "chat")) l.n = l.total = 1;
+        const bool all = !strcmp(mode, "night-all");
+        if (all) l.total = l.n;
         ui_v2_chats(&l);
+        if (!all) return;
+        // Display-only night check. Leave the actual chat queue and desk
+        // setting alone, and keep the board's clock and live weather.
+        DeskState sample{};
+        snprintf(sample.state, sizeof(sample.state), "phone");
+        ui_v2_desk(&sample);
     } else if (!strcmp(mode, "picker"))
         ui_v2_picker("phone");
-    else if (!strcmp(mode, "night")) {
+    if (!strcmp(mode, "night") || !strcmp(mode, "night-all")) {
         NightCmd shown = night_cmd;
+        if (!strcmp(mode, "night-all")) shown.quiet_signals = true;
         shown.on = true;
         shown.epoch = night_cmd_have ? night_cmd.epoch + (millis() - night_cmd_ms) / 1000 : 1797375600;
         if (!night_cmd_have) shown.fmt = 12;
@@ -768,7 +808,7 @@ void v2_hide_or_night(void) {
         night_cmd.epoch = local;
         night_cmd.utc_off_min = 0;
         night_cmd.fmt = (uint8_t)fmt;
-        night_cmd.quiet_signals = true;
+        night_cmd.quiet_signals = clock_prefs.signals;
         night_cmd_have = true;
         night_cmd_ms = millis();
     }
@@ -782,9 +822,6 @@ void v2_brightness(void) {
     brightness_cycle();
     if (!ui_v2_capable()) return;
     const bool night = brightness_night();
-    char json[40];
-    snprintf(json, sizeof(json), "{\"br\":{\"m\":\"%s\",\"l\":%u}}", night ? "n" : "d", brightness_index());
-    if (!brightness_override()) link_send_json(json);
     ui_v2_toast(night ? "Night" : "Brightness", nullptr, brightness_index());
 }
 

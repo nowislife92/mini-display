@@ -238,26 +238,116 @@ static void test_night_format_12_and_24(void) {
 }
 
 #include "auto_brightness.h"
-static void test_follow_mac_override() {
-    AutoBrightness b;
+static void test_clock_settings_survive_restart() {
+    NightCmd n{};
+    TEST_ASSERT_TRUE(night_parse(R"({"nc":{"on":0,"f":12,"t":1800000000,"s":2,"q":1,"hours":[1320,360]}})", &n));
+    ClockPreferences restored;
+    auto written = n.prefs();
+    memcpy(&restored, &written, sizeof(written));
+    TEST_ASSERT_TRUE(restored.valid());
+    TEST_ASSERT_EQUAL(12, restored.fmt);
+    n.style = 0;  // old style field has no effect and is not persisted
+    TEST_ASSERT_EQUAL(1, restored.signals);
+    TEST_ASSERT_TRUE(restored.quiet(1320));
+    TEST_ASSERT_TRUE(restored.quiet(359));
+    TEST_ASSERT_FALSE(restored.quiet(360));
+    TEST_ASSERT_FALSE(restored.quiet(1319));
+    n.on = true;
+    n.epoch += 123456;
+    TEST_ASSERT_TRUE(restored == n.prefs()); // no flash writes for time or lock
+    TEST_ASSERT_TRUE(night_parse(R"({"nc":{"hours":[90,120]}})", &n));
+    TEST_ASSERT_TRUE(n.prefs().quiet(90));
+    TEST_ASSERT_FALSE(n.prefs().quiet(120));
+    TEST_ASSERT_TRUE(night_parse(R"({"nc":{"hours":[0,0]}})", &n));
+    TEST_ASSERT_FALSE(n.prefs().quiet(0));
+    TEST_ASSERT_FALSE(night_parse(R"({"nc":{"hours":[2,1440]}})", &n));
+    TEST_ASSERT_FALSE(night_parse(R"({"nc":{"hours":[-1,2]}})", &n));
+}
+
+static void test_follow_mac_hold() {
+    BrightnessSettings b;
     int8_t d,n,m,s;
     TEST_ASSERT_TRUE(bright_parse(R"({"br":{"d":6,"n":1,"mode":0,"mac":4}})",&d,&n,&m,&s));
-    b.update(m,s,true);
-    TEST_ASSERT_EQUAL(4,b.resolve(d,n,false));
-    b.press(8);
-    b.update(m,6,true);
-    TEST_ASSERT_EQUAL(8,b.resolve(d,n,false));
-    TEST_ASSERT_EQUAL(1,b.resolve(d,n,true));
-    b.update(m,7,true);
-    TEST_ASSERT_EQUAL(7,b.resolve(d,n,false));
-    b.press(5);
-    b.update(m,-1,false);
-    TEST_ASSERT_EQUAL(1,b.resolve(d,n,false));
-    b.update(2,-1,false);
-    TEST_ASSERT_EQUAL(6,b.resolve(d,n,false));
+    b.receive(d,n,m,s,true,0);
+    TEST_ASSERT_EQUAL(4,b.resolve(false,true));
+    b.receive(d,n,m,-1,false,0);
+    TEST_ASSERT_EQUAL(4,b.resolve(false,false));
+    TEST_ASSERT_EQUAL(0,b.mode);
+    TEST_ASSERT_EQUAL(1,b.resolve(true,true));
+    b.press(false,false);
+    TEST_ASSERT_EQUAL(5,b.day);
+    TEST_ASSERT_EQUAL(2,b.mode);
     TEST_ASSERT_TRUE(daylight_at(80,360));
     TEST_ASSERT_FALSE(daylight_at(80,1080));
 }
+
+static void test_brightness_pending_replay() {
+    BrightnessSettings b;
+    b.receive(9,3,1,-1,true,0);
+    b.press(false,true);
+    TEST_ASSERT_EQUAL(2,b.mode);
+    TEST_ASSERT_EQUAL(0,b.day);
+    auto old = b.revision;
+    b.press(true,false);
+    BrightnessSettings restored;
+    memcpy(&restored,&b,sizeof(b));
+    TEST_ASSERT_TRUE(restored.valid());
+    restored.receive(9,3,1,-1,false,0);
+    TEST_ASSERT_EQUAL(0,restored.day);
+    TEST_ASSERT_EQUAL(4,restored.night);
+    restored.receive(0,4,2,-1,false,old);
+    TEST_ASSERT_EQUAL(3,restored.pending);
+    restored.receive(0,4,2,-1,false,b.revision);
+    TEST_ASSERT_EQUAL(0,restored.pending);
+    restored.press(true,true);
+    restored.receive(7,2,0,6,false,0);
+    TEST_ASSERT_EQUAL(6,restored.resolve(false,false));
+    TEST_ASSERT_EQUAL(5,restored.night);
+    uint32_t ack;
+    int8_t d,n;
+    TEST_ASSERT_TRUE(bright_parse(R"({"br":{"ack":3,"n":5}})", &d,&n,nullptr,nullptr,&ack));
+    TEST_ASSERT_EQUAL(3,ack);
+}
+
+static void test_brightness_newer_mac_edit() {
+    for (int dropped = 0; dropped <= 1; ++dropped) {
+        BrightnessSettings b;
+        b.revision = 30;
+        b.press(false, true);
+        TEST_ASSERT_EQUAL(31, b.revision);
+        if (dropped) {
+            // First receipt lost. Another reconnect write is already in flight.
+            b.receive(2, 1, 0, 2, true, 0);
+            b.receive(7, 1, 2, -1, true, 30);
+            TEST_ASSERT_EQUAL(9, b.day);
+            TEST_ASSERT_EQUAL(1, b.pending);
+        }
+        b.receive(3, 1, 2, -1, true, 31);
+        TEST_ASSERT_EQUAL(0, b.pending);
+        TEST_ASSERT_EQUAL(3, b.day);
+        b.press(true, false);
+        b.receive(6, 7, 1, -1, false, 32);
+        TEST_ASSERT_EQUAL(0, b.pending);
+        TEST_ASSERT_EQUAL(7, b.night);
+        TEST_ASSERT_EQUAL(1, b.mode);
+    }
+}
+static void test_monitor_step_flash_wear() {
+    StableMonitorStep m;
+    BrightnessSettings b;
+    b.receive(8, 1, 0, 4, true, 0);
+    TEST_ASSERT_EQUAL(4, b.resolve(false,true));
+    m.changed = 500;
+    TEST_ASSERT_FALSE(m.ready(4,60499));
+    m.changed = 60500;
+    TEST_ASSERT_FALSE(m.ready(5,60501));
+    TEST_ASSERT_TRUE(m.ready(5,120500));
+    m.stable = 5;
+    TEST_ASSERT_FALSE(m.ready(5,220500));
+    m.changed = UINT32_MAX - 500;
+    TEST_ASSERT_TRUE(m.ready(8,60000));
+}
+
 static void test_bright_parse_partial(void) {
     int8_t d = 9, n = 9;
     TEST_ASSERT_TRUE(bright_parse("{\"br\":{\"d\":2,\"n\":0}}", &d, &n));
@@ -614,7 +704,11 @@ int main(int, char**) {
     RUN_TEST(test_night_parse);
     RUN_TEST(test_night_seeds_clock);
     RUN_TEST(test_night_format_12_and_24);
-    RUN_TEST(test_follow_mac_override);
+    RUN_TEST(test_follow_mac_hold);
+    RUN_TEST(test_brightness_pending_replay);
+    RUN_TEST(test_brightness_newer_mac_edit);
+    RUN_TEST(test_monitor_step_flash_wear);
+    RUN_TEST(test_clock_settings_survive_restart);
     RUN_TEST(test_bright_parse_partial);
     RUN_TEST(test_bright_levels);
     RUN_TEST(test_night_manual_holds_until_transition);

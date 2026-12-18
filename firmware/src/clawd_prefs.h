@@ -18,6 +18,7 @@
 #include "display_sleep.h"
 #include "reset_time.h"
 
+void clawd_report_settings();
 void theme_prefs_load(void);          // before ui_init(): the saved palette, so the UI is built in it
 void clawd_prefs_init(void);          // after director_init(): load and apply the saved values
 void liveliness_set(int level);       // apply; saved only when it changes

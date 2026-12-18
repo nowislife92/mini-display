@@ -3824,7 +3824,7 @@ dependencies = [
 
 [[package]]
 name = "mini-display-app"
-version = "2.9.6"
+version = "2.9.8"
 dependencies = [
  "block2",
  "cc",
@@ -3854,7 +3854,7 @@ dependencies = [
 
 [[package]]
 name = "mini-display-ble"
-version = "2.9.6"
+version = "2.9.8"
 dependencies = [
  "btleplug",
  "futures",
@@ -3872,7 +3872,7 @@ dependencies = [
 
 [[package]]
 name = "mini-display-core"
-version = "2.9.6"
+version = "2.9.8"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -3889,7 +3889,7 @@ dependencies = [
 
 [[package]]
 name = "mini-display-flash"
-version = "2.9.6"
+version = "2.9.8"
 dependencies = [
  "espflash",
  "log",

@@ -30,7 +30,7 @@ static int32_t button_field(JsonVariant v) {
     return button_action_clamp(v.as<int32_t>(), -1);
 }
 
-bool payload_parse(const char* json, UsageData* out, const char** err) {
+bool payload_parse(const char* json, UsageData* out, const char** err, bool* usage_frame) {
     JsonDocument doc;
     DeserializationError e = deserializeJson(doc, json);
     if (e) {
@@ -38,6 +38,9 @@ bool payload_parse(const char* json, UsageData* out, const char** err) {
         return false;
     }
 
+    // The current Mac includes ok even for "no data". Unknown JSON from
+    // a newer client is not proof that this build can read usage.
+    if (usage_frame) *usage_frame = doc["ok"].is<bool>();
     UsageData d = {};
     d.session_pct = doc["s"] | 0.0f;
     d.session_reset_mins = doc["sr"] | -1;

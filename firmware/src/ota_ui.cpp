@@ -43,7 +43,7 @@ static void draw_update(lv_event_t* e) {
     word(g,0,270,FONT(48),THEME_TEXT,value,480);
     box(g,120,348,240,5,hair(),3);
     box(g,120,348,240*shown_pct/100,5,failed ? THEME_RED : THEME_TEXT,3);
-    if (!failed) word(g,0,416,FONT(16),THEME_DIM,"Keep the board plugged in",480);
+    if (!failed) word(g,0,416,FONT(16),THEME_DIM,"Keep the board on",480);
 }
 
 // Built on first use, so it lands above the screensaver face (also on the

@@ -140,6 +140,7 @@ pub struct SettingsView {
     reset_sheet: Option<reset::Sheet>,
     reset_focus: FocusHandle,
     confirm_forget: Option<String>,
+    confirm_update: Option<String>,
     account_options: Option<PathBuf>,
     /// The quiet hours' four number fields, by [`TimeField::index`].
     time_focus: [FocusHandle; 4],
@@ -206,6 +207,7 @@ impl SettingsView {
             reset_sheet: None,
             reset_focus: cx.focus_handle(),
             confirm_forget: None,
+            confirm_update: None,
             account_options: None,
             time_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             time_draft: String::new(),
@@ -224,6 +226,7 @@ impl SettingsView {
             || self.reset_sheet.is_some()
             || self.wifi.is_some()
             || self.confirm_forget.is_some()
+            || self.confirm_update.is_some()
             || self.account_options.is_some()
             || self.picker.is_some()
             || self.reset_mac
@@ -268,6 +271,7 @@ impl SettingsView {
         self.volume_drag = None;
         self.preview = None;
         self.confirm_forget = None;
+        self.confirm_update = None;
         self.review = None;
         self.adding = None;
         if !matches!(self.reset_sheet, Some(reset::Sheet::Pending(..))) {
@@ -350,10 +354,9 @@ impl SettingsView {
     // The daemon owns the port. Listing ports must never interrupt its reads.
     fn refresh_port(&mut self) {
         if self.usb && self.page == Page::Device {
-            self.device.port = match device::list_ports().as_slice() {
-                [port] => Some(port.path.clone()),
-                _ => None,
-            };
+            self.device.port =
+                crate::usb_install::selected_port(self.snap.as_ref().and_then(|s| s.board_id.as_deref()))
+                    .map(|p| p.path);
         }
     }
 
@@ -371,6 +374,7 @@ impl SettingsView {
             self.device.unpair = Some((Tone::Bad, "Connect the board over Bluetooth and USB first.".into()));
             return;
         };
+        let expected = id.clone();
         let request = format!("unpair-id {id}");
         let root = self.paths.state_dir.clone();
         self.device.unpair = None;
@@ -379,6 +383,7 @@ impl SettingsView {
             move || {
                 let _lease =
                     crate::usb_install::lease(&root).map_err(|_| device::DeviceError::Busy { port: port.clone() })?;
+                crate::usb_install::verify_port(&port, &expected)?;
                 device::query_json(&port, &request, "unpair", Duration::from_millis(1500))
             },
             move |v, r, _| {
@@ -533,8 +538,10 @@ impl SettingsView {
             _ => 12,
         };
         let editing = self.name_edit.as_ref().filter(|(d, m, _)| d == dir && *m == field).map(|(_, _, f)| f.clone());
-        let saved = if field == 1 {
-            Some(self.account(&dir.to_path_buf(), false).label)
+        let saved = if menu && dir == &*mini_display_core::copilot::KEY {
+            (!self.settings.copilot_label.is_empty()).then(|| self.settings.copilot_label.clone())
+        } else if field == 1 {
+            Some(self.account(&dir.to_path_buf(), mini_display_core::usage::Provider::Claude).label)
         } else if field == 3 {
             Some(self.settings.desk_url.clone())
         } else if field == 4 {
@@ -648,11 +655,16 @@ impl SettingsView {
     fn name_key(&mut self, i: usize, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         if self.page == Page::MenuBar && k.modifiers.alt && matches!(k.key.as_str(), "up" | "down") {
-            // Alt+Up / Alt+Down move the row (the keyboard's drag).
+            // Option–Up/Down moves the focused row.
             let to = if k.key == "up" { i.saturating_sub(1) } else { i + 1 };
-            let menu = self.name_edit.as_ref().is_some_and(|(_, m, _)| *m == 2);
             self.commit_name();
-            self.move_label(i, drop_slot(i, to + usize::from(to > i)), menu);
+            let len = self.settings.mac_accounts(true).len();
+            if i != to && to < len {
+                self.save(move |s, _| s.move_menu_account(i, to));
+                if let Some(focus) = self.name_focus.get(to) {
+                    window.focus(focus);
+                }
+            }
             cx.stop_propagation();
             cx.notify();
             return;
@@ -717,7 +729,11 @@ impl SettingsView {
             self.location.query = name;
             return;
         }
-        if field == 1 && self.account(&dir, false).label == name {
+        if field == 1 && self.account(&dir, mini_display_core::usage::Provider::Claude).label == name {
+            return;
+        }
+        if dir == *mini_display_core::copilot::KEY {
+            self.save(move |s, _| if field == 2 { s.copilot_label = name } else { s.copilot_name = name });
             return;
         }
         let labels = match field {
@@ -739,17 +755,6 @@ impl SettingsView {
                 labels.push((dir, name));
             }
         });
-    }
-
-    fn move_label(&mut self, from: usize, to: usize, menu: bool) {
-        let accounts = if menu { self.settings.menu_accounts() } else { self.settings.accounts_in_order() };
-        let mut order: Vec<PathBuf> = accounts.into_iter().map(|(d, _)| d.clone()).collect();
-        if from >= order.len() || from == to {
-            return;
-        }
-        let d = order.remove(from);
-        order.insert(to.min(order.len()), d);
-        self.save(move |s, _| if menu { s.menu_order = order } else { s.account_order = order });
     }
 
     /// One end of the quiet hours: its hour and its minute, a number field
@@ -897,7 +902,10 @@ impl SettingsView {
         let enable = matches!(p.action, HookAction::Install);
         let apply = if enable { "Turn on" } else { "Turn off" };
         let first = &p.plans[0].path;
-        let name = first.parent().map(|x| self.account(&x.to_owned(), false).label).unwrap_or_default();
+        let name = first
+            .parent()
+            .map(|x| self.account(&x.to_owned(), mini_display_core::usage::Provider::Claude).label)
+            .unwrap_or_default();
         let title = format!("{apply} live updates for {name}");
         let mut pane = mini::panel(t)
             .p(px(22.))
@@ -1037,7 +1045,7 @@ impl SettingsView {
             ),
         );
         let mut pane = div().flex().flex_col().child(title).child(mini::heading_group(t, "This Mac"));
-        let general = mini::panel(t).child(app_mode).child(mini::line(
+        let general = mini::group(t).child(app_mode).child(mini::line(
             t,
             "Open at login",
             "",
@@ -1108,11 +1116,11 @@ impl SettingsView {
                 ))));
         }
 
-        use mini::{heading_group, line, panel};
+        use mini::{group, heading_group, line};
         let p = self.paths.clone();
         let log = self.paths.state_dir.join("daemon.log");
         pane = pane.child(heading_group(t, "About")).child(
-            panel(t)
+            group(t)
                 .child(line(
                     t,
                     format!("Mini Display {}", crate::version()),
@@ -1127,15 +1135,18 @@ impl SettingsView {
                     ),
                 ))
                 .child({
-                    let row=div().id("show-log").flex().items_center().min_h(px(52.)).mx(px(-14.)).px(px(14.))
-                        .child(div().flex_1().text_size(px(13.5)).child("Activity log"));
-                    if log.exists(){
-                      row.on_click(cx.listener(move |v, _, w, cx| {
-                          v.review = Some(review::Sheet::activity(log.clone()));
-                          w.focus(&v.reset_focus);
-                          cx.notify();
-                      })).respond(t,Kind::Row).into_any_element()
-                    }else{row.text_color(t.dim).into_any_element()}
+                    let row = mini::row_label(t, "Activity log", "").id("show-log").mx(px(-14.)).px(px(14.));
+                    if log.exists() {
+                        row.on_click(cx.listener(move |v, _, w, cx| {
+                            v.review = Some(review::Sheet::activity(log.clone()));
+                            w.focus(&v.reset_focus);
+                            cx.notify();
+                        }))
+                        .respond(t, Kind::Row)
+                        .into_any_element()
+                    } else {
+                        row.text_color(t.dim).into_any_element()
+                    }
                 })
                  .child(line(t,"Reset Mac settings",if self.reset_mac{"Reset appearance, menu, Mac notifications, Desk and Orca? Accounts, board settings and history stay."}else{"Keeps your accounts, board and history"},
                     div().flex().gap(px(6.)).when(self.reset_mac,|d|d.child(button(t,"cancel-mac", "Cancel",ButtonKind::Small,true,cx.listener(|v,_,_,cx|{v.reset_mac=false;cx.notify()}))))
@@ -1170,7 +1181,7 @@ impl Render for SettingsView {
             self.commit_name();
         }
         self.time_focused = TimeField::ALL.into_iter().find(|f| self.time_focus[f.index()].is_focused(window));
-        let mut t = Theme::for_appearance(window.appearance());
+        let mut t = Theme::for_window(window);
         t.show_used = self.settings.menu_used;
         let mut pane = match self.page {
             Page::Accounts => self.accounts_pane(&t, cx),
@@ -1322,23 +1333,20 @@ impl TimeField {
     }
 }
 
-fn drop_slot(from: usize, before: usize) -> usize {
-    if from < before {
-        before - 1
-    } else {
-        before
-    }
+pub(crate) fn save_board_brightness(paths: &Paths, day: Option<u8>, night: Option<u8>) -> std::io::Result<()> {
+    write_settings(paths, |s, _| {
+        if let Some(step) = day {
+            s.brightness_mode = 2;
+            s.brightness_day = step;
+        }
+        if let Some(step) = night {
+            s.brightness_night = step;
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_drop_lands_before_the_lit_row() {
-        assert_eq!(super::drop_slot(0, 2), 1, "down: before row 2 is place 1 once row 0 leaves");
-        assert_eq!(super::drop_slot(3, 1), 1, "up: place 1");
-        assert_eq!(super::drop_slot(2, 2), 2, "onto itself: stays");
-    }
-
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
@@ -1351,6 +1359,26 @@ mod tests {
         std::fs::create_dir_all(root.join("acct")).unwrap();
         std::fs::write(&paths.config_file, format!("# mine\nconfig_dirs = {}\n", root.join("acct").display())).unwrap();
         paths
+    }
+
+    #[test]
+    fn durable_day_and_night_edits_keep_unrelated_preferences() {
+        let paths = home("brightness");
+        std::fs::write(
+            &paths.config_file,
+            "brightness_mode = 0\nboard_brightness_day = 7\nboard_volume = 80\nsound_warning = 1\n",
+        )
+        .unwrap();
+        save_board_brightness(&paths, None, Some(3)).unwrap();
+        let s = Settings::load(&paths).unwrap();
+        assert_eq!((s.brightness_mode, s.brightness_day, s.brightness_night), (0, 7, 3));
+        save_board_brightness(&paths, Some(0), None).unwrap();
+        let s = Settings::load(&paths).unwrap();
+        assert_eq!((s.brightness_mode, s.brightness_day, s.brightness_night), (2, 0, 3));
+        let cfg = ConfigFile::load(&paths.config_file).unwrap();
+        assert_eq!(cfg.get("board_volume"), Some("80"));
+        assert_eq!(cfg.get("sound_warning"), Some("1"));
+        std::fs::remove_dir_all(paths.home).unwrap();
     }
 
     #[test]
@@ -1412,6 +1440,36 @@ mod tests {
         let b = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} isn't on screen"));
         cx.simulate_click(b.center(), Modifiers::none());
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn match_mac_requires_a_readable_display(cx: &mut TestAppContext) {
+        let paths = home("monitor");
+        write_settings(&paths, |s, _| s.brightness_mode = 0).unwrap();
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Display, false, cx));
+        cx.simulate_resize(gpui::size(px(1100.), px(1600.)));
+        cx.run_until_parked();
+        assert_eq!(Settings::load(&paths).unwrap().brightness_mode, 0);
+        click(cx, "night-3");
+        assert_eq!(Settings::load(&paths).unwrap().brightness_mode, 0);
+        click(cx, "day-6");
+        let manual = Settings::load(&paths).unwrap();
+        assert_eq!((manual.brightness_mode, manual.brightness_day, manual.brightness_night), (2, 6, 3));
+        click(cx, "auto-light-1");
+        click(cx, "day-5");
+        assert_eq!(Settings::load(&paths).unwrap().brightness_mode, 1);
+        click(cx, "auto-light-2");
+        click(cx, "auto-light-0");
+        assert_eq!(Settings::load(&paths).unwrap().brightness_mode, 2);
+        view.update(cx, |v, cx| {
+            let mut snap = StatusSnapshot::default();
+            snap.connections.monitor_brightness = true;
+            v.snap = Some(snap);
+            cx.notify();
+        });
+        click(cx, "auto-light-0");
+        assert_eq!(Settings::load(&paths).unwrap().brightness_mode, 0);
     }
 
     #[gpui::test]

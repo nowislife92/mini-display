@@ -48,12 +48,27 @@ inline DingStyle ding_style(uint8_t pick) {
     return pick >= 2 && pick <= 8 ? (DingStyle)pick : DING_STRIKE;
 }
 
-// 100 preserves the calibrated output level. Volume can only attenuate it.
+// Chat, back, warning, limit, question and weather. Saved selections win.
+static constexpr uint8_t DING_DEFAULTS[] = {1, 2, 3, 7, 6, 0};
+
+// Steps through 40 keep the original integer arithmetic. Above 70 the
+// sample is already at full strength, so only the codec level changes.
+struct DingLevel {
+    uint8_t percent;
+    uint8_t codec;
+};
+inline DingLevel ding_level(uint8_t volume) {
+    static constexpr DingLevel steps[] = {
+        {0, 77}, {10, 77}, {20, 77}, {30, 77}, {40, 77}, {55, 77},
+        {75, 77}, {100, 77}, {100, 79}, {100, 81}, {100, 83}
+    };
+    return steps[volume <= 100 && volume % 10 == 0 ? volume / 10 : 0];
+}
 inline bool ding_volume_valid(int value) { return value >= 0 && value <= 100 && value % 10 == 0; }
 inline uint8_t& ding_volume() {
     static uint8_t value = 100;
     return value;
 }
 inline int16_t ding_scaled(int16_t sample, uint8_t volume) {
-    return (int16_t)((int32_t)sample * volume / 100);
+    return (int16_t)((int32_t)sample * ding_level(volume).percent / 100);
 }

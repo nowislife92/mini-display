@@ -13,6 +13,7 @@ pub mod board_software;
 pub mod board_v2_run;
 mod cable;
 pub mod chime;
+mod copilot;
 pub mod daemon;
 pub mod diff;
 mod display_light;
@@ -29,6 +30,7 @@ pub mod project_icon;
 pub mod tray;
 pub mod ui;
 pub mod usb_install;
+pub mod wifi_update;
 
 /// The app's version: `CLAWDMETER_VERSION` at build time (CI sets it from
 /// the release tag; a leading `v` is dropped), else the crate version.

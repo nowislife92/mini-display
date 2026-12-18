@@ -80,6 +80,24 @@ bool desk_parse(const char* json, DeskState* out);
 
 // `{"nc":{"on":1,"t":epoch,"z":utc_offset_min,"f":12,"s":0,"q":1}}`.
 // With on, `t` is required (it seeds the clock when no usage came yet).
+// Only stable preferences are stored. No epoch, countdown or lock state.
+struct ClockPreferences {
+    uint16_t from = 0, to = 0;  // local minutes since midnight
+    uint8_t fmt = 24, signals = 1, has_hours = 0;
+
+    bool valid() const {
+        return from < 1440 && to < 1440 && (fmt == 12 || fmt == 24) &&
+               signals <= 1 && has_hours <= 1;
+    }
+    bool quiet(int minute) const {
+        if (!has_hours || minute < 0 || minute >= 1440) return false;
+        return from <= to ? minute >= from && minute < to : minute >= from || minute < to;
+    }
+    bool operator==(const ClockPreferences& rhs) const {
+        return fmt == rhs.fmt && signals == rhs.signals &&
+               from == rhs.from && to == rhs.to && has_hours == rhs.has_hours;
+    }
+};
 struct NightCmd {
     bool    on;
     int64_t epoch;          // UTC seconds when sent
@@ -87,8 +105,13 @@ struct NightCmd {
     uint8_t fmt;            // 12 or 24
     uint8_t style;          // 0 Sans, 1 Serif, 2 Warm
     bool    quiet_signals;
+    ClockPreferences prefs() const {
+        return {from, to, fmt, uint8_t(quiet_signals), has_hours};
+    }
+    uint16_t from, to;
+    uint8_t has_hours;
 };
 bool night_parse(const char* json, NightCmd* out);
 
-// `{"br":{"d":2,"n":0}}`: level indexes 0..3; -1 = absent or out of range.
-bool bright_parse(const char* json, int8_t* day, int8_t* night, int8_t* mode=nullptr, int8_t* mac=nullptr);
+// `{"br":{"d":2,"n":0}}`: level indexes 0..9; -1 = absent or out of range.
+bool bright_parse(const char* json, int8_t* day, int8_t* night, int8_t* mode=nullptr, int8_t* mac=nullptr, uint32_t* ack=nullptr);

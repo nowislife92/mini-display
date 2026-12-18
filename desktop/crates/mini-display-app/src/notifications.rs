@@ -178,7 +178,15 @@ impl Delivery {
                     (Some(folder), _) => cfg.banner_enabled(folder, b.back),
                     (_, Some(id)) => cfg.notify_chats && visible.contains(id),
                     _ => {
-                        (b.id.starts_with("weather-") && cfg.notify_weather && cfg.weather_enabled)
+                        (cfg.copilot
+                            && !cfg.copilot_muted
+                            && match b.thread.as_str() {
+                                "copilot-limit" => cfg.notify_limit,
+                                "copilot-back" => cfg.notify_back,
+                                "copilot-forecast" => cfg.notify_running_out,
+                                _ => false,
+                            })
+                            || (b.id.starts_with("weather-") && cfg.notify_weather && cfg.weather_enabled)
                             || (b.id.starts_with("question-") && cfg.notify_questions)
                     }
                 }

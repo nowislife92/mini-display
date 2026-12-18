@@ -46,7 +46,7 @@ impl OverviewView {
 }
 impl Render for OverviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut t = Theme::for_appearance(window.appearance());
+        let mut t = Theme::for_window(window);
         t.show_used = self.show_used;
         if self.show_waiting {
             return self.waiting_page(&t, mini_display_core::unix_now(), window);

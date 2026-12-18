@@ -11,7 +11,7 @@ use crate::{
 use futures::StreamExt as _;
 use gpui::{div, prelude::*, px, Context, EventEmitter, Window};
 use mini_display_core::Paths;
-use mini_display_flash::device::{self, FlashProgress};
+use mini_display_flash::device::FlashProgress;
 
 enum Message {
     Progress(FlashProgress),
@@ -79,12 +79,9 @@ impl FlasherView {
         cx.background_executor()
             .spawn(async move {
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let ports = device::list_ports();
-                    let port = match ports.as_slice() {
-                        [] => return Err("Plug the board into this Mac with a USB data cable.".to_string()),
-                        [p] => &p.path,
-                        _ => return Err("Connect only one board, then try again.".to_string()),
-                    };
+                    let board = crate::usb_install::selected_port(Some(&expected))
+                        .ok_or_else(|| "Connect your paired Mini Display with its USB data cable.".to_owned())?;
+                    let port = &board.path;
                     crate::usb_install::install(port, bundle, &expected, &mut |p| {
                         let _ = tx.unbounded_send(Message::Progress(p));
                     })

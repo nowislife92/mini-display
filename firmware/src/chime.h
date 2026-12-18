@@ -6,7 +6,7 @@
 // ChimeConfig (its I2S pins, codec address, volume, and a power-amp enable
 // hook) and calls chime_init() once; the ding (ding.h) is rendered in the
 // background after setup and streamed over I2S by a dedicated FreeRTOS
-// task, so the LVGL loop never blocks. It plays once at boot. Any sample rate
+// task, so the LVGL loop never blocks. Boot is silent. Any sample rate
 // the ES8311 table has works; 16-bit stereo out.
 //
 // amp_enable is the only part that differs structurally between boards: the
@@ -53,5 +53,5 @@ bool chime_busy(void);
 void chime_tick(bool allowed = true);
 
 // Speaker tuning: set the ding's gain (0..1 of its own level) and, when volume >= 0, the
-// codec volume (0..100) until reboot, then play it.
+// codec volume (0..100) for this one audition.
 void chime_tune(float gain, int volume);

@@ -1,6 +1,8 @@
 // The only root is the 480x480 Mini Display scene. Put overlays above the
 // performer and keep them attached for the lifetime of the display.
 #include "ui.h"
+#include "board_v2_run.h"
+#include "wifi_link.h"
 #include "performer.h"
 #include "mascot.h"
 #include "clawd_anim.h"
@@ -33,7 +35,20 @@ bool ui_clock_text(char hm[6], char ampm[3]) {
 }
 
 bool ui_clock_local(int64_t* epoch_local, int* fmt) {
-    if (clock_base_epoch <= 0) return false;
+    if (clock_base_epoch <= 0) {
+        *fmt = v2_clock_prefs().fmt;
+        if (!wifi_clock_valid()) return false;
+        const time_t utc = time(nullptr);
+        struct tm local = {}, gmt = {};
+        if (!localtime_r(&utc, &local) || !gmtime_r(&utc, &gmt)) return false;
+        // ESP newlib lacks tm_gmtoff. Local and UTC dates differ by at
+        // most one day, including across New Year.
+        const int delta = local.tm_year != gmt.tm_year ? local.tm_year - gmt.tm_year
+                                                      : local.tm_yday - gmt.tm_yday;
+        *epoch_local = int64_t(utc) + delta * 86400 + (local.tm_hour - gmt.tm_hour) * 3600
+                       + (local.tm_min - gmt.tm_min) * 60;
+        return true;
+    }
     *epoch_local = (int64_t)clock_base_epoch + (lv_tick_get() - clock_base_ms) / 1000;
     *fmt = clock_fmt;
     return true;

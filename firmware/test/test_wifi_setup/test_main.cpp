@@ -10,6 +10,7 @@ struct Setup {
     uint8_t key[32];
 };
 static Setup cfg, saved;
+static int writes;
 static bool waiting, listening, clock_set, writable, connected, can_serve;
 static uint32_t now_ms, began;
 static int failure;
@@ -18,6 +19,7 @@ struct Preferences {
     bool begin(const char*, bool) { return true; }
     size_t putBytes(const char*, const void* data, size_t size) {
         if (!writable) return 0;
+        ++writes;
         memcpy(&saved, data, size);
         return size;
     }
@@ -96,7 +98,9 @@ void setUp() {
     joined_ms=0;
     cfg = {};
     strcpy(cfg.ssid, "old");
+    cfg.key[0] = 42;
     saved = cfg;
+    writes = 0;
     stop_ok = true;
     radio_mode = WIFI_OFF;
     ip = 1;
@@ -111,6 +115,40 @@ void setUp() {
     can_serve = writable = true;
 }
 void tearDown() {}
+static void restarts_and_lost_bonds_do_not_replace_the_network() {
+    const auto original = saved;
+    for (int boot=0; boot<10; ++boot) {
+        cfg = saved;
+        owner_live = false;
+        connected = false;
+        reset_attempts();
+        join();
+        TEST_ASSERT_EQUAL_STRING("old", joined.c_str());
+        connected = true;
+        wifi_tick();
+        owner_live = true;
+        wifi_tick();
+        TEST_ASSERT_EQUAL_MEMORY(&original,&saved,sizeof(saved));
+    }
+    TEST_ASSERT_EQUAL(0,writes);
+    TEST_ASSERT_TRUE(wifi_provision(request));
+    connected = false;
+    failure = 2;
+    wifi_tick();
+    TEST_ASSERT_EQUAL_MEMORY(&original,&saved,sizeof(saved));
+    TEST_ASSERT_EQUAL_MEMORY(&original,&cfg,sizeof(cfg));
+    TEST_ASSERT_EQUAL(0,writes);
+}
+static void completed_change_writes_once() {
+    for (int i=0;i<2;++i) {
+        TEST_ASSERT_TRUE(wifi_provision(request));
+        connected=true;
+        wifi_tick();
+        TEST_ASSERT_EQUAL_STRING("new",saved.ssid);
+        TEST_ASSERT_EQUAL(0,saved.key[0]);
+    }
+    TEST_ASSERT_EQUAL(1,writes);
+}
 static void timeout_restores_profile() {
     TEST_ASSERT_TRUE(wifi_provision(request));
     TEST_ASSERT_EQUAL_STRING("old", saved.ssid);
@@ -308,6 +346,8 @@ static void cable_scan_is_paged_and_does_not_fill_event_queue() {
 }
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(restarts_and_lost_bonds_do_not_replace_the_network);
+    RUN_TEST(completed_change_writes_once);
     RUN_TEST(usb_requires_this_board_and_returns_to_sender);
     RUN_TEST(cable_scan_is_paged_and_does_not_fill_event_queue);
     RUN_TEST(radio_awake_while_joining_and_serving);

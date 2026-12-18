@@ -31,7 +31,9 @@ pub struct Row {
     /// Profile identity for navigation.
     pub page: crate::Page,
     /// Provider mark.
-    pub codex: bool,
+    pub provider: Provider,
+    /// Display the track and chart only for a known Copilot meter.
+    pub metered: bool,
     /// Its name.
     pub label: String,
     /// The chosen unit, or a dash for an unread account.
@@ -92,8 +94,8 @@ impl Header {
         let chats: Vec<Chat> = s.chats.iter().filter(|c| !c.hidden).map(|c| chat(c, now)).collect();
         Header {
             focus: None,
-            lan: s.connected_over() == Some("Wi-Fi"),
-            usb: s.connected_over() == Some("USB"),
+            lan: s.displayed_link() == Some("Wi-Fi"),
+            usb: s.displayed_link() == Some("USB"),
             connected,
             usage_age: usage_age(s, &refresh, now),
             refresh,
@@ -170,24 +172,40 @@ fn chat(c: &crate::ipc::ChatSnap, now: i64) -> Chat {
 fn row(s: &StatusSnapshot, account: &crate::ipc::AccountRowSnap, now: i64, show_used: bool) -> Row {
     let (a, period) = s.panel_meter(account, now);
     let metrics = crate::metrics::Metrics::new(s, &a, now, period, show_used);
-    let plan = s.usage.limits.get(&a.folder).and_then(|d| d.plan.as_ref()).filter(|p| !p.trim().is_empty()).cloned();
+    let plan = a.copilot.as_ref().and_then(|r| r.plan.clone()).or_else(|| {
+        s.usage.limits.get(&a.folder).and_then(|d| d.plan.as_ref()).filter(|p| !p.trim().is_empty()).cloned()
+    });
     let (frac, tick) = crate::ui::theme::meter_parts(a.pct, metrics.expected, show_used);
     let spent = a.pct.is_some_and(|x| x >= 100);
-    let reset = a
-        .resets_at
-        .filter(|&end| end > now)
-        .map(|end| format!("{} {}", if spent { "Back in" } else { "Resets in" }, crate::countdown(end - now)))
-        .unwrap_or_default();
+    let reset = if let Some(m) = a.monthly() {
+        m.reset_label()
+    } else {
+        a.resets_at
+            .filter(|&end| end > now)
+            .map(|end| format!("{} {}", if spent { "Back in" } else { "Resets in" }, crate::countdown(end - now)))
+            .unwrap_or_default()
+    };
     Row {
         metrics,
         plan,
         page: crate::Page::detail(&a.folder),
-        codex: a.codex,
+        provider: a.provider,
+        metered: a.provider != Provider::Copilot || a.pct.is_some(),
         label: a.label.clone(),
-        value: a.pct.map_or_else(
-            || "–".to_owned(),
-            |p| if show_used { format!("{}% used", p.min(100)) } else { format!("{}% left", 100u32.saturating_sub(p)) },
-        ),
+        value: if a.unlimited() {
+            "Unlimited".to_owned()
+        } else {
+            a.pct.map_or_else(
+                || "–".to_owned(),
+                |p| {
+                    if show_used {
+                        format!("{}% used", p.min(100))
+                    } else {
+                        format!("{}% left", 100u32.saturating_sub(p))
+                    }
+                },
+            )
+        },
         frac,
         tick,
         in_use: a.in_use,

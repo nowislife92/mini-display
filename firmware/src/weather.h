@@ -68,6 +68,7 @@ void weather_tls_setup();
 int64_t weather_status();
 void weather_setup();
 void weather_configure(const WeatherOptions& options);
+bool weather_fetching();
 void weather_tick();
 const Forecast& weather_reading();
 const WeatherOptions& weather_settings();

@@ -352,8 +352,20 @@ static void test_codex_fields(void) {
     TEST_ASSERT_FALSE(d.codex);
 }
 
+static void test_only_usage_can_confirm_a_pending_image() {
+    UsageData d{};
+    bool usage = true;
+    TEST_ASSERT_TRUE(payload_parse("{\"other\":true}", &d, nullptr, &usage));
+    TEST_ASSERT_FALSE(usage);
+    TEST_ASSERT_TRUE(payload_parse("{\"ok\":false}", &d, nullptr, &usage));
+    TEST_ASSERT_TRUE(usage);
+    TEST_ASSERT_TRUE(payload_parse("{\"ok\":true,\"s\":17}", &d, nullptr, &usage));
+    TEST_ASSERT_TRUE(usage);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_only_usage_can_confirm_a_pending_image);
     RUN_TEST(test_codex_fields);
     RUN_TEST(test_rejects_malformed_json);
     RUN_TEST(test_empty_object_gives_legacy_defaults);

@@ -30,7 +30,17 @@ void transport_start(){
     if (p.begin("mini",true)) { saved=p.getUChar("last-link",0); p.end(); }
 #endif
 }
-int saved_link(){return saved;}
+int saved_link(){return *wifi_network() ? 2 : saved;}
+// Keep the status icon steady through brief handovers. Events and receipts
+// always use the actual link, including while the station is rejoining.
+int displayed_link() {
+    static uint32_t last_wifi = 0;
+    const int route = active_link();
+    if (!*wifi_network()) return route;
+    if (wifi_online()) last_wifi = millis();
+    if (route && uint32_t(millis() - last_wifi) < 5000) return 2;
+    return route;
+}
 bool cable_online(){
     if (cable && uint32_t(millis()-poll_at)>=4500){cable=false;queued=0;}
     return cable;
@@ -59,7 +69,7 @@ void transport_reply(int src,const char* json){
     if (ok && used!=src) {
         used=src;
         Serial.printf("[%lu ms] %s: first payload\n",millis(),src==3?"USB":src==2?"Wi-Fi":"BLE");
-        if (src!=saved) {
+        if (src!=saved && !*wifi_network()) {
             saved=src;
 #ifdef ARDUINO_ARCH_ESP32
             Preferences p;

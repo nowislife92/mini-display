@@ -1,5 +1,10 @@
 #include <Arduino.h>
 #include "idle.h"
+#include "board_v2.h"
+#include "board_v2_run.h"
+#include "wifi_link.h"
+#include "ui.h"
+#include <time.h>
 #include "idle_cfg.h"
 #include "ota_ui.h"
 #include "hal/display_hal.h"
@@ -64,12 +69,24 @@ void idle_set_computer_linked(bool linked) {
 void idle_set_night(bool on) { night_on = on; }
 
 bool idle_quiet_for_sound(void) {
+    const auto& clock = v2_clock_prefs();
+    if (clock.has_hours) {
+        // Use the station's local time (including DST) even after a reboot
+        // without the Mac. Until time sync, use the Mac clock or qs/qe.
+        if (wifi_clock_valid()) {
+            const time_t utc = time(nullptr);
+            struct tm local = {};
+            if (localtime_r(&utc, &local)) return clock.quiet(local.tm_hour * 60 + local.tm_min);
+        }
+        int64_t local;
+        int fmt;
+        if (ui_clock_local(&local, &fmt)) return clock.quiet((local / 60) % 1440);
+    }
     return quiet_hours_running(quiet_hours, (millis() - quiet_hours_set_ms) / 60000UL);
 }
 
 bool idle_in_quiet_hours(void) {
-    return sleep_mode == DISPLAY_SLEEP_QUIET_HOURS &&
-           quiet_hours_running(quiet_hours, (millis() - quiet_hours_set_ms) / 60000UL);
+    return sleep_mode == DISPLAY_SLEEP_QUIET_HOURS && idle_quiet_for_sound();
 }
 
 void idle_set_awake_brightness(uint8_t level) {

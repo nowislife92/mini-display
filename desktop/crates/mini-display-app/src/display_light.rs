@@ -1,4 +1,4 @@
-//! Sample only an awake, built-in display. Missing hardware or API means daylight.
+//! Sample awake displays, preferring the built-in panel. None means hold the last step.
 
 pub(crate) fn step() -> Option<u8> {
     use std::ffi::{c_char, c_void};
@@ -21,22 +21,27 @@ pub(crate) fn step() -> Option<u8> {
         if CGGetActiveDisplayList(16, displays.as_mut_ptr(), &mut n) != 0 {
             return None;
         }
-        let id =
-            displays.into_iter().take(n as usize).find(|&d| CGDisplayIsBuiltin(d) != 0 && CGDisplayIsAsleep(d) == 0)?;
+        let displays = &mut displays[..n as usize];
+        displays.sort_by_key(|id| CGDisplayIsBuiltin(*id) == 0);
         let lib = dlopen(c"/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices".as_ptr(), 1);
         if lib.is_null() {
             return None;
         }
         let ptr = dlsym(lib, c"DisplayServicesGetBrightness".as_ptr());
-        let mut v = -1.;
+        let mut result = None;
         if !ptr.is_null() {
             let read: unsafe extern "C" fn(u32, *mut f32) -> i32 = std::mem::transmute(ptr);
-            if read(id, &mut v) != 0 {
-                v = -1.;
-            }
+            result = displays.iter().find_map(|&id| {
+                let mut v = -1.;
+                if CGDisplayIsAsleep(id) == 0 && read(id, &mut v) == 0 {
+                    to_step(v)
+                } else {
+                    None
+                }
+            });
         }
         dlclose(lib);
-        to_step(v)
+        result
     }
 }
 

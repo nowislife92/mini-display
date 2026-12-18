@@ -1,5 +1,6 @@
 #include "chime.h"
 #include <Arduino.h>
+#include <atomic>
 #include "ESP_I2S.h"
 #include "es8311.h"
 #include <string.h>
@@ -36,10 +37,10 @@
 static I2SClass      i2s;
 static ChimeConfig   cfg;
 static bool          ready   = false;
-static volatile bool playing = false;
+static std::atomic_bool playing{false};
 static es8311_handle_t es    = nullptr;
 
-static float    gain       = DING_GAIN;
+static int applied_codec = -1;  // owned by the Arduino loop, like Wire
 static float    sample_vol = 1.0f;      // volume applied to the samples (no codec only)
 // Publish only complete clips. The worker receives the newest selection,
 // including a mute while another clip is playing, at the next chunk boundary.
@@ -58,7 +59,8 @@ static bool es8311_setup(void) {
     if (es8311_init(es, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) return false;
     es8311_sample_frequency_config(es, clk.mclk_frequency, clk.sample_frequency);
     es8311_microphone_config(es, false);
-    es8311_voice_volume_set(es, cfg.volume, NULL);
+    if (es8311_voice_volume_set(es, cfg.volume, NULL) != ESP_OK) return false;
+    applied_codec = cfg.volume;
     if (!cfg.amp_enable || cfg.codec_first) es8311_voice_mute(es, true);   // until a ding plays
     return true;
 }
@@ -238,19 +240,27 @@ bool chime_init(const ChimeConfig& c) {
 // The loop polls cold requests. A warm request dispatches on the same call.
 static void dispatch(bool allowed) {
     portENTER_CRITICAL(&state_lock);
-    const bool wake = queue.dispatch(allowed);
+    const int target = queue.prepare_codec(allowed, playing.load(), ding_volume(), applied_codec);
+    portEXIT_CRITICAL(&state_lock);
+    // Only this thread can arm playback. Never hold the spinlock over I2C.
+    if (target >= 0) {
+        if (es && es8311_voice_volume_set(es, target, NULL) != ESP_OK) return;
+        applied_codec = target;
+    }
+    portENTER_CRITICAL(&state_lock);
+    const bool wake = queue.dispatch(allowed, applied_codec);
     portEXIT_CRITICAL(&state_lock);
     if (wake) xTaskNotifyGive(player);
 }
 
-void chime_play(unsigned pick, bool preview) {
+static void request_sound(unsigned pick, bool preview, float gain, int codec) {
     if (!ready) {
         Serial.println("chime: audio unavailable");
         return;
     }
     const auto style = pick ? ding_style(pick) : (DingStyle)cfg.style;
     const uint8_t volume = preview && !pick ? 0 : ding_volume();
-    const ChimeRequest req{style, volume, gain * sample_vol / DING_GAIN, millis(), preview};
+    const ChimeRequest req{style, volume, gain * sample_vol / DING_GAIN, millis(), preview, codec};
     portENTER_CRITICAL(&state_lock);
     const bool accepted = queue.submit(req);
     portEXIT_CRITICAL(&state_lock);
@@ -262,6 +272,10 @@ void chime_play(unsigned pick, bool preview) {
     if (!accepted) Serial.println("preview: clip unavailable");
     else if (pending)
         Serial.printf("preview: waiting for clip %d at %lu ms\n", (int)style, (unsigned long)req.at);
+}
+
+void chime_play(unsigned pick, bool preview) {
+    request_sound(pick, preview, DING_GAIN, -1);
 }
 
 void chime_tick(bool allowed) {
@@ -276,7 +290,8 @@ void chime_tick(bool allowed) {
         Serial.println("chime: unable to start player");
         return;
     }
-    if (!queue.waiting() && allowed) chime_play();
+    // v2_setup has loaded the NVS volume. Apply it even on a quiet boot.
+    dispatch(allowed && ding_volume());
     if (xTaskCreatePinnedToCoreWithCaps(render_task, "chime-render", 2560, nullptr, tskIDLE_PRIORITY, nullptr,
                                        0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         ready = false;
@@ -288,13 +303,9 @@ void chime_tick(bool allowed) {
 
 void chime_tune(float g, int volume) {
     if (!ready || playing) return;
-    gain = !(g >= 0.0f) ? 0.0f : (g > 1.0f ? 1.0f : g);   // NaN too
-    if (volume >= 0) {
-        const int v = volume > 100 ? 100 : volume;
-        if (es) es8311_voice_volume_set(es, v, NULL);
-        else    sample_vol = v / 100.0f;
-    }
-    chime_play();
+    const float gain = !(g >= 0.0f) ? 0.0f : (g > 1.0f ? 1.0f : g);
+    const int codec = volume < 0 ? -1 : (volume > 100 ? 100 : volume);
+    request_sound(0, false, gain, codec);
 }
 
 bool chime_busy(void) { return playing; }

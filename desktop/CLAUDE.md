@@ -132,63 +132,26 @@ for a full desktop and firmware rebuild before the next board session.
 - `mini-display-flash`: downloads the release `manifest.json`, matches boards by
   chip + flash size, writes with espflash. `device::app_image` cuts the app
   partition out of a merged image (what a Bluetooth update sends).
-- `mini-display-app`: the `clawdmeter` binary. Tray (`tray/`, ksni on Linux;
-  on macOS the menu is one AppKit panel, `tray/mac_menu.rs`, put into
-  muda's NSMenu: the board v2 panel (below), a reload button in its corner,
-  and a footer with Open Clawdmeter and icons for an update (`tray::
-  update_offer`: while the app is behind, its update, to the Update page,
-  when the sidebar would announce it, else nothing; once the app is current,
-  the board's firmware, to Flash; the Linux/Windows item does the same), the computer's chime (switches `desktop_chime` like
-  the Overview; the Linux/Windows item "Chime on this computer" is the
-  same switch), Settings
-  and Quit. The panel's buttons queue
-  `mac_menu::take_actions` actions for the tick; the panel itself isn't
-  clickable. Its content is `tray/header.rs`, and `--example tray_header --
-  <dir>` renders it to PNGs. Icons are the window's bundled Lucide SVGs,
-  through resvg, as template images. Linux and Windows list native items;
-  muda inserts and removes by position, so the tray never edits the item
-  set but builds a new menu when `tray::MenuShape` changes; their ids are
-  fixed strings (`"open"`, `"quit"`, …), so a click still matches after a
-  rebuild. `Items` is per platform: on macOS the menu and the panel, plus
-  the one native part, the "Show on device" submenu between the panel's
-  body and its footer (muda appends it, then `MenuHeader::install` puts the
-  body at index 0 and the footer at the end; muda never inserts or removes
-  there, since it counts positions without the panel, so a change in the
-  accounts builds the whole menu again). That submenu (`device_menu`,
-  `device_choices`, ids `device-auto` / `device-<index>` into
-  `Settings::accounts`, title "Show on device: <choice>") is on every
-  platform with two or more accounts (`MenuShape::device_accounts` on
-  Linux/Windows); a pick saves `device_account` through `write_settings`,
-  like the chime. "Keep awake with the lid closed" (id `keep-awake`) is a
-  native submenu built the same way on every platform (on macOS the second
-  native part, after that one): one check item per `keep_awake::Mode`,
-  ids `keep-awake-<config value>`. A pick saves `keep_awake`, and for a
-  timed choice `keep_awake_until`, the same way. Its title is the choice
-  plus `Status::note` and `Left::note` ("…: For 3 hours (paused, battery
-  at 18%, 2 h 41 min left)"). `sync_keep_awake` runs every tick: it hands
-  the thread `EngineStatus::claude_work_at` (the newest sign of Claude
-  working: now while a turn runs, else the last prompt or tool event or
-  usage rise; any change of it is work, and a point of a rise for each
-  probe since the last reading is the probe's own, `UsageMark`), and saves `off` once the thread reports
-  `Ended`. A pick of the choice already on starts it over
-  (`Handle::pick`). The
-  engine is only read: keep awake adds no poll or probe and moves no
-  cadence (`a_keep_awake_change_polls_nothing`). A choice that can't be
-  saved still stands for the run (`keep_awake_after_reload`).
-  `StatusSnapshot::spend` marks a spend-capped account, drawn as one Spend
-  meter in the panel, the rows and the Overview),
+- `mini-display-app` builds the `mini-display` binary. Each menu bar item owns
+  an AppKit panel. `tray/header.rs` builds the data, `tray/mac_menu.rs`
+  updates the controls and `tray/panel.m` handles placement and selection.
+  Closed panels keep the latest snapshot and draw just before opening.
+  Preserve attached controls when updating a row. On macOS 27, repeatedly
+  adding replacement views to the same panel leaves AppKit key-value
+  dependencies behind even after the views disappear. The regression test
+  `cargo test -p mini-display-app --test tray_panel` runs on the main thread
+  with a hidden status item and synthetic data.
+  The tray polls once per second. Panel actions and the global shortcut wake
+  it immediately. A Darwin notification wakes it after a window writes a
+  command. The file queue still works if the notification is missed. The
+  daemon runs independently.
+  The crate also contains the
   window (`ui/`), `daemon.rs` (drives the engine on its own thread: 0.5 s
   tick, config re-read every 5 s and on `Command::ReloadSettings`; saves
-  the board's INFO as the firmware record on connect; runs a Bluetooth
-  update on `Command::UpdateFirmware`, with no payload writes while it
-  streams, then `restart_check` each tick: done once INFO shows the new
-  version and the link held 20 s after the board acked a payload
-  (`DeviceEvent::Ack`: it parsed, so the board keeps the image; a write alone
-  can be dropped), or the link alone 75 s, past the board's own minute with
-  no payload (`CONFIRM_AFTER_MS`); the old
-  version 20 s after DONE means it went back; no INFO in 2 min fails; a
-  board that already ran that version ends `reinstall`, and the Flash page
-  says only that it runs it, since a copy that didn't take reads the same),
+  the board's INFO as the firmware record on connect; runs explicit firmware
+  updates through the active transport. Bluetooth waits for INFO and an
+  acknowledged usage write. Wi-Fi holds the USB lease through the trial
+  boot and checks the running slot, version and payload confirmation),
   `hooks/` (`clawdmeter hook alert|clear|event` and the settings.json
   installer), `ipc.rs` (single-instance lock, status file, command queues,
   window lock), `onboarding.rs`, `boards.rs` (names, buy links,
@@ -241,8 +204,8 @@ this connection says `"v2":1` (`DeviceInfo::takes_v2`).
   `brightness_day`/`brightness_night` (0–3), `quiet_sound`. Buttons
   `desk-status` (8) and `hide-or-night` (9).
 - UI: the Overview shows the Desk Status switcher, waiting chats with Hide
-  and the account rows; the Accounts page renames and reorders (drag or
-  Alt+Up/Down, `ui/text_field.rs`); the Device page is grouped (Screen,
+  and the account rows. Rename in account detail. Option–Up/Down moves
+  a focused short name under Menu bar → Always show. The Device page is grouped (Screen,
   Orca & Desk Status, Buttons, Clawd, Sound, Updates and pairing) and the
   board's colours moved to Settings > Advanced. The macOS tray icon is a
   template plain-screen glyph (`mac_menu::glyph_rgba`, faded while the
@@ -268,7 +231,7 @@ this connection says `"v2":1` (`DeviceInfo::takes_v2`).
 - State lives in one dir, `~/.config/clawdmeter/` (Windows:
   `%LOCALAPPDATA%\Clawdmeter\`): `config`, `events.log`, `attention`,
   `clear-<sid>`, `ble-address`, `daemon.log`, `usage-blocks.json`,
-  `firmware-update.json` (the window's Bluetooth update request), app
+  `firmware-update.json` (the window's firmware update request), app
   state and locks.
 - Config keys: `config_dirs`, `codex_dirs` (Codex homes; absent = the
   discovered default, empty = none: `Settings::apply_codex_default`),
@@ -382,6 +345,20 @@ this connection says `"v2":1` (`DeviceInfo::takes_v2`).
   pointing there show as stale.
 
 ## Usage sources
+
+GitHub Copilot is optional and Mac-only. Add it in Accounts using the
+existing GitHub CLI sign-in. The daemon runs a filtered `gh api` request
+every five minutes and on manual refresh. Never log the response or CLI
+diagnostics. An invalid quota keeps the last reading stale. Only explicit
+unlimited quotas hide the meter as Unlimited. The window starts one calendar
+month before the UTC reset.
+
+`copilot` and `copilot_menu` default off. The second switch pins the
+status item. `menu_used` controls all Mac percentages. Only Mac views
+and alerts know the reserved Copilot ID. Never send it to folder APIs,
+login hooks, the board or spend scanners. `copilot_position` is a
+zero-based insertion point in the Mac list. Missing or out-of-range
+positions append. Moving Copilot leaves both folder orders intact.
 
 Per account (`probe.rs`, `oauth.rs`):
 
@@ -580,29 +557,19 @@ runs or shows (bar the Accounts page's trial note).
   An image-free build disables installs and displays “No board software in this build”.
   The tray compares the connected board only with its matching embedded image.
   The app ignores legacy release tags, caches, repositories and manifest paths.
-- Bluetooth updates on the Flash page: with a connected board whose INFO
-  says it takes updates (`StatusSnapshot::device_ota`) and an image for its
-  env, the Connect step leads with "Update over Bluetooth" ("Update your
-  board", USB second; Page mode only).
-  Its button offers an update or a reinstall (`release_offer`); a board
-  running something newer than the release, or a local build (`dev`), gets
-  no button, only a line pointing to USB (an older release may predate
-  Bluetooth updates).
-  The window sends only the request id, board environment, version and
-  application SHA-256 through firmware-update.json. The daemon resolves
-  these against its own embedded image before sending. The Flash step
-  follows `StatusSnapshot::firmware_update` for that `id` (Cancel, until the
-  board is checking the image, sends `cancel-firmware-update`) and says so if
-  nothing picks it up within 15 s (`--daemon` reads no commands) or the
-  update vanishes from the status for 45 s. A window opened mid-update
-  follows the running one (`adopt_running_update`). A board with a slot
-  but a newer `otav` (`device_ota_slot`) is told to update the app first.
-  Older firmware (no INFO) gets a line
-  about installing over USB once; a single-slot board, "USB only". The
-  Device page names the board and version from INFO while it's connected
-  (not "last detected") and adds an "Updates over Bluetooth" pill; its
-  Update firmware button opens the Flash page. A failed install shows its
-  reason on the Flash step (USB or Bluetooth).
+- Board offers **Update over Wi-Fi** for a newer bundle when the paired
+  board advertises the capability. The Mac asks for confirmation. USB
+  remains available on the Flash page. Bluetooth keeps its on-board tap.
+  See `docs/protocol.md` for the trial boot and rollback rules.
+- With the matching tray running, developers can run
+  `mini-display wifi-update IMAGE.bin mini-X.Y.Z` to send a local build.
+  Use the requested image's actual numeric Mini Display version. Both an
+  application binary and a merged image are accepted. Only the application
+  partition is sent. This command explicitly requests installation, including
+  a reinstall or an older test version. Follow progress through restart.
+  The daemon checks the staged partition, version, board and digest before
+  passing it to the same authenticated socket. It never takes a caller's
+  image path through IPC. Use a different version for each test build.
 - The wizard reuses the flasher (`FlashMode::Setup`: no step header,
   up-to-date boards can skip) and the Hooks page
   (`SettingsView::show(Page::Hooks, embedded)`). First run = no

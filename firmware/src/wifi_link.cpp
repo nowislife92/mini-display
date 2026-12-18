@@ -3,6 +3,8 @@
 #ifdef MINI_WIFI
 #include "factory_gate.h"
 #include "wifi_link.h"
+#include "ota.h"
+#include "ota_proto.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -185,7 +187,7 @@ esp_err_t websocket(httpd_req_t* req) {
         auto* p = static_cast<Peer*>(calloc(1, sizeof(Peer)));
         if (!p) return ESP_FAIL;
         p->fd = httpd_req_to_sockfd(req);
-        p->id = ++serial;
+        do { p->id = ++serial; } while (!p->id);
         req->sess_ctx = p;
         req->free_ctx = release;
         return ESP_OK;
@@ -193,10 +195,32 @@ esp_err_t websocket(httpd_req_t* req) {
     auto* p = static_cast<Peer*>(req->sess_ctx);
     uint8_t raw[516];
     httpd_ws_frame_t frame{};
-    frame.payload = raw;
-    if (!p || httpd_ws_recv_frame(req, &frame, sizeof(raw)) != ESP_OK || !frame.final ||
-        frame.type != HTTPD_WS_TYPE_BINARY || frame.len > sizeof(raw))
+    if (!p || httpd_ws_recv_frame(req, &frame, 0) != ESP_OK || !frame.final ||
+        frame.type != HTTPD_WS_TYPE_BINARY || frame.len < 16)
         return ESP_FAIL;
+    // Only DATA from the owner who started this update can exceed the
+    // normal 500-byte plaintext cap. Keep both large buffers off the stack.
+    if (frame.len > sizeof(raw)) {
+        if (!p->verified || owner != p->id || !ota_wifi_receiving(p->id) ||
+            frame.len > 16 + 1 + OTA_DATA_HEADER + OTA_WIFI_CHUNK)
+            return ESP_FAIL;
+        const size_t size = frame.len;
+        auto* buf = static_cast<uint8_t*>(heap_caps_malloc(size * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!buf) return ESP_FAIL;
+        frame.payload = buf;
+        auto* plain = buf + size;
+        const bool ok = httpd_ws_recv_frame(req, &frame, size) == ESP_OK && frame.len == size &&
+                        crypt_frame(p, false, buf, plain, size - 16) &&
+                        plain[0] == OTA_WIFI_TAG && plain[1] == OTA_OP_DATA;
+        if (ok) {
+            heard = millis();
+            ota_on_frame(plain + 1, size - 17, OTA_WIFI_CONN, OTA_WIFI_CHUNK, p->id);
+        }
+        heap_caps_free(buf);
+        return ok ? ESP_OK : ESP_FAIL;
+    }
+    frame.payload = raw;
+    if (httpd_ws_recv_frame(req, &frame, sizeof(raw)) != ESP_OK) return ESP_FAIL;
     if (!p->salted) {
         if (frame.len != 16) return ESP_FAIL;
         uint8_t salt[32];
@@ -212,11 +236,17 @@ esp_err_t websocket(httpd_req_t* req) {
         return httpd_ws_send_frame(req, &frame);
     }
     Message m{p->id, {}};
-    if (frame.len <= 16 || !crypt_frame(p, false, raw, (uint8_t*)m.data, frame.len - 16) ||
-        strlen(m.data) != frame.len - 16) {
+    if (frame.len <= 16 || !crypt_frame(p, false, raw, (uint8_t*)m.data, frame.len - 16)) {
         Serial.println("Wi-Fi: auth failed (invalid frame)");
         return ESP_FAIL;
     }
+    if (uint8_t(m.data[0]) == OTA_WIFI_TAG) {
+        if (!p->verified || owner != p->id || frame.len < 18) return ESP_FAIL;
+        heard = millis();
+        ota_on_frame((const uint8_t*)m.data + 1, frame.len - 17, OTA_WIFI_CONN, OTA_WIFI_CHUNK, p->id);
+        return ESP_OK;
+    }
+    if (strlen(m.data) != frame.len - 16) return ESP_FAIL;
     if (!p->verified) {
         if (strcmp(m.data, "{\"hello\":1}") || !emit(p, "{\"ready\":1}")) {
             Serial.println("Wi-Fi: auth failed (owner handshake)");
@@ -358,11 +388,13 @@ bool wifi_online() {
     const uint32_t id=owner.load();
     return id != 0 && processed.load()==id && (uint32_t)(millis() - heard.load()) < 20000;
 }
-bool wifi_send(const char* json) {
-    if (!wifi_online() || !server || !json || strlen(json) > 500) return false;
+uint32_t wifi_owner() { return owner.load(); }
+bool wifi_send(const char* json) { return wifi_send_to(owner.load(), json); }
+bool wifi_send_to(uint32_t peer, const char* json) {
+    if (!peer || peer != owner || !wifi_online() || !server || !json || strlen(json) > 500) return false;
     auto* m = static_cast<Message*>(malloc(sizeof(Message)));
     if (!m) return false;
-    m->id = owner;
+    m->id = peer;
     strcpy(m->data, json);
     if (httpd_queue_work(server, transmit, m) == ESP_OK) return true;
     free(m);
@@ -379,6 +411,7 @@ const char* wifi_take() {
     return nullptr;
 }
 #include "wifi_setup.inc"
+bool wifi_busy() { return waiting || scanning; }
 
 // Exercise real HTTPD and its WebSocket route without joining, advertising,
 // provisioning or disturbing a saved profile. Only available over USB.

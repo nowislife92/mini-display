@@ -7,9 +7,12 @@ void ota_init(void) {}
 uint32_t ota_slot_size(void) { return 0; }
 bool ota_active(void) { return false; }
 void ota_tick(void) {}
-void ota_on_payload(void) {}
+uint32_t ota_running() { return 0; }
+bool ota_pending() { return false; }
+bool ota_wifi_receiving(uint32_t) { return false; }
+void ota_on_payload(int) {}
 bool ota_allow(void) { return false; }
 bool ota_button_press(void) { return false; }
-void ota_on_frame(const uint8_t*, size_t, uint16_t, uint16_t) {}
+void ota_on_frame(const uint8_t*, size_t, uint16_t, uint16_t, uint32_t) {}
 void ota_on_disconnect(uint16_t) {}
 void ota_on_owner_link(void) {}

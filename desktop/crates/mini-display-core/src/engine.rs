@@ -173,7 +173,7 @@ pub struct AccountRow {
     /// The account the device shows.
     pub in_use: bool,
     /// A Codex account.
-    pub codex: bool,
+    pub provider: Provider,
     /// Last successful reading for this account, independent of the active account.
     pub read_at: Option<i64>,
     /// Its numbers are stale or a newer poll failed.
@@ -867,6 +867,7 @@ impl Engine {
         let dirs = match provider {
             Provider::Claude => &self.settings.config_dirs,
             Provider::Codex => &self.settings.codex_dirs,
+            Provider::Copilot => return None,
         };
         dirs.iter().find_map(|d| self.accounts.get(d)?.last_error.as_ref()?.network_check())
     }
@@ -1306,8 +1307,9 @@ impl Engine {
                 i32::from(s.notify_weather || s.desktop_chime),
             ]
         });
+        let (sounds, extra) = s.board_sounds();
         let frame = json!({"md":{
-            "sounds": if s.board_sound{s.sounds}else{[0;3]}, "extra":if s.board_sound{s.other_sounds}else{[0;3]}, "wx":wx, "knock": self.settings.knock,
+            "sounds": sounds, "extra": extra, "wx":wx, "knock": self.settings.knock,
             "vol": s.board_volume, "sens": self.settings.knock_sensitivity, "clock": self.settings.offline_clock,
             "used": self.settings.percent_used, "rows": rows
         }})
@@ -1342,7 +1344,7 @@ impl Engine {
     }
 
     /// Retain both in-use profiles when more accounts exist than tiles.
-    fn board_accounts(&self) -> Vec<(&PathBuf, bool)> {
+    fn board_accounts(&self) -> Vec<(&PathBuf, Provider)> {
         let ordered = self.settings.accounts_in_order();
         if self.device_mini && self.settings.device_layout == DeviceLayout::One {
             // Match the usage frame, including automatic fallback from an unreadable pin.
@@ -1383,14 +1385,14 @@ impl Engine {
         let ma = self
             .board_accounts()
             .into_iter()
-            .map(|(dir, codex)| {
+            .map(|(dir, provider)| {
                 let st = self.accounts.get(dir);
                 let last = st.and_then(|a| a.last.as_ref());
                 let mut e = account_list::entry(
                     &self.label_for(dir),
                     last,
-                    codex,
-                    active[codex as usize].as_ref() == Some(dir),
+                    provider,
+                    active[(provider == Provider::Codex) as usize].as_ref() == Some(dir),
                     st.is_some_and(|a| a.is_stale(now)),
                     utc(now),
                 );
@@ -1467,6 +1469,11 @@ impl Engine {
     /// A missing display (lid closed, sleeping or unsupported) uses local daylight.
     pub fn set_mac_brightness(&mut self, step: Option<u8>) {
         self.mac_brightness = step.filter(|&x| x < 10);
+    }
+
+    /// Acknowledge only after the config transaction has committed.
+    pub fn brightness_saved(&mut self, revision: u32) {
+        self.v2.brightness_saved(revision);
     }
 
     fn v2_settings(&self) -> V2Settings {
@@ -1584,6 +1591,7 @@ impl Engine {
             hour_format: if twelve { 12 } else { 24 },
             style: self.settings.night_style.code(),
             signals: self.settings.night_signals,
+            quiet: self.quiet_hours().map(|q| [q.from.minutes(), q.to.minutes()]).unwrap_or_default(),
         }
     }
 
@@ -1720,10 +1728,10 @@ impl Engine {
         self.settings
             .accounts_in_order()
             .into_iter()
-            .map(|(dir, codex)| {
+            .map(|(dir, provider)| {
                 let st = self.accounts.get(dir);
                 let last = st.and_then(|a| a.last.as_ref());
-                let e = account_list::entry(&self.label_for(dir), last, codex, false, false, utc(now));
+                let e = account_list::entry(&self.label_for(dir), last, provider, false, false, utc(now));
                 let week = last.and_then(|r| r.week.as_ref()).filter(|_| e.w.is_some());
                 let metrics = week.map(|w| crate::runs_out::weekly(w, now)).unwrap_or_default();
                 let cap = last.filter(|r| r.is_spend_only()).and_then(|r| r.spend.as_ref());
@@ -1737,8 +1745,8 @@ impl Engine {
                         .or_else(|| week.and_then(|w| w.resets_at))
                         .map(|t| t.timestamp()),
                     runs_out: metrics.forecast.map(crate::runs_out::label),
-                    in_use: in_use[codex as usize].as_ref() == Some(dir),
-                    codex,
+                    in_use: in_use[(provider == Provider::Codex) as usize].as_ref() == Some(dir),
+                    provider,
                     read_at: st.and_then(|a| a.last_ok_at),
                     stale: st.is_some_and(|a| a.misses > 0 && a.last.is_some()),
                 }
@@ -2169,7 +2177,7 @@ mod tests {
         let Some(Outgoing::Mini(bytes, None)) = e.mini_write(T0) else { panic!() };
         let mut payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(payload["md"]["wx"], serde_json::json!([-9000, -18000, 0, 1, 1]));
-        assert_eq!(payload["md"]["extra"], serde_json::json!([3, 6, 0]));
+        assert_eq!(payload["md"]["extra"], serde_json::json!([7, 6, 0]));
         let rows = payload["md"]["rows"].as_array_mut().unwrap();
         assert_eq!(rows.len(), 4);
         for row in rows {
@@ -2238,6 +2246,44 @@ mod tests {
         assert!(four(true).next_list_write(T0).is_some());
     }
 
+    #[test]
+    fn copilot_does_not_change_board_payload_or_picker() {
+        let mut before = four(true);
+        let mut after = four(true);
+        let mut cfg = after.settings().clone();
+        cfg.copilot = true;
+        cfg.copilot_menu = true;
+        let order = cfg.account_order.clone();
+        cfg.move_menu_account(4, 0);
+        assert_eq!(cfg.account_order, order);
+        assert_eq!(cfg.mac_accounts(false)[0].1, Provider::Copilot);
+        after.update_settings(cfg);
+        for e in [&mut before, &mut after] {
+            e.set_device_mini(true);
+            e.set_device_v2(true);
+        }
+        assert_eq!(before.next_list_write(T0).unwrap().encode(), after.next_list_write(T0).unwrap().encode());
+        assert_eq!(before.status(T0).accounts, after.status(T0).accounts);
+        assert_eq!(before.next_device_account(T0), after.next_device_account(T0));
+        let clock = HostClock { utc_offset_secs: 0, prefers_12h: true };
+        for i in 0..10 {
+            let left = before.next_outgoing(T0 + i, clock);
+            let right = after.next_outgoing(T0 + i, clock);
+            let bytes = |o: &Outgoing| match o {
+                Outgoing::Mini(data, _) => data.clone(),
+                Outgoing::Usage(w) => w.payload.encode(512),
+                Outgoing::List(list) => list.encode(),
+                Outgoing::V2(w) => w.bytes.clone(),
+            };
+            assert_eq!(left.as_ref().map(bytes), right.as_ref().map(bytes));
+            if let Some(o) = left {
+                before.mark_outgoing(T0 + i, &o)
+            }
+            if let Some(o) = right {
+                after.mark_outgoing(T0 + i, &o)
+            }
+        }
+    }
     #[test]
     fn list_orders_and_labels() {
         let mut e = four(true);

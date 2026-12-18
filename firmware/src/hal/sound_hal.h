@@ -9,7 +9,7 @@ void sound_hal_init(void);
 void sound_hal_tick(bool allowed = true);
 void sound_hal_chime(unsigned pick = 0, bool preview = false);
 // Speaker tuning (`chime <gain> [volume]`): try a gain (0..1) and codec volume (0..100,
-// < 0 keeps it) until reboot, and play the ding.
+// < 0 keeps it) for one ding.
 void sound_hal_tune(float gain, int volume);
 
 // The chime is playing now (its own vibration mustn't read as a tap).

@@ -39,25 +39,26 @@ fn identity(path: &str, info: &serde_json::Value, expected: Option<&str>) -> Opt
 }
 fn exchange(root: &Path, expected: Option<String>, board: Option<Board>, frame: Option<Vec<u8>>) -> (Reply, bool) {
     let Ok(_guard) = crate::usb_install::lease(root) else { return (None, false) };
-    let mut busy = false;
     let timeout = Duration::from_millis(550);
-    let mut candidates = device::list_ports();
-    if let Some(b) = &board {
-        candidates.retain(|p| p.path == b.path);
+    let id = expected.as_deref().or_else(|| board.as_ref().map(|b| b.id.as_str()));
+    let Some(port) = crate::usb_install::selected_port(id) else { return (None, false) };
+    let path = &port.path;
+    if board.as_ref().is_some_and(|b| b.path != *path) {
+        return (None, false);
     }
-    for port in candidates {
-        let path = &port.path;
-        if let Err(err) = device::check_free(path) {
-            busy |= matches!(err, device::DeviceError::Busy { .. });
-            continue;
-        }
-        if let Some(reply) = request(path, expected.as_deref(), board.as_ref(), frame.as_deref(), |cmd, key| {
-            device::query_json(path, cmd, key, timeout).ok().flatten()
-        }) {
-            return (Some(reply), false);
-        }
+    if let Err(err) = device::check_free(path) {
+        return (None, matches!(err, device::DeviceError::Busy { .. }));
     }
-    (None, busy)
+    let reply = request(path, id, board.as_ref(), frame.as_deref(), |cmd, key| {
+        // Each query reopens the port. A hot-plug can reuse a path between
+        // the info response and the write, including a Wi-Fi setup write.
+        let present = crate::usb_install::selected_port(id)?;
+        if present.path != *path || present.serial_number != port.serial_number {
+            return None;
+        }
+        device::query_json(path, cmd, key, timeout).ok().flatten()
+    });
+    (reply, false)
 }
 fn request(
     path: &str,

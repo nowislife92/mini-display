@@ -2,7 +2,8 @@ use super::super::overview::usage;
 use super::*;
 use crate::tray::menubar;
 use gpui::{Div, FontWeight};
-use mini::{heading_group, line, panel, title};
+use mini::{group, heading_group, line, panel, title};
+use mini_display_core::{copilot, usage::Provider};
 
 pub(super) fn chip(t: &Theme, text: impl Into<SharedString>, _color: gpui::Rgba) -> Div {
     div()
@@ -18,7 +19,7 @@ pub(super) fn chip(t: &Theme, text: impl Into<SharedString>, _color: gpui::Rgba)
         .text_color(t.dim)
         .child(text.into())
 }
-fn avatar(t: &Theme, codex: bool, large: bool) -> Div {
+fn avatar(t: &Theme, provider: Provider, large: bool) -> Div {
     div()
         .flex()
         .flex_shrink_0()
@@ -27,7 +28,7 @@ fn avatar(t: &Theme, codex: bool, large: bool) -> Div {
         .bg(t.selected)
         .size(px(if large { 44. } else { 30. }))
         .rounded(px(if large { 11. } else { 8. }))
-        .child(usage::glyph(t, codex, if large { 20. } else { 15. }))
+        .child(usage::glyph(t, provider, if large { 20. } else { 15. }))
 }
 fn membership(list: &mut Vec<PathBuf>, dir: &Path, enable: bool) {
     list.retain(|d| d != dir);
@@ -53,18 +54,21 @@ impl SettingsView {
         };
         chip(t, label, color)
     }
-    pub(super) fn account(&self, dir: &PathBuf, codex: bool) -> ipc::AccountRowSnap {
+    pub(super) fn account(&self, dir: &PathBuf, provider: Provider) -> ipc::AccountRowSnap {
         let folder = dir.display().to_string();
         let mut r =
             self.snap.as_ref().and_then(|s| s.accounts.iter().find(|a| a.folder == folder)).cloned().unwrap_or_else(
                 || ipc::AccountRowSnap {
                     folder: folder.clone(),
-                    codex,
+                    provider,
                     label: tilde(&folder, &self.paths.home),
                     ..Default::default()
                 },
             );
-        if let Some(name) = self.settings.mac_label(dir) {
+        if dir == &*copilot::KEY {
+            r.label = self.settings.copilot_title().into();
+            r.provider = Provider::Copilot;
+        } else if let Some(name) = self.settings.mac_label(dir) {
             r.label = name.into();
         }
         r
@@ -78,8 +82,17 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let dir = d.to_owned();
-        let on =
-            if warning { !self.settings.warnings_off.contains(&dir) } else { self.settings.menu_also.contains(&dir) };
+        let on = if dir == *copilot::KEY {
+            if warning {
+                !self.settings.copilot_muted
+            } else {
+                self.settings.copilot_menu
+            }
+        } else if warning {
+            !self.settings.warnings_off.contains(&dir)
+        } else {
+            self.settings.menu_also.contains(&dir)
+        };
         let key = if warning { "account-warnings" } else { "menu-also" };
         toggle(
             t,
@@ -88,7 +101,13 @@ impl SettingsView {
             true,
             cx.listener(move |v, _, _, cx| {
                 v.save(|s, _| {
-                    if warning {
+                    if dir == *copilot::KEY {
+                        if warning {
+                            s.copilot_muted = on
+                        } else {
+                            s.copilot_menu = !on
+                        }
+                    } else if warning {
                         membership(&mut s.warnings_off, &dir, on)
                     } else {
                         membership(&mut s.menu_also, &dir, !on)
@@ -108,12 +127,7 @@ impl SettingsView {
                 .items_center()
                 .justify_between()
                 .gap(px(12.))
-                .child(
-                    title(t, "Accounts", "The Claude and Codex accounts whose usage you follow")
-                        .w_0()
-                        .flex_grow()
-                        .min_w_0(),
-                )
+                .child(title(t, "Accounts", "Accounts you follow on this Mac").w_0().flex_grow().min_w_0())
                 .child(button(
                     t,
                     "add-dir",
@@ -127,15 +141,23 @@ impl SettingsView {
                     }),
                 )),
         );
-        let mut list = panel(t);
-        for (i, (dir, codex)) in self.settings.accounts_in_order().into_iter().enumerate() {
-            let account = self.account(dir, codex);
+        let mut list = group(t);
+        for (i, (dir, provider)) in self.settings.mac_accounts(false).into_iter().enumerate() {
+            let account = self.account(dir, provider);
             let page = Page::detail(&account.folder);
-            let info = self.snap.as_ref().map_or_else(|| usage::kind(codex).into(), |s| usage::info(s, &account));
-            let pct = if account.pct.is_some() {
+            let info = self.snap.as_ref().map_or_else(|| usage::kind(provider).into(), |s| usage::info(s, &account));
+            let pct = if account.unlimited() {
+                "Unlimited".into()
+            } else if account.pct.is_some() {
                 format!("{} {}", usage::number(t, account.pct), usage::unit(t))
             } else {
-                "Waiting for usage".into()
+                if provider == Provider::Copilot
+                    && self.snap.as_ref().is_some_and(|snap| snap.errors.iter().any(|e| e.dir == copilot::ID))
+                {
+                    "Can’t read usage".into()
+                } else {
+                    "Waiting for usage".into()
+                }
             };
             let info = if info.is_empty() { info } else { format!("{info} · ") };
             let sub = format!("{info}{pct}{}", if account.stale { " · Last reading" } else { "" });
@@ -148,9 +170,8 @@ impl SettingsView {
                 .min_h(px(60.))
                 .mx(px(-14.))
                 .px(px(14.))
-                .when(i > 0, |d| d.child(crate::ui::widgets::hairline(t)))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(page))))
-                .child(avatar(t, codex, false))
+                .child(avatar(t, provider, false))
                 .child(
                     div()
                         .flex()
@@ -170,15 +191,15 @@ impl SettingsView {
                         )
                         .child(div().text_size(px(12.5)).text_color(t.dim).truncate().child(sub)),
                 )
-                .child(if codex { div() } else { self.live(t, dir, false) })
+                .child(if provider != Provider::Claude { div() } else { self.live(t, dir, false) })
                 .respond(t, Kind::Row);
             list = list.child(row);
         }
-        pane = pane.child(list.mt(px(22.)));
+        pane = pane.child(list.into_element().mt(px(22.)));
         if let Some((tone, msg)) = &self.hook_msg {
             pane = pane.child(notice(t, *tone, msg.clone()));
         }
-        let mut selection = panel(t);
+        let mut selection = group(t);
         if !self.settings.config_dirs.is_empty() {
             selection = selection.child(line(
                 t,
@@ -204,7 +225,7 @@ impl SettingsView {
             let current = self
                 .snap
                 .as_ref()
-                .and_then(|s| s.accounts.iter().find(|a| a.in_use && a.codex))
+                .and_then(|s| s.accounts.iter().find(|a| a.in_use && a.provider == Provider::Codex))
                 .map(|a| a.label.to_owned())
                 .unwrap_or_else(|| "Codex".into());
             selection = selection.child(line(
@@ -226,15 +247,16 @@ impl SettingsView {
     }
 
     pub(super) fn detail_pane(&mut self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
-        let Some((dir, codex)) = self
+        let Some((dir, provider)) = self
             .settings
-            .accounts()
+            .mac_accounts(false)
+            .into_iter()
             .find(|(p, _)| Page::detail(&p.display().to_string()) == self.page)
             .map(|(p, b)| (p.clone(), b))
         else {
             return div().child("This account is no longer followed.");
         };
-        let account = self.account(&dir, codex);
+        let account = self.account(&dir, provider);
         let empty = StatusSnapshot::default();
         let snap = self.snap.as_ref().unwrap_or(&empty);
         let review_name = account.label.clone();
@@ -242,7 +264,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(
-                div().flex().items_center().gap(px(14.)).child(avatar(t, codex, true)).child(
+                div().flex().items_center().gap(px(14.)).child(avatar(t, provider, true)).child(
                     div()
                         .flex()
                         .flex_col()
@@ -270,9 +292,11 @@ impl SettingsView {
             .child(usage::details(t, snap, &account, window.viewport_size().width < px(900.)))
             .child(heading_group(t, "Account preferences"))
             .child(
-                panel(t)
+                group(t)
                     .child(line(t, "Name", "On this Mac", self.name_field(t, 1, &dir, None, cx)))
-                    .child(line(t, "Name on the board", "Up to 12 letters", self.name_field(t, 0, &dir, None, cx)))
+                    .when(provider != Provider::Copilot, |d| {
+                        d.child(line(t, "Name on the board", "Up to 12 letters", self.name_field(t, 0, &dir, None, cx)))
+                    })
                     .child(line(
                         t,
                         "Menu bar",
@@ -302,7 +326,7 @@ impl SettingsView {
                         ),
                     )),
             );
-        if !codex {
+        if provider == Provider::Claude {
             let state = self.hooks.iter().find(|h| h.dir == dir).map(|h| &h.status);
             let installed = matches!(state, Some(HookStatus::Installed));
             let readable = !matches!(state, Some(HookStatus::Unreadable(_)));
@@ -384,7 +408,7 @@ impl SettingsView {
         }
         let show = dir.clone();
         let confirm = self.account_options.as_ref() == Some(&dir);
-        let enough = self.settings.accounts().count() > 1;
+        let enough = provider == Provider::Copilot || self.settings.accounts().count() > 1;
         let mut buttons = div().flex().gap(px(8.)).when(confirm, |d| {
             d.child(button(
                 t,
@@ -411,6 +435,15 @@ impl SettingsView {
                     return;
                 }
                 v.save(|s, _| {
+                    if provider == Provider::Copilot {
+                        s.copilot = false;
+                        s.copilot_position = None;
+                        s.copilot_name.clear();
+                        s.copilot_label.clear();
+                        s.copilot_menu = false;
+                        s.copilot_muted = false;
+                        return;
+                    }
                     if s.accounts().count() <= 1 {
                         return;
                     }
@@ -439,19 +472,19 @@ impl SettingsView {
             }),
         ));
         content.child(heading_group(t, "Details")).child(
-            panel(t)
-                .child(line(
+            group(t)
+                .when(provider!=Provider::Copilot,|d|d.child(line(
                     t,
                     "Folder",
                     display_path(&account.folder, &self.paths.home),
                     button(t, "show-folder", "Show in Finder", ButtonKind::Normal, true, move |_, _, cx| {
                         cx.reveal_path(&show)
                     }),
-                ))
+                )))
                 .child(line(
                     t,
                     "Remove this account",
-                    if enough {
+                    if provider==Provider::Copilot{"Stops following Copilot. You stay signed in to GitHub."}else if enough {
                         "Stops following this account. Files stay in place. Turn off live updates first to remove hooks."
                     } else {
                         "Add another account before removing the last one."
@@ -504,19 +537,17 @@ impl SettingsView {
                     .child(
                         div()
                             .relative()
-                            .child(usage::glyph(t, item.codex, menubar::MARK_SIZE).text_color(ink))
+                            .child(usage::glyph(t, item.provider, menubar::MARK_SIZE).text_color(ink))
                             .when(item.waiting, |m| m.child(dot())),
                     )
                     .child(item.title),
             );
         }
         preview = preview.child(div().text_color(t.dim).child(chrono::Local::now().format("%a %-I:%M").to_string()));
-        let mut menu = panel(t)
+        let menu = group(t)
             .child(
                 div()
                     .py(px(14.))
-                    .border_b_1()
-                    .border_color(t.line)
                     .child(div().text_size(px(12.)).text_color(t.dim).mb(px(8.)).child("Preview"))
                     .child(preview),
             )
@@ -527,13 +558,15 @@ impl SettingsView {
                 Self::flip(t, "menu-in-use", s.menu_in_use, cx, |s, on| s.menu_in_use = on),
             ));
         let automatic = self.snap.as_ref().map(|snap| menubar::automatic(s, snap)).unwrap_or_default();
-        let accounts = s.menu_accounts();
-        if !accounts.is_empty() {
-            menu = div().flex().flex_col().child(menu).child(heading_group(t, "Always show")).child(div());
-        }
-        let mut extras = panel(t);
-        for (i, (dir, codex)) in accounts.into_iter().enumerate() {
-            let account = self.account(dir, codex);
+        let accounts = s.mac_accounts(true);
+        let menu = div()
+            .flex()
+            .flex_col()
+            .child(menu)
+            .when(!accounts.is_empty(), |d| d.child(heading_group(t, "Always show")));
+        let mut extras = group(t);
+        for (i, (dir, provider)) in accounts.into_iter().enumerate() {
+            let account = self.account(dir, provider);
             let by_default = automatic.iter().any(|r| r.folder == account.folder);
             extras = extras.child(
                 div()
@@ -541,9 +574,7 @@ impl SettingsView {
                     .items_center()
                     .min_h(px(52.))
                     .gap(px(8.))
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(usage::glyph(t, codex, 14.))
+                    .child(usage::glyph(t, provider, 14.))
                     .child(
                         div()
                             .flex_1()
@@ -556,7 +587,7 @@ impl SettingsView {
                                 d.child(div().text_size(px(12.5)).text_color(t.dim).child("Shown while in use"))
                             }),
                     )
-                    .child(self.name_field(t, i, dir, Some(menubar::initials(&account.label, codex)), cx))
+                    .child(self.name_field(t, i, dir, Some(menubar::initials(&account.label, provider)), cx))
                     .when(by_default, |d| d.child(toggle(t, ("menu-also", i), true, false, |_, _, _| {})))
                     .when(!by_default, |d| d.child(self.toggle_account(t, i, dir, false, cx))),
             );

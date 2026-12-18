@@ -135,21 +135,23 @@ pub struct NightClock {
     pub style: u8,
     /// `nc.q`.
     pub signals: bool,
+    /// Daily local minutes. Equal endpoints disable quiet hours.
+    pub quiet: [u16; 2],
 }
 
 /// The night clock write: on or off, always with its time, format and
 /// signals, so one turned on by hand on the board has them.
 pub fn encode_nc(on: bool, c: NightClock) -> Vec<u8> {
     let v = json!({ "nc": { "on": u8::from(on), "t": c.epoch, "z": c.utc_offset_min, "f": c.hour_format,
-                             "s": c.style, "q": u8::from(c.signals) } });
+                             "s": c.style, "q": u8::from(c.signals), "hours": c.quiet } });
     serde_json::to_vec(&v).expect("nc serializes")
 }
 
 /// What an `nc` says, bar the time: a change of any of it is sent again.
-type NcSent = (bool, i32, u8, u8, bool);
+type NcSent = (bool, i32, u8, u8, bool, [u16; 2]);
 
 fn nc_sent(on: bool, c: &NightClock) -> NcSent {
-    (on, c.utc_offset_min, c.hour_format, c.style, c.signals)
+    (on, c.utc_offset_min, c.hour_format, c.style, c.signals, c.quiet)
 }
 
 /// The brightness levels write.
@@ -225,6 +227,7 @@ pub struct BoardV2 {
     /// (a repo's name or colour, an icon made): the chats go again.
     meta_rev: u16,
     nc_resend: bool,
+    saved_revision: u32,
     sent_br: Option<(u8, u8, u8, Option<u8>)>,
     icons_sent: HashSet<String>,
     icon_queue: VecDeque<(String, usize)>, // key, next chunk
@@ -259,6 +262,7 @@ impl BoardV2 {
         self.sent_nc = None;
         self.nc_resend = false;
         self.sent_br = None;
+        self.saved_revision = 0;
         self.icons_sent.clear();
         self.icon_queue.clear();
         self.icons_wanted.clear();
@@ -486,13 +490,30 @@ impl BoardV2 {
         due.then_some(w)
     }
 
+    /// Retried events can arrive on another transport. Never replay a
+    /// previously saved edit over a later change in the Mac settings.
+    pub fn new_brightness(&self, revision: u32) -> bool {
+        self.saved_revision == 0 || revision == 0 || (revision.wrapping_sub(self.saved_revision) as i32) > 0
+    }
+
+    pub(crate) fn brightness_saved(&mut self, revision: u32) {
+        if self.new_brightness(revision) {
+            self.saved_revision = revision;
+        }
+        // Even an identical value needs a receipt after a lost write.
+        self.sent_br = None;
+    }
+
     /// Brightness levels, when they changed (or on a new connection).
     pub fn next_bright(&self, s: &V2Settings) -> Option<V2Write> {
         if !self.enabled || self.sent_br == Some(s.brightness) {
             return None;
         }
         let (d, n, mode, mac) = s.brightness;
-        let bytes = if mode == 2 {
+        let bytes = if self.saved_revision != 0 {
+            serde_json::to_vec(&json!({"br":{"d":d,"n":n,"mode":mode,"mac":mac,"ack":self.saved_revision}}))
+                .expect("levels")
+        } else if mode == 2 {
             encode_br(d, n)
         } else {
             serde_json::to_vec(&json!({"br":{"d":d,"n":n,"mode":mode,"mac":mac}})).expect("levels")
@@ -584,7 +605,14 @@ mod tests {
     }
 
     fn clock() -> NightClock {
-        NightClock { epoch: 1_797_296_640, utc_offset_min: -300, hour_format: 12, style: 0, signals: true }
+        NightClock {
+            epoch: 1_797_296_640,
+            utc_offset_min: -300,
+            hour_format: 12,
+            style: 0,
+            signals: true,
+            quiet: [1320, 360],
+        }
     }
 
     fn chat(session: &str, title: &str, repo: &str) -> OrcaChat {
@@ -666,6 +694,7 @@ mod tests {
         assert_eq!(v["nc"]["t"], 1_797_296_640i64);
         assert_eq!(v["nc"]["z"], -300);
         assert_eq!(v["nc"]["f"], 12);
+        assert_eq!(v["nc"]["hours"], json!([1320, 360]));
         let off: Value = serde_json::from_slice(&encode_nc(false, clock())).unwrap();
         assert_eq!(
             (off["nc"]["on"].as_u64(), off["nc"]["t"].as_i64()),
@@ -673,6 +702,21 @@ mod tests {
             "off seeds the time"
         );
         assert_eq!(encode_br(3, 12), br#"{"br":{"d":3,"n":9}}"#);
+    }
+
+    #[test]
+    fn brightness_receipt_requires_save_and_retries_on_duplicate() {
+        let mut b = BoardV2::default();
+        b.on_connected(true);
+        assert!(!String::from_utf8(b.next_bright(&s()).unwrap().bytes).unwrap().contains("ack"));
+        b.brightness_saved(31);
+        assert!(!b.new_brightness(30));
+        assert!(!b.new_brightness(31));
+        assert!(b.new_brightness(32));
+        let w = b.next_bright(&s()).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&w.bytes).unwrap()["br"]["ack"], 31);
+        b.on_connected(true);
+        assert!(b.new_brightness(31));
     }
 
     #[test]

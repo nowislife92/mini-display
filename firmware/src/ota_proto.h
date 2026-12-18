@@ -1,5 +1,5 @@
 #pragma once
-// Firmware updates over Bluetooth: the wire format and the receive logic,
+// Firmware updates over Bluetooth and authenticated owner Wi-Fi: the wire format and the receive logic,
 // pure (no Arduino, no ESP-IDF) so the native tests cover it:
 //   pio test -d firmware -e native -f test_ota
 // ota.cpp does the flash side. The protocol is in docs/protocol.md.
@@ -30,6 +30,9 @@
 #define OTA_DATA_HEADER 5   // op + u32 offset
 #define OTA_BEGIN_MIN   (1 + 4 + OTA_SHA_LEN + 1)
 // AT goes out at least this often while data flows, and once at the end.
+constexpr uint16_t OTA_WIFI_CONN = 0xFFFE;
+#define OTA_WIFI_TAG    0xF0
+#define OTA_WIFI_CHUNK  4096u
 #define OTA_ACK_STEP    2048u
 // How long the board waits for someone to allow an update on it.
 #define OTA_CONFIRM_SECS 30
@@ -72,8 +75,20 @@ enum OtaErr : uint8_t {
     OTA_ERR_NO_MEMORY   = 10,  // no room for the receive buffer
     OTA_ERR_TIMEOUT     = 11,  // no data for too long; the update was dropped
     OTA_ERR_NOT_ALLOWED = 12,  // nobody allowed it on the board in time
+    OTA_ERR_POWER       = 14,   // below 30% or no reading, without USB power
     OTA_ERR_BUSY        = 13,  // another connection's update, or one refused moments ago
 };
+
+inline bool ota_power_ok(int battery, bool plugged) { return plugged || (battery >= 30 && battery <= 100); }
+
+enum class BootDecision { Wait, Keep, RollBack };
+inline BootDecision ota_decide_boot(bool owner_payload, uint32_t elapsed) {
+    if (elapsed >= 90000) return BootDecision::RollBack;
+    return owner_payload ? BootDecision::Keep : BootDecision::Wait;
+}
+inline bool ota_owner_payload(bool wifi_update, int source, bool encrypted_ble) {
+    return wifi_update ? source == 2 : source == 1 && encrypted_ble;
+}
 
 struct OtaBegin {
     uint32_t size;

@@ -6,6 +6,9 @@
 #include <stdint.h>
 #include "board_v2.h"
 
+const ClockPreferences& v2_clock_prefs();
+void v2_report_settings();
+
 void v2_setup(void);                  // after ui_init and brightness_init
 // A v2 write (kind from v2_classify, not W_NONE or W_LIST). Returns false
 // when it didn't parse (main nacks it).

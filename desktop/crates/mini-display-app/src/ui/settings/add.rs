@@ -1,9 +1,11 @@
 //! Choose a provider before resolving its account folder.
 use super::*;
 use gpui::{anchored, deferred, FontWeight};
+use mini_display_core::usage::Provider;
 #[derive(Default)]
 pub(super) struct Sheet {
-    codex: bool,
+    provider: Provider,
+    checking: Option<std::sync::Arc<()>>,
     error: Option<String>,
 }
 
@@ -77,31 +79,124 @@ impl SettingsView {
         }
         cx.notify();
     }
+    fn add_copilot(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = self.adding.as_mut() else { return };
+        let pending = std::sync::Arc::new(());
+        sheet.checking = Some(pending.clone());
+        sheet.error = None;
+        cx.notify();
+        crate::ui::run_blocking(cx, crate::copilot::check, move |v, result, cx| {
+            // Closing the sheet or choosing a different provider cancels the request.
+            let Some(sheet) =
+                v.adding.as_mut().filter(|s| s.checking.as_ref().is_some_and(|t| std::sync::Arc::ptr_eq(t, &pending)))
+            else {
+                return;
+            };
+            sheet.checking = None;
+            match result {
+                Ok(()) => {
+                    v.save(|s, _| s.copilot = true);
+                    v.adding = None;
+                }
+                Err(e) => sheet.error = Some(e.message().into()),
+            }
+            cx.notify()
+        })
+    }
     pub(super) fn add_modal(&self, sheet: &Sheet, t: &Theme, w: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = w.viewport_size();
-        let codex = sheet.codex;
+        let provider = sheet.provider;
+        let codex = provider == Provider::Codex;
+        let github = provider == Provider::Copilot;
         let folder = if codex { ".codex" } else { ".claude" };
         let path = self.paths.home.join(folder);
         let suggestion = format!("Add ~/{folder}");
-        let chooser = segmented(t, "add-provider", &[(false, "Claude Code"), (true, "Codex")], &codex, true, {
-            let target = cx.entity().downgrade();
-            move |selected, _, cx| {
-                let _ = target.update(cx, |v, cx| {
-                    v.adding = Some(Sheet { codex: selected, error: None });
+        let chooser = segmented(
+            t,
+            "add-provider",
+            &[(Provider::Claude, "Claude Code"), (Provider::Codex, "Codex"), (Provider::Copilot, "GitHub Copilot")],
+            &provider,
+            true,
+            {
+                let target = cx.entity().downgrade();
+                move |selected, _, cx| {
+                    let _ = target.update(cx, |v, cx| {
+                        v.adding = Some(Sheet { provider: selected, ..Default::default() });
+                        cx.notify()
+                    });
+                }
+            },
+        );
+        let help = match provider {
+            Provider::Copilot if self.settings.copilot => "GitHub Copilot is already in Accounts.",
+            Provider::Copilot => "Use your GitHub CLI sign-in. Copilot appears only on this Mac.",
+            Provider::Codex => "Choose the account folder containing auth.json, usually ~/.codex. For an Orca profile, choose its own Codex folder.",
+            Provider::Claude => "Choose the Claude Code settings folder, usually ~/.claude. For an Orca profile, choose its own Claude folder.",
+        };
+        let actions = div()
+            .flex()
+            .gap(px(8.))
+            .items_center()
+            .child(button(
+                t,
+                "cancel-add",
+                "Cancel",
+                ButtonKind::Normal,
+                true,
+                cx.listener(|v, _, _, cx| {
+                    v.adding = None;
                     cx.notify()
-                });
-            }
-        });
-        let content=div().flex().flex_col().gap(px(16.)).w(px(482.)).p(px(24.)).rounded(px(12.)).bg(t.panel).text_color(t.text)
+                }),
+            ))
+            .child(div().flex_1());
+        let actions = if github {
+            actions.child(button(
+                t,
+                "add-copilot",
+                if sheet.checking.is_some() { "Checking…" } else { "Add Copilot" },
+                ButtonKind::Primary,
+                !self.settings.copilot && sheet.checking.is_none(),
+                cx.listener(|v, _, _, cx| v.add_copilot(cx)),
+            ))
+        } else {
+            actions
+                .when(path.is_dir() && !self.settings.accounts().any(|(d, _)| d == &path), |d| {
+                    d.child(button(
+                        t,
+                        "add-default",
+                        suggestion,
+                        ButtonKind::Normal,
+                        true,
+                        cx.listener(move |v, _, _, cx| v.add_folder(path.clone(), codex, cx)),
+                    ))
+                })
+                .child(button(
+                    t,
+                    "choose-account",
+                    "Choose folder…",
+                    ButtonKind::Primary,
+                    true,
+                    cx.listener(move |v, _, _, cx| {
+                        if let Some(p) = browse(&v.paths.home, codex) {
+                            v.add_folder(p, codex, cx)
+                        }
+                    }),
+                ))
+        };
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w(px(482.))
+            .p(px(24.))
+            .rounded(px(12.))
+            .bg(t.panel)
+            .text_color(t.text)
             .child(div().text_size(px(17.)).font_weight(FontWeight(650.)).child("Add account"))
             .child(div().flex().items_center().gap(px(16.)).child("Provider").child(chooser))
-            .child(div().text_size(px(14.)).text_color(t.dim).child(if codex{"Choose the account folder containing auth.json, usually ~/.codex. For an Orca profile, choose its own Codex folder."}else{"Choose the Claude Code settings folder, usually ~/.claude. For an Orca profile, choose its own Claude folder."}))
-            .when_some(sheet.error.clone(),|d,e|d.child(div().text_size(px(13.)).text_color(t.bad).child(e)))
-            .child(div().flex().gap(px(8.)).items_center()
-              .child(button(t,"cancel-add","Cancel",ButtonKind::Normal,true,cx.listener(|v,_,_,cx|{v.adding=None;cx.notify()})))
-              .child(div().flex_1())
-              .when(path.is_dir()&&!self.settings.accounts().any(|(d,_)|d==&path),|d|d.child(button(t,"add-default",suggestion,ButtonKind::Normal,true,cx.listener(move|v,_,_,cx|v.add_folder(path.clone(),codex,cx)))))
-              .child(button(t,"choose-account","Choose folder…",ButtonKind::Primary,true,cx.listener(move|v,_,_,cx|if let Some(p)=browse(&v.paths.home,codex){v.add_folder(p,codex,cx)}))));
+            .child(div().text_size(px(14.)).text_color(t.dim).child(help))
+            .when_some(sheet.error.clone(), |d, e| d.child(div().text_size(px(13.)).text_color(t.bad).child(e)))
+            .child(actions);
         deferred(
             anchored().position(point(px(0.), px(0.))).child(
                 div()

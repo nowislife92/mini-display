@@ -77,7 +77,7 @@ A Codex account (a $100 Pro plan: weekly window only, reset credits):
 | `ss` | Screensaver: minutes of quiet before Clawd's face covers the meters, 0–60 (larger values clamp); `0` = never, at any liveliness level, and a screensaver already showing goes back to the meters. Otherwise it comes up as the liveliness level allows. Sent and stored like `lv`; absent = keep the stored value (10 until one arrives). |
 | `pk` | Face on tap: `1` = a tap on the meters brings Clawd's face up (the peek); `0` = the tap is absorbed, at any liveliness level, and a peek already showing goes back to the meters. Sent and stored like `lv`; absent = keep the stored value (on until one arrives). |
 | `ds` | Display sleep, when the panel goes dark on its own beyond the idle timeout on battery: `0` = never, `1` = through the quiet hours (`qs`/`qe`), `2` = with the computer, once the BLE link has been down for 2 minutes and until it is back (the device goes by the link alone; it doesn't detect the computer sleeping). A value the firmware doesn't know reads as `0`. While `1` or `2` keeps the panel dark a touch or a button lights it for 30 seconds, prompts and alerts don't wake it, and in the quiet hours the chimes stay silent. Sent and stored like `lv`; absent = keep the stored value (`0` until one arrives). |
-| `qs`, `qe` | The quiet hours of `ds:1`: minutes until they next begin and next end, each 1–1440. A moment that is now is 1440 away, so inside them `qe` < `qs`. The device has no clock: it counts both down from the write and repeats them every 24 hours, so they hold while the link is down. Sent together with every `ds:1` and never stored; one missing or out of range drops both, and until a pair arrives nothing is quiet. |
+| `qs`, `qe` | The quiet hours of `ds:1`: minutes until they next begin and next end, each 1–1440. A moment that is now is 1440 away, so inside them `qe` < `qs`. These legacy relative values repeat every 24 hours. Mini Display 2.9.8 also keeps a daily schedule in `nc.hours` for use with local time after restart. Sent together with every `ds:1` and never stored; one missing or out of range drops both, and until a pair arrives nothing is quiet. |
 | `k1`, `k2`, `k3` | What the primary, secondary and PWR buttons do (a PWR short press; its hold to pair is fixed). An integer: `0` nothing, `1` Space (held while the button is held: voice push to talk), `2` Shift+Tab, `3` Tab, `4` Enter, `5` Esc, `6` cycle brightness, `7` next account (the device sends `{"next":true}` on TX and the app switches; see above); `0x10000 \| hold << 12 \| mods << 8 \| usage` a keyboard shortcut, `usage` a HID keyboard usage `0x04`–`0x73` (A to F24), `mods` the HID modifier bits Ctrl `1`, Shift `2`, Alt `4`, GUI (Cmd/Win/Super) `8`, `hold` `1` = the keys stay down while the button is held, `0` = tapped; `0x20000 \| usage` a HID Consumer usage `1`–`0x3FF` (the app sends Play/Pause `0xCD`, Previous `0xB6`, Next `0xB5`, Volume down `0xEA`, Volume up `0xE9`, Mute `0xE2`; volume repeats while the button is held, the rest tap). Example: Ctrl+Shift+M tapped is `66320` (`0x10310`). Defaults `k1` = `1`, `k2` = `2`, `k3` = `6`; a value outside these fields, or not an integer, is ignored like an absent key (the device keeps its stored action; the app reads an unknown config value as the default). PWR always taps: its press registers on release. On touchless boards a primary press (or a PWR press, where PWR is the only button) first dismisses an alert whatever its action. Sent like `lv` and stored the same way; absent = keep the stored value. Boards ignore the value for a button they don't have; the T4-S3's long BOOT hold, which stands in for a PWR press there, stays brightness. |
 | `th` | Palette: 66 hex digits, eleven `rrggbb` colours run together in this order: background, cards, text, secondary text, accent, green, amber, red, bar track, Clawd, face eyes (`firmware/src/theme_palette.h`). The board repaints live and keeps it in NVS; a string of any other length or with a non-hex digit is ignored. The Clawd colour paints the screensaver face and the sprite: at draw time the official art's body orange and the shaded side of his body become that colour and the same shade of it, while his eyes, props and scenery keep their own colours (`theme_clawd_art`; the frames are never changed). The app sends a preset theme's palette (for the System theme, Dark or Light by the computer's appearance) or the user's own colours; the board doesn't know which. Absent = keep the stored palette. Always eleven colours: older firmware drops any other length, so colours added later get keys of their own (`fc`). |
 | `fc` | Legacy Fable colour, six hex digits. It is stored separately from the palette for compatibility. |
@@ -166,7 +166,11 @@ up to 8 (LRU, the icons on screen pinned).
 and the same fields with `"on":0` (so a clock turned on by hand on the board
 has its time). `t` epoch seconds, `z` UTC offset in minutes, `f` 12
 or 24, `s` style (0 Sans, 1 Serif, 2 Warm), `q` quiet signals (Desk Status
-and a chat count under the clock). It carries everything the clock needs,
+and a chat count under the clock). From mini-2.9.8, `hours` carries the
+start and end in local minutes since midnight, each 0–1439. Equal endpoints
+disable the schedule. The board ignores the legacy style and stores format, signals and this pair
+together. It uses local time after Wi-Fi time sync or the Mac clock, with
+`qs` and `qe` as a fallback. It carries everything the clock needs,
 so it works before any usage payload. Sent on connect, on every lock or
 unlock, and on the Mac's wake.
 
@@ -182,6 +186,7 @@ board keeps each in NVS.
 | `{"desk":"cycle"}` | Older v2 firmware's button: the next state, under the same rules. |
 | `{"hide":["a1b2c3d4"]}` | The hide button (preset 9) with chats showing: these episodes. |
 | `{"night":1}` / `{"night":0}` | The same button with no chats: the night clock on or off by hand, until the next lock or unlock. |
+| `{"br":{"r":12,"d":2,"n":-1}}` | Pending brightness edit on mini-2.9.8. `r` is a nonzero revision. Each step is 0–9 or -1 for unchanged. The Mac saves a day edit as Manual, preserves untouched settings and echoes the revision in `br.ack` after saving. |
 | `{"br":{"m":"d","l":2}}` | PWR changed the brightness for `m` (`d` day, `n` night) to level `l`. |
 | `{"need":"3f9a1c"}` | A chat on screen names an icon the board doesn't hold (at most once per key per 30 s). |
 
@@ -200,6 +205,12 @@ An empty list, `{"ma":[]}`, drops the board's list at once: the app sends
 one when the list stops being wanted (One at a time, or one account left).
 
 ## Firmware updates
+
+Both wireless paths use the same inactive partition, SHA-256 and
+ESP-IDF validation. The board rejects a start without external power if
+the battery is below 30% or its level is unknown (error 14).
+
+### Bluetooth
 
 INFO and OTA let the app install firmware over the same link (`GATT_REVISION`
 4 added them). The firmware's half is `firmware/src/ota.cpp` and
@@ -224,7 +235,7 @@ Only the owner, over an encrypted link, may write OTA: the characteristic
 requires encryption, and the firmware drops writes from anyone else. They
 never claim ownership the way a first RX write does. The owner is the
 bonded identity address and pairing is Just Works, and images aren't
-signed, so the board doesn't rely on either: every update also needs a tap
+signed, so the board doesn't rely on either: every Bluetooth update also needs a tap
 or button press on the board itself (step 1).
 Frames are binary, integers little-endian, the first byte the op:
 
@@ -280,26 +291,47 @@ The exchange:
    will, switches the boot slot, answers DONE, stops advertising (so nothing
    reconnects to the old firmware in its last second), drops its links and
    restarts.
-4. The app waits for the board to reconnect and reads INFO. The new version
-   counts 20 s after the board acks a payload (`{"ack":true}` on TX, sent
-   once the payload parsed, so the board keeps the image), or once the link
-   alone has held 75 s, past the minute the board waits before keeping an
-   image with no payload; the old version 20 s or more after DONE means the board went
-   back to its previous firmware; no INFO for 2 minutes is a failure.
+4. The app reads INFO on reconnect. It waits for the requested version
+   and 20 seconds of stable connectivity after an acknowledged usage
+   write. The link alone cannot confirm an update.
 
-The app writes no usage payloads while an update streams. A new BEGIN
-starts over; ABORT (the app sends one on cancel and on any failure with the
-link up), a dropped link or 30 s without data drops the update, and the
-board keeps running the firmware it has.
+### Wi-Fi on mini-2.9.8 and later
 
-A new image boots in the bootloader's pending state (`verifyRollbackLater`
-returns true in `ota.cpp`, so Arduino doesn't confirm it at startup). The
-firmware confirms it once the owner's computer is connected over an
-encrypted link and a payload has parsed, or a minute after that link came up
-with none, or when another update is allowed on it (ESP-IDF won't write the
-other slot from an unconfirmed image); a reset before then (a crash, an image that crashes on its first
-payload, the power button) makes the bootloader boot the previous firmware.
-A USB flash leaves no pending state.
+The owner confirms the update in the Mac app. The encrypted owner
+WebSocket carries the frames. No extra listener or board tap is needed.
+The first update from mini-2.9.7 requires USB. Subsequent updates are
+offered on Board only if the bundled version is newer.
+
+- The authenticated heartbeat includes `env`, `slot` (inactive capacity),
+  `running` (current slot address), `pending`, `battery`, and `vbus`.
+  A missing capability disables Wi-Fi updates.
+- Inside the existing GCM envelope, prefix each binary frame above with
+  `0xF0`. Only DATA from the session that started the update can exceed
+  500 bytes. Its payload is at most 4096 bytes, for at most 4102 bytes
+  before the 16-byte authentication tag. The usual counters continue.
+- Replies are encrypted JSON. The `ota` array holds the reply bytes.
+  `heap` holds free internal bytes and the largest internal block.
+  READY gives the DATA payload limit in the MTU field and the available
+  receive window in bytes. AT counts bytes written to flash.
+- During a transfer the socket worker suspends regular traffic. The
+  board reserves the receive ring only for the update and pauses weather,
+  scans and animation. A scan or fetch already in progress returns BUSY.
+  On ABORT, session replacement, lost link, a bad image or a 30-second
+  stall, the old slot stays selected. Retry begins at offset zero.
+- The app holds the USB lease until Wi-Fi reports the boot result. It
+  checks that the slot changed, the requested version started pending,
+  the board acknowledged usage and a later heartbeat reports confirmed.
+  Losing DONE triggers this same check. No automatic Bluetooth transfer.
+
+### Trial boot
+
+The new image defers Arduino acceptance with `verifyRollbackLater`.
+Only a parsed owner usage payload on the installation transport can
+confirm it. Heartbeats, USB and auxiliary writes do not count. A reset
+before confirmation lets the bootloader roll back. After 90 seconds
+without confirmation firmware requests rollback itself. A USB flash
+leaves no pending image. The test flag `MINI_TEST_NO_CONFIRM` deliberately
+withholds confirmation for a physical bootloader test.
 
 ## Mini Display
 
@@ -387,18 +419,23 @@ No AAD. IVs are four ASCII bytes MAC1 or BRD1 followed by a big-endian
 u64 counter starting at zero independently in each direction. The Mac
 sends `{"hello":1}` and verifies `{"ready":1}` before sending data. A
 verified client replaces the previous one. A bad frame closes the socket.
-`{"beat":1}` goes both ways every 30 seconds. The daemon uses one writer,
-falls back to BLE on failure and retries Wi-Fi every 15 seconds. OTA stays on Bluetooth. Setup never goes through the WebSocket.
+The Mac sends one heartbeat after an idle second and waits for its reply.
+Only the authenticated owner can switch to the update frames above.
+Setup remains on Bluetooth or the ID-checked cable.
 
 ### Automatic brightness and case knocks
 
 Mini Display extends the separate brightness write with nested fields, for example
 `{"br":{"d":8,"n":1,"mode":0,"mac":6}}`. Levels run from 0 through 9.
-Mode 0 follows the built-in display, 1 follows local daylight, and 2 or an absent
-mode keeps manual control. A null or missing Mac level means the display is asleep
-or unavailable. The board uses a local-calendar approximation of daylight
-centred on noon, with days from 9 to 15 hours, without location services.
-Automatic button changes are temporary. The night clock always uses its own level.
+Mode 0 follows an awake display that reports brightness, preferring the built-in
+one. If unavailable, the last level is held across restarts without changing mode.
+Mode 1 follows local daylight. Mode 2 or an absent mode selects manual levels.
+Changes from the monitor apply immediately and persist after 60 stable seconds.
+A day press chooses Manual. A night press changes only the night level. The board
+persists each pending revision with both settings, retries it on reconnect and
+protects edited fields until a matching receipt arrives. Unchanged fields can
+still be updated. The read-only serial command `settings` reports three JSON
+lines for the persistence audit, excluding account names, location and credentials.
 The optional boolean `md.knock` (default true) enables casing knocks. A button can
 still open the picker when knocks are off, and touching a word restarts the timer.
 
@@ -406,7 +443,13 @@ still open the picker when knocks are off, and touching a word restarts the time
 
 The Mac uses a single writer. An authenticated, acknowledged Wi-Fi session
 takes priority, followed by an acknowledged USB cable, then Bluetooth. Links
-are probed together. An available fallback can carry usage immediately.
+are probed together. With a saved network the first confirmed backup
+waits up to five seconds for Wi-Fi to authenticate after a restart. Without
+a profile, or after verified loss of an active connection, a working backup
+can carry usage immediately. A brief handover does not change the caption.
+Only a completed network change replaces the saved network and key. Forget,
+explicit unpair and factory reset remove them. A failed bond or re-pairing
+with the same owner leaves them intact.
 Wi-Fi must stay healthy for two seconds before reclaiming a working fallback.
 Probing a standby link never displaces a working Wi-Fi session.
 A saved address or network alone never establishes a connection.

@@ -42,4 +42,4 @@
 // Returns false on malformed JSON; `*err` (if non-null) then points at a
 // static description. `out` is fully overwritten on success, untouched on
 // failure.
-bool payload_parse(const char* json, UsageData* out, const char** err);
+bool payload_parse(const char* json, UsageData* out, const char** err, bool* usage_frame = nullptr);

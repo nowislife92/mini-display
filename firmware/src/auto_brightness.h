@@ -8,22 +8,57 @@ inline bool daylight_at(int day_of_year, int minute) {
     const int half = 360 + (int)lroundf(90.f * sinf(6.2831853f * (day_of_year - 80) / 365.25f));
     return minute >= 720-half && minute < 720+half;
 }
-struct AutoBrightness {
-    uint8_t mode = 2; // 0 Mac, 1 daylight, 2 manual
-    int mac = -1, override_level = -1, at_press = -1;
-    bool day = true;
-    void update(uint8_t next, int source, bool light) {
-        if (mode != next || light != day || (at_press >= 0 && source >= 0 && abs(source-at_press)>2))
-            override_level = -1;
-        if (override_level>=0 && at_press<0 && source>=0) at_press=source;
-        mode=next; mac=source; day=light;
+// One NVS record. A power loss cannot separate a local edit from its
+// outstanding revision. Day includes its source, night is independent.
+struct BrightnessSettings {
+    uint32_t revision = 0;
+    uint8_t day = 8, night = 1, mode = 2, held = 8;
+    uint8_t pending = 0;
+    static constexpr uint8_t DAY = 1, NIGHT = 2;
+
+    bool valid() const {
+        return day < 10 && night < 10 && held < 10 && mode <= 2 &&
+               pending <= 3 && (!pending || revision);
     }
-    void press(int step) { override_level = step; at_press = mac; }
-    int resolve(int day_step, int night_step, bool clock) const {
-        if (clock) return night_step;
-        if (mode==2) return day_step;
-        if (override_level>=0) return override_level;
-        if (mode==0 && mac>=0) return mac;
-        return day ? day_step : night_step;
+    int resolve(bool clock, bool light) const {
+        if (clock) return night;
+        if (mode == 0) return held;
+        return mode == 1 && !light ? night : day;
+    }
+    void press(bool clock, bool light) {
+        uint8_t step = (resolve(clock, light) + 1) % 10;
+        if (clock) {
+            night = step;
+            pending |= NIGHT;
+        } else {
+            day = step;
+            mode = 2;
+            pending |= DAY;
+        }
+        if (++revision == 0) ++revision;
+    }
+    void receive(int d, int n, int source, int mac, bool light, uint32_t ack) {
+        // A matching receipt proves durability. Its values may already
+        // include a later edit in the Mac window.
+        if (ack && ack == revision) pending = 0;
+        if (!(pending & DAY)) {
+            if (source == 0) {
+                if (mac >= 0 && mac < 10) held = mac;
+                else if (mode != 0) held = resolve(false, light);
+            }
+            mode = source;
+            if (d >= 0) day = d;
+        }
+        if (!(pending & NIGHT) && n >= 0) night = n;
+    }
+};
+
+// Persist a matched reading only after it stops moving. The stable value
+// also goes into any immediate button/receipt write during those 60 s.
+struct StableMonitorStep {
+    uint8_t stable = 8;
+    uint32_t changed = 0;
+    bool ready(uint8_t current, uint32_t now) const {
+        return stable != current && uint32_t(now - changed) >= 60000;
     }
 };

@@ -86,6 +86,15 @@ PATH, use `~/.platformio/penv/bin/pio` (or `brew install platformio`). On
 Linux, `nix develop` gives Rust, PlatformIO and SDL2. Flashing and serial
 commands: `flashing-and-probing-boards` skill.
 
+## Temporary files
+
+Keep one copy of each capture while it is under review. Delete scratch
+builds, raw simulator frames and allocation traces as soon as the needed
+measurements are recorded. On sign-off, remove that task's proof directory
+and remaining scratch files in the same turn. Preserve inputs that the next
+installation still needs. After verifying each installed release, run
+`cargo clean` in `desktop/` and remove `firmware/.pio` in that worktree.
+
 ## Device protocol
 
 The app writes one complete JSON object per write to RX

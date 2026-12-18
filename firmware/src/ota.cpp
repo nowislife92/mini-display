@@ -1,5 +1,6 @@
 #include "ota.h"
 
+#ifndef MINI_OTA_HOST_TEST
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
@@ -14,6 +15,12 @@
 #include "idle.h"
 #include "ota_proto.h"
 #include "ota_ui.h"
+#include "wifi_link.h"
+#include "weather.h"
+#include "hal/power_hal.h"
+#include <Preferences.h>
+#endif
+#include <atomic>
 
 // Arduino marks a freshly installed image as good during boot unless this
 // says to wait (initArduino in esp32-hal-misc.c). Waiting leaves the image
@@ -35,9 +42,6 @@ static const uint32_t DISCONNECT_AFTER_MS = 600;
 static const uint32_t RESTART_AFTER_MS = 1200;
 // How long "Update stopped" stays up.
 static const uint32_t FAILED_SHOW_MS = 4000;
-// A pending image is confirmed this long after the owner connected, even
-// with no payload yet (the app may not be running).
-static const uint32_t CONFIRM_AFTER_MS = 60000;
 // A duplicate chunk with nothing left to write repeats the last AT at most
 // this often (the AT for the last bytes may have been lost).
 static const uint32_t REACK_MS = 500;
@@ -63,7 +67,9 @@ static bool req_begin = false, req_end = false, req_drop = false, req_abort = fa
 static uint16_t drop_conn = NO_CONN;   // the connection req_drop is for
 static OtaBegin pending;
 static uint16_t pending_conn = NO_CONN, pending_mtu = 23;
-static volatile bool owner_link = false;
+static std::atomic<bool> owner_link{false};
+static uint32_t pending_peer = 0;
+static std::atomic<uint32_t> wifi_peer{0};
 
 // Loop task only.
 static uint32_t slot_size = 0;
@@ -79,8 +85,9 @@ static uint32_t restart_at = 0;
 static uint32_t failed_at = 0;
 static bool failed_shown = false;
 static uint32_t awake_at = 0;
-static bool owner_seen = false;     // the loop has seen the owner's link
-static uint32_t owner_seen_at = 0;  // when it first did
+static uint32_t verify_at = 0;
+static uint32_t next_confirm_ms = 0;  // relative to verify_at
+static bool verify_wifi = false;
 static bool payload_ok = false;
 // The update waiting to be allowed on the board (CONFIRMING), and who may
 // ask, the countdown, presses and the pause after an unanswered question.
@@ -89,13 +96,45 @@ static uint16_t asked_conn = NO_CONN, asked_mtu = 23;
 static bool allowed = false;
 static OtaGate gate;
 
-static void reply(const uint8_t* data, size_t len, uint16_t conn) {
-    ble_ota_reply(data, len, conn);
+static void reply(const uint8_t* data, size_t len, uint16_t conn, uint32_t peer = 0) {
+    if (conn != OTA_WIFI_CONN) {
+        ble_ota_reply(data, len, conn);
+        return;
+    }
+    // Short control replies share the existing encrypted JSON return path.
+    char msg[110];
+    size_t pos = snprintf(msg, sizeof(msg), "{\"ota\":[");
+    for (size_t i = 0; i < len; ++i)
+        pos += snprintf(msg + pos, sizeof(msg) - pos, "%s%u", i ? "," : "", unsigned(data[i]));
+    const auto caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    snprintf(msg + pos, sizeof(msg) - pos, "],\"heap\":[%u,%u]}",
+             unsigned(heap_caps_get_free_size(caps)), unsigned(heap_caps_get_largest_free_block(caps)));
+    wifi_send_to(peer ? peer : wifi_peer.load(), msg);
 }
 
-static void reply_error(OtaErr code, uint16_t conn) {
+static void reply_error(OtaErr code, uint16_t conn, uint32_t peer = 0) {
     uint8_t out[8];
-    reply(out, ota_reply_error(out, code), conn);
+    reply(out, ota_reply_error(out, code), conn, peer);
+}
+
+uint32_t ota_running() {
+    const auto* app = esp_ota_get_running_partition();
+    return app ? app->address : 0;
+}
+bool ota_pending() { return pending_verify; }
+bool ota_wifi_receiving(uint32_t peer) {
+    return peer && state == RECEIVING && peer == wifi_peer.load();
+}
+
+// Remember the target, not a global preference. A failed slot switch,
+// rollback or power loss cannot apply the marker to the old partition.
+static bool wifi_marker(uint32_t address) {
+    Preferences p;
+    if (!p.begin("mini", false)) return false;
+    const bool ok = address ? p.putUInt("wifi_ota", address) == sizeof(address)
+                            : !p.isKey("wifi_ota") || p.remove("wifi_ota");
+    p.end();
+    return ok;
 }
 
 void ota_init(void) {
@@ -108,12 +147,22 @@ void ota_init(void) {
     // writes it for minutes. Until an update has run on one of these boards
     // and the picture held, they report USB only.
     if (board_caps().rgb_panel) slot_size = 0;
+    Preferences p;
+    uint32_t marker = 0;
+    if (p.begin("mini", true)) {
+        marker = p.getUInt("wifi_ota", 0);
+        p.end();
+    }
     esp_ota_img_states_t st;
     if (running && esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
         pending_verify = true;
+        verify_at = millis();
+        next_confirm_ms = 0;
+        verify_wifi = marker && marker == running->address;
         Serial.printf("OTA: new firmware in %s, kept once the owner's computer reconnects and a payload parses\n",
                       running->label);
     }
+    if (marker && !verify_wifi) wifi_marker(0);
     Serial.printf("OTA: running from %s, update slot %lu bytes\n", running ? running->label : "?",
                   (unsigned long)slot_size);
 }
@@ -138,10 +187,13 @@ bool ota_button_press(void) {
 
 void ota_on_owner_link(void) { owner_link = true; }
 
-void ota_on_payload(void) { payload_ok = true; }
+void ota_on_payload(int source) {
+    if (pending_verify && ota_owner_payload(verify_wifi, source, owner_link)) payload_ok = true;
+}
 
 void ota_on_disconnect(uint16_t conn) {
     portENTER_CRITICAL(&lock);
+    if (conn == ota_conn) req_end = false;
     // Whatever the state: the loop may have taken this connection's BEGIN
     // and not shown its question yet. A drop of the update's own link wins
     // over another one in the same pass.
@@ -154,8 +206,10 @@ void ota_on_disconnect(uint16_t conn) {
     portEXIT_CRITICAL(&lock);
 }
 
-void ota_on_frame(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu) {
-    if (len == 0) return;
+void ota_on_frame(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu, uint32_t peer) {
+    if (!len || (conn == OTA_WIFI_CONN) != (peer != 0)) return;
+    if (peer && peer != wifi_owner()) return;
+    if (peer && data[0] != OTA_OP_BEGIN && data[0] != OTA_OP_ABORT && peer != wifi_peer.load()) return;
     switch (data[0]) {
     case OTA_OP_DATA: {
         uint32_t offset;
@@ -165,7 +219,7 @@ void ota_on_frame(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu) 
         bool resend = false, reack = false;
         uint32_t expected = 0;
         portENTER_CRITICAL(&lock);
-        if (state == RECEIVING && conn == ota_conn) {
+        if (state == RECEIVING && conn == ota_conn && (!peer || peer == wifi_peer.load())) {
             const OtaChunk c = ota_rx_chunk(&rx, offset, n, ota_ring_room(&ring), &resend);
             if (c == OTA_CHUNK_TAKE) {
                 ota_ring_push(&ring, payload, (uint32_t)n);
@@ -189,10 +243,18 @@ void ota_on_frame(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu) 
     case OTA_OP_BEGIN: {
         OtaBegin b;
         if (!ota_parse_begin(data, len, &b)) {
-            reply_error(OTA_ERR_BAD_FRAME, conn);
+            reply_error(OTA_ERR_BAD_FRAME, conn, peer);
             return;
         }
         portENTER_CRITICAL(&lock);
+        const bool replacing_lost_peer = peer && state == RECEIVING && ota_conn == OTA_WIFI_CONN &&
+                                         peer != wifi_peer.load();
+        if (req_begin || (state != IDLE && !replacing_lost_peer)) {
+            portEXIT_CRITICAL(&lock);
+            reply_error(OTA_ERR_BUSY, conn, peer);
+            return;
+        }
+        pending_peer = peer;
         pending = b;
         pending_conn = conn;
         pending_mtu = mtu;
@@ -202,20 +264,17 @@ void ota_on_frame(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu) 
     }
     case OTA_OP_END:
         portENTER_CRITICAL(&lock);
-        req_end = true;
-        pending_conn = conn;
+        if (len == 1 && state == RECEIVING && conn == ota_conn) req_end = true;
         portEXIT_CRITICAL(&lock);
         return;
     case OTA_OP_ABORT:
         portENTER_CRITICAL(&lock);
-        req_abort = true;
-        // A BEGIN the loop hasn't taken yet is cancelled too (the loop
-        // handles ABORT before BEGIN, so it would start after it).
-        req_begin = false;
+        if (conn == ota_conn && (!peer || peer == wifi_peer.load())) req_abort = true;
+        if (req_begin && pending_conn == conn && peer == pending_peer) req_begin = false;
         portEXIT_CRITICAL(&lock);
         return;
     default:
-        reply_error(OTA_ERR_BAD_FRAME, conn);
+        reply_error(OTA_ERR_BAD_FRAME, conn, peer);
         return;
     }
 }
@@ -344,7 +403,8 @@ static void drain(void) {
         flashed = written;
         portEXIT_CRITICAL(&lock);
         budget = budget > n ? budget - n : 0;
-        if (ota_ack_due(written, last_ack, image_size)) {
+        if (ota_conn == OTA_WIFI_CONN ? (written == image_size || written - last_ack >= OTA_WIFI_CHUNK)
+                                     : ota_ack_due(written, last_ack, image_size)) {
             last_ack = written;
             uint8_t out[8];
             reply(out, ota_reply_offset(out, OTA_REPLY_AT, written), ota_conn);
@@ -374,6 +434,11 @@ static void finish(uint16_t conn) {
         stop(err == ESP_ERR_OTA_VALIDATE_FAILED ? OTA_ERR_INVALID : OTA_ERR_FLASH, "image rejected");
         return;
     }
+    if ((conn == OTA_WIFI_CONN && wifi_peer.load() != wifi_owner()) ||
+        !wifi_marker(conn == OTA_WIFI_CONN ? target->address : 0)) {
+        stop(OTA_ERR_FLASH, "owner disconnected or boot marker unavailable");
+        return;
+    }
     err = esp_ota_set_boot_partition(target);
     if (err != ESP_OK) {
         Serial.printf("OTA: esp_ota_set_boot_partition failed: %s\n", esp_err_to_name(err));
@@ -398,23 +463,38 @@ static void finish(uint16_t conn) {
 }
 
 static void confirm(const char* why) {
-    pending_verify = false;
     const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
-    Serial.printf("OTA: %s, firmware confirmed (%s)\n", why, esp_err_to_name(err));
+    if (err == ESP_OK) {
+        pending_verify = false;
+        if (verify_wifi) wifi_marker(0);
+        Serial.printf("OTA: %s, firmware confirmed\n", why);
+    } else {
+        Serial.printf("OTA: confirmation failed (%s), retrying in 5 s\n", esp_err_to_name(err));
+    }
 }
 
 void ota_tick(void) {
-    // The owner reached us over this image, and the app's first payload
-    // went through (or a minute passed without one): keep it. Done here, not
-    // in the BLE callback, so the loop has run too; waiting for a payload
-    // means an image that crashes on one still goes back.
-    if (pending_verify && owner_link) {
-        if (!owner_seen) {
-            owner_seen = true;
-            owner_seen_at = millis();
+    if (pending_verify) {
+        // QA builds exercise the actual bootloader without confirming.
+#ifdef MINI_TEST_NO_CONFIRM
+        payload_ok = false;
+#endif
+        const uint32_t elapsed = millis() - verify_at;
+        switch (ota_decide_boot(payload_ok, elapsed)) {
+        case BootDecision::Keep:
+            // A failing NVS write must not run and log once per frame.
+            if (elapsed >= next_confirm_ms) {
+                next_confirm_ms = elapsed + 5000;
+                confirm("owner usage received");
+            }
+            break;
+        case BootDecision::RollBack:
+            Serial.println("OTA: no owner usage, rolling back");
+            esp_ota_mark_app_invalid_rollback_and_reboot();
+            verify_at = millis(); // If no valid fallback exists, remain unconfirmed.
+            break;
+        case BootDecision::Wait: break;
         }
-        if (payload_ok) confirm("owner reconnected and a payload parsed");
-        else if (millis() - owner_seen_at >= CONFIRM_AFTER_MS) confirm("owner connected for a minute");
     }
 
     portENTER_CRITICAL(&lock);
@@ -422,7 +502,9 @@ void ota_tick(void) {
     // on, checked again after a BEGIN in this pass asks.
     const bool begin = req_begin, end = req_end, abort_req = req_abort;
     const uint16_t dropped = req_drop ? drop_conn : NO_CONN;
-    const bool drop = dropped != NO_CONN && dropped == ota_conn;
+    const bool drop = (dropped != NO_CONN && dropped == ota_conn) ||
+                      (ota_conn == OTA_WIFI_CONN && wifi_peer.load() != wifi_owner());
+    const uint32_t peer = pending_peer;
     const OtaBegin b = pending;
     const uint16_t conn = pending_conn, mtu = pending_mtu;
     req_begin = req_end = req_drop = req_abort = false;
@@ -441,17 +523,29 @@ void ota_tick(void) {
     if (state == RECEIVING && (drop || abort_req)) stop(OTA_ERR_NONE, drop ? "link lost" : "cancelled by the app");
     if (state == CONFIRMING && (drop || abort_req)) unask(OTA_ERR_NONE, drop ? "link lost" : "cancelled by the app");
     if (begin) {
-        const OtaErr check = ota_check_begin(&b, CLAWD_ENV, slot_size);
+        OtaErr check = ota_check_begin(&b, CLAWD_ENV, slot_size);
+        if (check == OTA_ERR_NONE && pending_verify) check = OTA_ERR_BUSY;
+        if (check == OTA_ERR_NONE && !ota_power_ok(power_hal_battery_pct(), power_hal_is_vbus_in()))
+            check = OTA_ERR_POWER;
         if (check != OTA_ERR_NONE) {
             Serial.printf("OTA: refused %lu bytes for %s (error %d)\n", (unsigned long)b.size, b.env, (int)check);
-            reply_error(check, conn);
-        } else if (state == RECEIVING && conn != ota_conn) {
-            // Another connection can't cut into a running update.
-            reply_error(OTA_ERR_BUSY, conn);
+            reply_error(check, conn, peer);
+        } else if (state != IDLE) {
+            reply_error(OTA_ERR_BUSY, conn, peer);
+        } else if (conn == OTA_WIFI_CONN) {
+            if (!peer || peer != wifi_owner()) return;
+            if (wifi_busy() || weather_fetching()) {
+                reply_error(OTA_ERR_BUSY, conn, peer);
+                return;
+            }
+            wifi_peer = peer;
+            const OtaErr err = start(b, conn, mtu);
+            if (err != OTA_ERR_NONE) {
+                reply_error(err, conn, peer);
+                show_failed();
+            }
         } else {
-            // The same connection starting over (the app lost track): ask
-            // again, from scratch.
-            if (state == RECEIVING) stop(OTA_ERR_NONE, "restarted by the app");
+            wifi_peer = 0;
             switch (ota_gate_begin(&gate, conn, millis())) {
             case OTA_GATE_ASK:
                 ask(b, conn, mtu);
@@ -480,12 +574,9 @@ void ota_tick(void) {
         if (allowed) {
             allowed = false;
             ota_gate_end(&gate, true, now);
-            // ESP-IDF won't write the other slot while this image is
-            // unconfirmed; someone allowing an update on it is here and the
-            // owner's link works.
-            if (pending_verify) confirm("an update was allowed on the board");
             Serial.println("OTA: allowed on the board");
-            const OtaErr err = start(asked, asked_conn, asked_mtu);
+            const OtaErr err = ota_power_ok(power_hal_battery_pct(), power_hal_is_vbus_in())
+                                 ? start(asked, asked_conn, asked_mtu) : OTA_ERR_POWER;
             if (err != OTA_ERR_NONE) {
                 portENTER_CRITICAL(&lock);
                 state = IDLE;
@@ -512,9 +603,9 @@ void ota_tick(void) {
         // No data and no END for this long: the app is gone.
         if (state == RECEIVING && !end && quiet >= STALL_MS) stop(OTA_ERR_TIMEOUT, "no data");
     }
-    if (end) {
+    if (end && !abort_req && !drop) {
         if (state == RECEIVING) {
-            finish(conn);
+            finish(ota_conn);
         } else if (state == IDLE) {
             reply_error(OTA_ERR_NOT_STARTED, conn);
         }

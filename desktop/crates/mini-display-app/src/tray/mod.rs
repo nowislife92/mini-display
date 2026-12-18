@@ -115,14 +115,10 @@ fn set_icon(t: &TrayIcon, key: IconKey) {
 /// The session and weekly meters' names. A Codex account's main meter (its
 /// 5-hour window, else its week) is "Codex", as the device labels it.
 fn provider(snap: &StatusSnapshot) -> mini_display_core::usage::Provider {
-    if snap.codex {
-        mini_display_core::usage::Provider::Codex
-    } else {
-        mini_display_core::usage::Provider::Claude
-    }
+    snap.provider
 }
 fn meter_labels(snap: &StatusSnapshot) -> (&'static str, &'static str) {
-    match (snap.codex, snap.no_session_limit) {
+    match (snap.provider == mini_display_core::usage::Provider::Codex, snap.no_session_limit) {
         (true, true) => ("Session", "Codex"),
         (true, false) => ("Codex", "Weekly"),
         (false, _) => ("Session", "Weekly"),
@@ -152,6 +148,7 @@ struct TrayApp {
     extra_items: Vec<(TrayIcon, std::cell::RefCell<mac_menu::MenuHeader>)>,
 
     shown_items: Vec<menubar::Item>,
+    shown_tooltip: Option<String>,
     last_written: Option<StatusSnapshot>,
     last_written_at: i64,
     menu_at: i64,
@@ -287,9 +284,11 @@ impl TrayApp {
     fn snapshot(&self, now: i64) -> StatusSnapshot {
         let status = self.daemon.as_ref().map(|d| d.status.borrow().clone()).unwrap_or_default();
         let mut snap = StatusSnapshot::from_status(&status, now);
+
         if let Some(previous) = &self.last_written {
             snap.retain_readings(previous, &self.settings);
         }
+        status.copilot.add_to(&mut snap, &self.settings, now, self.last_written.as_ref());
         snap.record_samples(self.last_written.as_ref());
         snap.windowed = !self.use_tray;
         let saved = ipc::load_firmware_record(&self.paths);
@@ -396,7 +395,10 @@ impl TrayApp {
                 }
             }
             if let Some(t) = &self.tray {
-                let _ = t.set_tooltip(Some(tooltip(&snap)));
+                let text = tooltip(&snap);
+                if self.shown_tooltip.as_ref() != Some(&text) && t.set_tooltip(Some(&text)).is_ok() {
+                    self.shown_tooltip = Some(text);
+                }
             }
         }
         let changed = self.last_written.as_ref().is_none_or(|w| !w.same_content(&snap));
@@ -445,15 +447,19 @@ impl TrayApp {
             set_icon(first, icon_key(snap));
             self.shown_icon = Some(icon_key(snap));
             mac_menu::dim_reading(first, false);
-            let _ = first.set_tooltip(Some("Mini Display"));
+            self.shown_tooltip = None;
         }
         for (i, (tray, item)) in
             std::iter::once(first).chain(self.extra_items.iter().map(|v| &v.0)).zip(entries.iter().rev()).enumerate()
         {
             let old = self.shown_items.iter().rev().nth(i);
-            if old != Some(item) {
-                mac_menu::provider(tray, item.codex, &item.title, &item.name, item.waiting);
+            if old.is_none_or(|p| !item.same_template(p)) {
+                mac_menu::provider(tray, item.provider, &item.title, &item.name, item.waiting);
+            }
+            if old.is_none_or(|p| p.stale != item.stale) {
                 mac_menu::dim_reading(tray, item.stale);
+            }
+            if i != 0 && old.is_none_or(|p| p.name != item.name) {
                 let _ = tray.set_tooltip(Some(&item.name));
             }
         }
@@ -584,6 +590,7 @@ fn run_locked(paths: Paths, _lock: Option<ipc::ProcessLock>) -> i32 {
         extra_items: Vec::new(),
 
         shown_items: Vec::new(),
+        shown_tooltip: None,
         last_written,
         last_written_at: 0,
         menu_at: 0,
@@ -592,7 +599,7 @@ fn run_locked(paths: Paths, _lock: Option<ipc::ProcessLock>) -> i32 {
         settings,
         settings_at: unix_now(),
     };
-    if app.settings.accounts().next().is_none() {
+    if !app.settings.copilot && app.settings.accounts().next().is_none() {
         app.open(Page::Accounts);
     } else if !use_tray {
         app.open(Page::Overview);
@@ -621,9 +628,9 @@ mod tests {
         let ultra = StatusSnapshot { session_pct: None, no_session_limit: true, ..snap.clone() };
         assert!(tooltip(&ultra).ends_with(" · Weekly 40%"));
         assert!(!tooltip(&ultra).contains("Session"));
-        let codex = StatusSnapshot { codex: true, ..ultra.clone() };
+        let codex = StatusSnapshot { provider: mini_display_core::usage::Provider::Codex, ..ultra.clone() };
         assert!(tooltip(&codex).ends_with(" · Codex 40%"));
-        let codex_5h = StatusSnapshot { codex: true, ..snap.clone() };
+        let codex_5h = StatusSnapshot { provider: mini_display_core::usage::Provider::Codex, ..snap.clone() };
         assert!(tooltip(&codex_5h).ends_with(" · Codex 5% · Weekly 40%"));
     }
 

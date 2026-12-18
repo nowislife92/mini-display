@@ -19,7 +19,7 @@ path = "src/main.rs"
 mini-display-core.workspace = true
 mini-display-ble.workspace = true
 mini-display-flash.workspace = true
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["net","process"] }
 log.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
@@ -95,3 +95,8 @@ gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "
 [build-dependencies]
 cc = "1"
 sha2.workspace = true
+
+# AppKit requires the process main thread, not a libtest worker.
+[[test]]
+name = "tray_panel"
+harness = false

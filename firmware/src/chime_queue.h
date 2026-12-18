@@ -2,7 +2,7 @@
 
 #include "ding.h"
 
-// One slot for the most recent choice. A boot chime or an automatic alert
+// One slot for the most recent choice. An automatic alert
 // cannot displace an explicit preview waiting for its samples.
 struct ChimeRequest {
     DingStyle style;
@@ -10,6 +10,11 @@ struct ChimeRequest {
     float scale;
     uint32_t at;
     bool preview;
+    int codec_override = -1;  // only for this serial audition
+
+    int codec() const {
+        return codec_override < 0 ? ding_level(volume).codec : codec_override;
+    }
 };
 
 class ChimeQueue {
@@ -51,9 +56,22 @@ public:
 
     bool waiting() const { return pending; }
 
+    // Called on the loop thread under the queue lock. The worker cannot
+    // start while unarmed. A different codec setting must wait until the
+    // previous clip, its DMA tail and the amp shutdown have finished.
+    int prepare_codec(bool allowed, bool playing, uint8_t saved, int applied) {
+        if (!allowed || (pending && !request.volume)) dispatch(false);
+        const int target = pending ? request.codec() : ding_level(saved).codec;
+        if (armed.volume || playing) {
+            if (pending && request.preview && target != applied) interrupted = true;
+            return -1;
+        }
+        return target == applied ? -1 : target;
+    }
+
     // The UI thread can revoke pending, ready and already-playing sounds.
     // A late task wake after a cancellation must not start a stale request.
-    bool dispatch(bool allowed) {
+    bool dispatch(bool allowed, int applied = -1) {
         if (!allowed || (pending && !request.volume)) {
             pending = false;
             armed.volume = 0;
@@ -62,6 +80,7 @@ public:
             return false;
         }
         if (!pending || !(finished & clip_bit(request.style))) return false;
+        if (applied >= 0 && request.codec() != applied) return false;
         armed = request;
         pending = false;
         interrupted = true;

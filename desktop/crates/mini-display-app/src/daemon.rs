@@ -48,13 +48,6 @@ const UPDATE_SETTLE_SECS: i64 = 20;
 /// or fail to parse. Longer than the 6 s supervision timeout plus a link
 /// check, so a board that crashes right after drops the link first (s).
 const UPDATE_ACK_SETTLE_SECS: i64 = 20;
-/// Or once a link to it has stayed up this long with nothing to write: with
-/// no payload the board keeps the image a minute after the owner's encrypted
-/// link comes up (`CONFIRM_AFTER_MS` in `ota.cpp`; the board starts the
-/// encryption as it connects), so this is that minute plus a margin for the
-/// encryption, the loop and this check's own second (s). Any shorter and a
-/// reset just after "done" could still take the board back.
-const UPDATE_LINK_SETTLE_SECS: i64 = 75;
 /// How long a finished or failed update stays in the status (s).
 const UPDATE_SHOWN_SECS: i64 = 600;
 /// While the device stays missing, say so in the log this often (s); the
@@ -79,7 +72,7 @@ pub enum Command {
     /// Re-read the config now (the window saved it), not at the next
     /// periodic re-read.
     ReloadSettings,
-    /// Send a firmware image to the connected board over Bluetooth.
+    /// Send an image on the requested wireless transport.
     UpdateFirmware(FirmwareRequest),
     /// Stop the update in progress.
     CancelFirmwareUpdate,
@@ -91,11 +84,16 @@ pub enum Command {
     Shutdown,
 }
 
-/// The embedded firmware selected by the window for installation over
-/// Bluetooth (`<state>/firmware-update.json`, see `ipc::firmware_request_file`).
+/// A versioned, explicit installation request. No caller-supplied paths.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FirmwareRequest {
+    /// Target the currently authenticated LAN owner session only.
+    #[serde(default)]
+    pub wifi_board: Option<String>,
+    /// Explicit CLI request for a staged application partition.
+    #[serde(default)]
+    pub developer: bool,
     /// The board it was built for.
     pub env: String,
     /// Its release version.
@@ -108,7 +106,7 @@ pub struct FirmwareRequest {
     pub id: u64,
 }
 
-/// A firmware update over Bluetooth, as far as it has got.
+/// A firmware update over Bluetooth or Wi-Fi, as far as it has got.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirmwareUpdate {
     /// Asking the board to start.
@@ -196,8 +194,10 @@ fn restart_check(
     let failed = |error: String| Some(FirmwareUpdate::Failed { version: version.to_owned(), error, at: now });
     match info {
         Some(i) if same_version(&i.ver, version) => {
-            let settled = acked_at.is_some_and(|a| now - a >= UPDATE_ACK_SETTLE_SECS)
-                || linked_at.is_some_and(|l| now - l >= UPDATE_LINK_SETTLE_SECS);
+            if now - since > UPDATE_RECONNECT_SECS && acked_at.is_none() {
+                return failed("The updated board did not accept usage.".into());
+            }
+            let settled = acked_at.is_some_and(|a| now - a >= UPDATE_ACK_SETTLE_SECS);
             settled.then(|| FirmwareUpdate::Done { version: version.to_owned(), at: now, reinstall })
         }
         Some(i) if now - since >= UPDATE_SETTLE_SECS => {
@@ -225,6 +225,34 @@ struct UpdateRun {
     version: String,
     /// The board already runs `version`.
     reinstall: bool,
+}
+
+fn start_wifi(
+    paths: &Paths,
+    lan: &mini_display_ble::wifi::Lan,
+    req: &FirmwareRequest,
+) -> Result<(UpdateRun, crate::wifi_update::Trial), String> {
+    let image = crate::wifi_update::resolve(paths, req, lan)?;
+    let previous = lan.flash().ok_or("This board needs a USB update first.")?.running;
+    let guard = crate::wifi_update::Trial::begin(&paths.state_dir, previous)?;
+    let progress = Arc::new(Mutex::new(UpdateProgress::Starting));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let rx = match lan.upload(image, req.env.clone(), progress.clone(), cancel.clone()) {
+        Ok(rx) => rx,
+        Err(e) => {
+            guard.finish();
+            return Err(e.to_string());
+        }
+    };
+    let task = tokio::spawn(async move { rx.await.unwrap_or(Err(UpdateError::Wifi)) });
+    let run = UpdateRun {
+        task,
+        progress,
+        cancel,
+        version: req.version.clone(),
+        reinstall: lan.version().as_ref() == Some(&req.version),
+    };
+    Ok((run, guard))
 }
 
 /// Check a request against the link and start sending it.
@@ -311,6 +339,10 @@ pub struct Connections {
     pub weather: Option<(i16, u8)>,
     /// Board-reported fetch time, zero while waiting, negative on failure.
     pub weather_at: Option<i64>,
+    /// At least one awake monitor reported its brightness.
+    pub monitor_brightness: bool,
+    /// Presentation only. A brief fallback does not change the status caption.
+    pub wifi_handover: bool,
     /// Board reports external power.
     pub vbus: bool,
     /// Cable replied to a board-specific request.
@@ -334,6 +366,8 @@ pub struct Connections {
     pub usb_ver: Option<String>,
     /// Firmware version from an authenticated Wi-Fi heartbeat.
     pub wifi_ver: Option<String>,
+    /// Live encrypted update capabilities.
+    pub flash: Option<mini_display_ble::wifi::Flash>,
 }
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 enum Route {
@@ -354,40 +388,87 @@ fn preferred(usb: bool, wifi: bool, bt: bool) -> Route {
     }
 }
 
-/// The first confirmed path can carry data immediately. Once a fallback
-/// carries usage, let a returning Wi-Fi session settle before promoting it.
+/// Only an authenticated session can carry data. On boot or restart let
+/// Wi-Fi rejoin before sending the initial snapshot on a backup transport.
 #[derive(Default)]
 struct LinkChoice {
-    wifi_since: Option<i64>,
+    first_backup: Option<Duration>,
+    wifi_since: Option<Duration>,
+    last_wifi: Option<Duration>,
 }
+const WIFI_GRACE: Duration = Duration::from_secs(5);
+
 impl LinkChoice {
-    fn choose(&mut self, now: i64, active: Route, usb: bool, wifi: bool, bt: bool) -> Route {
-        if !wifi {
-            self.wifi_since = None;
+    fn choose(&mut self, now: Duration, active: Route, configured: bool, usb: bool, wifi: bool, bt: bool) -> Route {
+        if !configured {
+            *self = Self::default();
+            return preferred(usb, wifi, bt);
         }
-        let stable = wifi
-            && (now - *self.wifi_since.get_or_insert(now) >= 2
+        if wifi {
+            self.last_wifi = Some(now);
+            self.first_backup = None;
+            let since = *self.wifi_since.get_or_insert(now);
+            let stable = now.saturating_sub(since) >= Duration::from_secs(2)
                 || matches!(active, Route::Wifi | Route::Offline)
-                || !usb && !bt);
-        preferred(usb, stable, bt)
+                || !usb && !bt;
+            return preferred(usb, stable, bt);
+        }
+        self.wifi_since = None;
+        if !usb && !bt {
+            self.first_backup = None;
+            return Route::Offline;
+        }
+        // A confirmed loss with an available backup can switch immediately.
+        if active == Route::Offline && now.saturating_sub(*self.first_backup.get_or_insert(now)) < WIFI_GRACE {
+            return Route::Offline;
+        }
+        preferred(usb, false, bt)
+    }
+
+    fn handover(&self, now: Duration) -> bool {
+        self.first_backup.is_some_and(|at| now.saturating_sub(at) < WIFI_GRACE)
+            || self.last_wifi.is_some_and(|at| now.saturating_sub(at) < WIFI_GRACE)
     }
 }
+
+#[test]
+fn configured_wifi_gets_five_seconds_before_backup_on_each_restart() {
+    let ms = Duration::from_millis;
+    for (usb, bt, fallback) in [(true, true, Route::Usb), (false, true, Route::Bluetooth)] {
+        let mut c = LinkChoice::default();
+        assert_eq!(c.choose(ms(0), Route::Offline, false, usb, false, bt), fallback);
+        for boot in [0, 10_000] {
+            assert_eq!(c.choose(ms(boot), Route::Offline, true, usb, false, bt), Route::Offline);
+            assert!(c.handover(ms(boot + 4999)));
+            assert_eq!(c.choose(ms(boot + 4999), Route::Offline, true, usb, false, bt), Route::Offline);
+            assert_eq!(c.choose(ms(boot + 5000), Route::Offline, true, usb, false, bt), fallback);
+            assert!(!c.handover(ms(boot + 5000)));
+            assert_eq!(c.choose(ms(boot + 6000), fallback, true, false, false, false), Route::Offline);
+        }
+    }
+}
+
 #[test]
 fn wifi_leads_and_flapping_sessions_do_not_displace_the_cable() {
-    let mut choice = LinkChoice::default();
-    assert_eq!(choice.choose(0, Route::Offline, true, true, true), Route::Wifi);
-    assert_eq!(choice.choose(1, Route::Wifi, true, false, true), Route::Usb);
-    assert_eq!(choice.choose(2, Route::Usb, true, true, true), Route::Usb);
-    assert_eq!(choice.choose(3, Route::Usb, true, false, true), Route::Usb);
-    assert_eq!(choice.choose(4, Route::Usb, true, true, true), Route::Usb);
-    assert_eq!(choice.choose(6, Route::Usb, true, true, true), Route::Wifi);
-    assert_eq!(choice.choose(7, Route::Wifi, false, false, true), Route::Bluetooth);
-    assert_eq!(choice.choose(8, Route::Bluetooth, false, true, false), Route::Wifi);
+    let mut c = LinkChoice::default();
+    let s = Duration::from_secs;
+    assert_eq!(c.choose(s(0), Route::Offline, true, true, false, true), Route::Offline);
+    assert_eq!(c.choose(s(4), Route::Offline, true, true, true, true), Route::Wifi);
+    assert_eq!(c.choose(s(5), Route::Wifi, true, true, false, true), Route::Usb);
+    assert!(c.handover(s(6)));
+    assert_eq!(c.choose(s(6), Route::Usb, true, true, true, true), Route::Usb);
+    assert_eq!(c.choose(s(7), Route::Usb, true, true, false, true), Route::Usb);
+    assert_eq!(c.choose(s(8), Route::Usb, true, true, true, true), Route::Usb);
+    assert_eq!(c.choose(s(10), Route::Usb, true, true, true, true), Route::Wifi);
+    assert_eq!(c.choose(s(11), Route::Wifi, true, false, false, true), Route::Bluetooth);
+    assert_eq!(c.choose(s(12), Route::Bluetooth, true, false, true, false), Route::Wifi);
 }
 
 /// Everything the tray needs, updated every tick.
 #[derive(Debug, Clone, Default)]
 pub struct Status {
+    /// Mac-only quota. Kept outside the board engine.
+    pub(crate) copilot: crate::copilot::Snapshot,
     /// Current data transport, independent of the Bluetooth update link.
     pub using_lan: bool,
     /// Independent liveness of the other links.
@@ -409,7 +490,7 @@ pub struct Status {
     /// What the connected board's INFO characteristic says (firmware
     /// before Bluetooth updates has none).
     pub device: Option<DeviceInfo>,
-    /// A firmware update over Bluetooth, running or just finished.
+    /// A firmware update over Bluetooth or Wi-Fi, running or just finished.
     pub firmware_update: Option<FirmwareUpdate>,
     /// The [`FirmwareRequest::id`] it belongs to.
     pub firmware_update_id: u64,
@@ -452,14 +533,15 @@ pub fn spawn(paths: Paths) -> DaemonHandle {
 /// Re-read the config into the engine, finding `claude` again when its path
 /// changed (or it wasn't found). An unreadable file keeps the settings in
 /// use.
-fn reload_settings(paths: &Paths, engine: &mut Engine, claude: &mut Option<PathBuf>) {
-    let Ok(s) = Settings::load(paths) else { return };
+fn reload_settings(paths: &Paths, engine: &mut Engine, claude: &mut Option<PathBuf>) -> bool {
+    let Ok(s) = Settings::load(paths) else { return false };
     if s.claude_path != engine.settings().claude_path || claude.is_none() {
         *claude = usage::find_claude(s.claude_path.as_deref(), &paths.home);
     }
     engine.update_settings(s);
     engine.set_claude_found(claude.is_some());
     note_missing_folders(paths, engine);
+    true
 }
 
 /// Tell the engine which listed folders don't exist, so it plans the idle
@@ -601,6 +683,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     let mut notifications =
         crate::notifications::Delivery::load(paths.state_dir.join("quota-receipts.json"), &mut engine);
     let mut brightness_at = 0;
+    let mut monitor_brightness = false;
     let mut scan_keys = Vec::new();
     let mut next_scan = unix_now() + 5;
     let mut scan_job: Option<JoinHandle<mini_display_core::cost::Histories>> = None;
@@ -649,14 +732,16 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     let mut ble_answered = 0;
     let mut ping_due = 0;
     let mut first_write = true;
+    let mut acknowledged_sounds = None;
     let started = std::time::Instant::now();
-    log::info!("0 ms: USB, Wi-Fi and Bluetooth race started");
+    log::info!("0 ms: starting board links, preferring configured Wi-Fi");
     let mut link: Option<DeviceLink> = None;
     let mut device_events: Option<DeviceEvents> = None;
     let mut connecting: Option<JoinHandle<ConnectResult>> = None;
     let mut polling: Option<JoinHandle<PollResults>> = None;
     // Codex accounts poll on their own task, so a slow endpoint never holds
     // up a Claude account. The credits cache travels with it.
+    let mut copilot = crate::copilot::Poller::default();
     let mut codex_polling: Option<JoinHandle<CodexResults>> = None;
     let mut credits = Some(CreditCaches::default());
     let mut link_state = LinkState::Starting;
@@ -675,6 +760,12 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     let mut update: Option<UpdateRun> = None;
     let mut firmware_update: Option<FirmwareUpdate> = None;
     let mut firmware_update_id = 0;
+    let mut trial = None;
+    if let Some((guard, job, id)) = crate::wifi_update::Trial::resume(&paths, lan.saved_id(), unix_now()) {
+        trial = Some(guard);
+        firmware_update = Some(job);
+        firmware_update_id = id;
+    }
     // When the current link came up, and the board's first ack over it.
     let mut linked_at: Option<i64> = None;
     let mut acked_at: Option<i64> = None;
@@ -717,7 +808,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         _ => false,
                     }
                 } else { false };
-                log::info!("preview: {active:?}, allowed={allowed}, dispatch={queued} ms, receipt={} ms, sent={sent}",req.age());
+                log::info!("preview: {active:?}, sound={}, allowed={allowed}, dispatch={queued} ms, receipt={} ms, sent={sent}",req.pick, req.age());
                 continue;
             }
             _ = ticker.tick() => {}
@@ -742,6 +833,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     ble_answered = 0;
                     ping_due = 0;
                     active = Route::Offline;
+                    choice = LinkChoice::default();
                     log::info!("{} ms: wake, retrying all links", started.elapsed().as_millis());
                 }
                 reconnect.retry_in(now, 0);
@@ -752,7 +844,15 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         // ---- commands ----
         loop {
             match commands.try_recv() {
-                Ok(Command::RefreshNow) => engine.request_refresh(now),
+                Ok(Command::RefreshNow) => {
+                    engine.request_refresh(now);
+                    copilot.refresh()
+                }
+                Ok(Command::FactoryReset(_) | Command::Forget | Command::Reconnect | Command::RetryWifi)
+                    if trial.is_some() =>
+                {
+                    continue
+                }
                 Ok(Command::FactoryReset(id)) if crate::ipc::valid_board_id(&id) => {
                     request_reset = Some(id);
                 }
@@ -805,14 +905,27 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     reload_settings(&paths, &mut engine, &mut claude);
                 }
                 Ok(Command::UpdateFirmware(req)) => {
-                    // A new request may replace one waiting on the restart
-                    // (the user retried), not one still sending.
-                    if update.is_some() {
-                        log::warn!("firmware update: one is already sending; ignoring {}", req.version);
+                    if firmware_update.as_ref().is_some_and(FirmwareUpdate::running) || update.is_some() {
+                        log::warn!("firmware update already in progress");
                         continue;
                     }
                     firmware_update_id = req.id;
-                    firmware_update = Some(match start_update(link.as_ref(), &req) {
+                    let started = if req.wifi_board.is_some() {
+                        cable.suspend().await;
+                        if active != Route::Wifi || request_reset.is_some() || lan.scanning(now) {
+                            Err("Wait for the board to reconnect over Wi-Fi, then try again.".to_owned())
+                        } else {
+                            start_wifi(&paths, &lan, &req).map(|(run, guard)| {
+                                trial = Some(guard);
+                                run
+                            })
+                        }
+                    } else if req.developer {
+                        Err("Local builds need Wi-Fi.".to_owned())
+                    } else {
+                        start_update(link.as_ref(), &req)
+                    };
+                    firmware_update = Some(match started {
                         Ok(run) => {
                             let version = run.version.clone();
                             update = Some(run);
@@ -892,7 +1005,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         // ---- slow clock ----
         let mut waiting_for_pair = pairing_file.exists();
         {
-            let paused = update.is_some() || waiting_for_pair;
+            let paused = update.is_some() || trial.is_some() || waiting_for_pair;
             let mut received = Vec::new();
             let expected = lan
                 .saved_id()
@@ -914,6 +1027,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 // The port survived the restart. The board's volatile UI
                 // state and prior wireless receipts did not.
                 active = Route::Offline;
+                choice = LinkChoice::default();
                 lan.restart();
                 reconnect.retry_in(now, 0);
                 ble_answered = 0;
@@ -926,7 +1040,10 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 && now - ble_answered < 20
                 && device.as_ref().is_some_and(|d| !d.id.is_empty() && expected.as_ref() == Some(&d.id));
             let verify_backup = !paused && active == Route::Wifi && !cable.live() && paired_ble;
-            received.extend(lan.tick(now, paused, cable.live() || paired_ble));
+            // A probing cable is not a working fallback. Do not put the
+            // first failed dial into a minute-long cooldown while booting.
+            let standby = matches!(active, Route::Usb | Route::Bluetooth) && (cable.live() || paired_ble);
+            received.extend(lan.tick(now, paused && trial.is_none(), standby && trial.is_none()));
             if verify_backup && lan.network().is_none() {
                 // A board reboot also invalidates its previous BLE receipt.
                 // Require a fresh INFO before the old peripheral can absorb
@@ -1017,17 +1134,18 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         log::info!("night clock {} on the board", if on { "on" } else { "off" });
                         engine.board_night(on);
                     }
-                    DeviceEvent::Brightness { night, level } if engine.v2().enabled => {
-                        log::info!("{} brightness {level} on the board", if night { "night" } else { "day" });
-                        let saved = crate::ui::settings::write_settings(&paths, move |s, _| {
-                            if night {
-                                s.brightness_night = level;
-                            } else {
-                                s.brightness_day = level;
+                    DeviceEvent::Brightness { day, night, revision } if engine.v2().enabled => {
+                        if !engine.v2().new_brightness(revision) {
+                            engine.brightness_saved(revision);
+                            continue;
+                        }
+                        match crate::ui::settings::save_board_brightness(&paths, day, night) {
+                            Ok(()) => {
+                                // A newer Mac edit may have landed since the save.
+                                if reload_settings(&paths, &mut engine, &mut claude) {
+                                    engine.brightness_saved(revision);
+                                }
                             }
-                        });
-                        match saved {
-                            Ok(()) => reload_settings(&paths, &mut engine, &mut claude),
                             Err(e) => log::warn!("couldn't save the board's brightness: {e}"),
                         }
                     }
@@ -1235,6 +1353,9 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         }
 
         // ---- firmware update ----
+        if let Some(guard) = trial.as_mut() {
+            guard.refresh();
+        }
         if let Some(u) = &update {
             if u.task.is_finished() {
                 let u = update.take().expect("checked");
@@ -1245,6 +1366,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     // for it to come back and say which version it runs.
                     Ok(()) | Err(UpdateError::LostAfterEnd) => {
                         log::info!("firmware update: {version} sent; the board restarts into it");
+                        if let Some(guard) = &trial {
+                            guard.restarting(firmware_update_id, now, reinstall);
+                            lan.restart();
+                            active = Route::Offline;
+                        }
                         if let Some(l) = link.take() {
                             l.close().await;
                         }
@@ -1255,6 +1381,10 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         FirmwareUpdate::Restarting { version, since: now, reinstall }
                     }
                     Err(e) => {
+                        if let Some(guard) = trial.take() {
+                            guard.finish();
+                            lan.restart();
+                        }
                         log::warn!("firmware update: {e}");
                         FirmwareUpdate::Failed { version, error: e.to_string(), at: now }
                     }
@@ -1276,9 +1406,15 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         }
         match &firmware_update {
             Some(FirmwareUpdate::Restarting { version, since, reinstall }) => {
-                if let Some(next) =
+                let next = if let Some(guard) = trial.as_mut() {
+                    guard.check(lan.flash(), lan.version().as_deref(), firmware_update.as_ref().unwrap(), now)
+                } else {
                     restart_check(version, *reinstall, *since, now, device.as_ref(), linked_at, acked_at)
-                {
+                };
+                if let Some(next) = next {
+                    if let Some(guard) = trial.take() {
+                        guard.finish();
+                    }
                     log::info!("firmware update: {next:?}");
                     firmware_update = Some(next);
                 }
@@ -1300,7 +1436,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             }
         }
         let accounts = engine.status(now).accounts;
-        let keys: Vec<_> = accounts.iter().map(|r| (r.folder.clone(), r.codex, r.resets_at)).collect();
+        let keys: Vec<_> = accounts.iter().map(|r| (r.folder.clone(), r.provider, r.resets_at)).collect();
         if (now >= next_scan || keys != scan_keys) && scan_job.is_none() {
             scan_keys = keys;
             next_scan = now + 900;
@@ -1310,11 +1446,14 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 mini_display_core::cost::scan_accounts(accounts, &cache, &history)
             }));
         }
-        if now >= brightness_at && engine.settings().brightness_mode == 0 {
+        if now >= brightness_at {
             brightness_at = now + 10;
-            engine.set_mac_brightness(crate::display_light::step());
+            let step = crate::display_light::step();
+            monitor_brightness = step.is_some();
+            engine.set_mac_brightness(step);
         }
         v2.tick(&mut engine, now, utc_offset).await;
+        copilot.tick(&mut engine, &mut notifications, now).await;
         notifications.tick(&mut engine, now).await;
 
         // ---- write ----
@@ -1346,6 +1485,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         let setup_usb = usb_id.is_some();
         let can_provision = (setup_usb || bluetooth && device.as_ref().is_some_and(|d| d.wifi == 1))
             && update.is_none()
+            && trial.is_none()
             && request_reset.is_none();
         let provision = lan.setup_frame(now, can_provision, usb_id);
         let network = lan.network().map(str::to_owned);
@@ -1353,7 +1493,21 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         // an already working cable or Bluetooth connection.
         let promote = network.is_some()
             && (lan.settled() || matches!(active, Route::Wifi | Route::Offline) || !cable.live() && !bluetooth);
-        let next = choice.choose(now, active, cable.live(), promote, bluetooth);
+        let next = if trial.is_some() {
+            if network.is_some() {
+                Route::Wifi
+            } else {
+                Route::Offline
+            }
+        } else if matches!(firmware_update, Some(FirmwareUpdate::Restarting { .. })) {
+            if bluetooth {
+                Route::Bluetooth
+            } else {
+                Route::Offline
+            }
+        } else {
+            choice.choose(started.elapsed(), active, lan.saved_id().is_some(), cable.live(), promote, bluetooth)
+        };
         if active != next {
             log::info!("{} ms: active link {next:?}", started.elapsed().as_millis());
             if next == Route::Offline && matches!(active, Route::Usb | Route::Wifi) && link.is_none() {
@@ -1458,6 +1612,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     cable.write(&bytes).await.then_some(()).ok_or_else(|| "USB board did not answer".to_owned())
                 } else if using_lan {
                     if lan.write(&bytes).await {
+                        if matches!(&o, Outgoing::Usage(_)) {
+                            if let Some(guard) = &mut trial {
+                                guard.ack = true;
+                            }
+                        }
                         Ok(())
                     } else {
                         Err("Wi-Fi unavailable".to_string())
@@ -1475,6 +1634,15 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 };
                 match result {
                     Ok(()) => {
+                        // A successful Wi-Fi or USB settings write has a board receipt.
+                        // Never log the whole frame. It can include the weather location.
+                        if alternative && matches!(&o, Outgoing::Mini(_, None)) {
+                            let picks = engine.settings().board_sounds();
+                            if acknowledged_sounds != Some(picks) {
+                                log::info!("{active:?} board acknowledged sounds {:?} and {:?}", picks.0, picks.1);
+                                acknowledged_sounds = Some(picks);
+                            }
+                        }
                         if first_write {
                             log::info!(
                                 "{} ms: first {active:?} payload acknowledged ({label})",
@@ -1529,6 +1697,8 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         let _ = status.send(Status {
             using_lan: on_wifi,
             connections: Connections {
+                monitor_brightness,
+                wifi_handover: !on_wifi && (cable.live() || bluetooth) && choice.handover(started.elapsed()),
                 weather_at: power_sample.filter(|s| now.abs_diff(s.0) < 75).and(weather_at),
                 weather: power_sample.filter(|s| now.abs_diff(s.0) < 75).and(weather_sample),
                 battery: power_sample.filter(|s| now.abs_diff(s.0) < 75).and_then(|s| s.1),
@@ -1543,6 +1713,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 ble_pending: !ble_needs_permission && connecting.is_some(),
                 usb_ver: cable.version(),
                 wifi_ver: lan.version(),
+                flash: lan.flash().cloned(),
             },
             board_id,
             bluetooth,
@@ -1557,6 +1728,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 link_state.clone()
             },
             engine: engine.status(now),
+            copilot: copilot.snapshot(),
             last_write_at,
             claude: claude.clone(),
             device: device.clone(),
@@ -1569,11 +1741,13 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
 fn usb_factory(root: &std::path::Path, port: &str, id: &str) -> Option<String> {
     use mini_display_flash::device;
     let _guard = crate::usb_install::lease(root).ok()?;
+    crate::usb_install::verify_port(port, id).ok()?;
     device::check_free(port).ok()?;
     let info = device::query_json(port, "info", "id", Duration::from_millis(600)).ok()??;
     if info["id"] != id || info["env"] != "waveshare_amoled_216" || !info["ver"].as_str()?.starts_with("mini-") {
         return None;
     }
+    crate::usb_install::verify_port(port, id).ok()?;
     let result =
         device::query_json(port, &format!("factory-reset-id {id}"), "factory", Duration::from_secs(4)).ok()??;
     (result["factory"] == "done" && result["id"] == id).then(|| "done".into())
@@ -1803,19 +1977,15 @@ mod tests {
         let new = info("1.10.0");
         let old = info("v1.9.0");
         // The new version, with or without the v: done once the board acked a
-        // payload and the link held (or the link held a while on its own).
+        // payload and the link held.
         assert_eq!(check(Some(&new), 105, Some(104), None), None, "just connected");
         assert_eq!(check(Some(&new), 120, Some(104), Some(106)), None, "acked, not settled yet");
         assert_eq!(
             check(Some(&new), 126, Some(110), Some(106)),
             Some(FirmwareUpdate::Done { version: "v1.10.0".into(), at: 126, reinstall: false })
         );
-        // With no ack (nothing written, or a write the board dropped or
-        // couldn't parse), not before the board keeps the image on its own, a
-        // minute after the link (until then a reset would still go back).
-        assert_eq!(check(Some(&new), 134, Some(104), None), None, "30 s of link alone");
-        assert_eq!(check(Some(&new), 164, Some(104), None), None, "the board's own minute");
-        assert!(matches!(check(Some(&new), 179, Some(104), None), Some(FirmwareUpdate::Done { .. })));
+        assert_eq!(check(Some(&new), 179, Some(104), None), None);
+        assert!(matches!(check(Some(&new), 221, Some(104), None), Some(FirmwareUpdate::Failed { .. })));
         // The old version right after DONE may be the old firmware before its
         // restart; later, it went back.
         assert_eq!(check(Some(&old), 105, Some(104), Some(104)), None);
@@ -1843,26 +2013,6 @@ mod tests {
         );
     }
 
-    // "Done" on the link alone must come after the board's own keep with no
-    // payload, with room for the encryption and the checks' granularity.
-    #[test]
-    fn the_link_alone_waits_past_the_boards_own_minute() {
-        let ota = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../firmware/src/ota.cpp");
-        let Ok(src) = std::fs::read_to_string(&ota) else {
-            eprintln!("firmware source not found at {}; skipping", ota.display());
-            return;
-        };
-        let confirm_ms: i64 = src
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("static const uint32_t CONFIRM_AFTER_MS = "))
-            .and_then(|v| v.trim_end_matches(';').trim().parse().ok())
-            .expect("CONFIRM_AFTER_MS in ota.cpp");
-        assert!(
-            UPDATE_LINK_SETTLE_SECS * 1000 >= confirm_ms + 10_000,
-            "UPDATE_LINK_SETTLE_SECS ({UPDATE_LINK_SETTLE_SECS} s) must outlast CONFIRM_AFTER_MS ({confirm_ms} ms) by 10 s"
-        );
-    }
-
     #[test]
     fn only_a_finished_update_lets_another_start() {
         let v = || "v1".to_string();
@@ -1876,6 +2026,8 @@ mod tests {
     #[test]
     fn a_request_needs_a_board_that_takes_updates() {
         let req = FirmwareRequest {
+            wifi_board: None,
+            developer: false,
             env: "waveshare_amoled_216".into(),
             version: "v1.10.0".into(),
             sha256: String::new(),

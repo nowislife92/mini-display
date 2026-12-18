@@ -1,6 +1,6 @@
 //! Mini Display appearance tokens for the GPUI window and tray.
 
-use gpui::{rgb, Rgba, WindowAppearance};
+use gpui::{px, rgb, Pixels, Rgba, Window, WindowAppearance};
 use mini_display_core::{config::ColorToken, themes};
 
 /// Display face.
@@ -19,7 +19,12 @@ pub const R_M: f32 = 12.0;
 /// Pill radius.
 pub const R_PILL: f32 = 999.0;
 
-/// Resolved colour tokens.
+/// At least one backing pixel, including on non-Retina displays.
+fn hairline(scale: f32) -> Pixels {
+    px((1. / scale.max(1.)).max(0.5))
+}
+
+/// Resolved colour and stroke tokens.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     /// Sidebar, title bar and inset wells (logs, diffs).
@@ -42,6 +47,7 @@ pub struct Theme {
     pub fill: Rgba,
     /// Hairlines.
     pub line: Rgba,
+    pub(crate) hairline: Pixels,
     /// The board’s primary ink for usage values and pace ticks.
     pub meter_ink: Rgba,
     /// Higher-contrast spent bar on Mac surfaces. The AMOLED uses a darker track.
@@ -152,6 +158,7 @@ impl Theme {
             panel: rgb(0x212125),
             hover: rgb(0x28282b),
             selected: rgb(0x2b2b2f),
+            hairline: hairline(1.),
             line: rgb(0x2c2c31),
             line2: rgb(0x3a3a3f),
             brand: rgb(palette.get(ColorToken::Accent)),
@@ -184,6 +191,7 @@ impl Theme {
             panel: rgb(0xffffff),
             hover: rgb(0xf6f6f7),
             selected: rgb(0xececef),
+            hairline: hairline(1.),
             line: rgb(0xe6e6ea),
             line2: rgb(0xd9d9de),
             brand: rgb(palette.get(ColorToken::Accent)),
@@ -201,6 +209,11 @@ impl Theme {
             focus: rgb(0x141416),
             dark: false,
         }
+    }
+
+    /// The backing scale can change independently of the appearance.
+    pub(crate) fn for_window(window: &Window) -> Self {
+        Self { hairline: hairline(window.scale_factor()), ..Self::for_appearance(window.appearance()) }
     }
 
     /// Follow the window's appearance.
@@ -246,6 +259,13 @@ pub(crate) fn select(choice: u8) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hairlines_follow_the_backing_scale() {
+        assert_eq!(super::hairline(1.), gpui::px(1.));
+        assert_eq!(super::hairline(2.), gpui::px(0.5));
+        assert!(super::hairline(1.5) * 1.5 >= gpui::px(1.));
+    }
+
     use super::*;
     use crate::ipc::AccountRowSnap;
 

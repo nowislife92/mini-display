@@ -519,7 +519,7 @@ Each picker lists all eight sounds plus **None**. The Mac chime uses the same pi
 | --- | --- | --- | --- |
 | 1 | Strike | C#5, 554.5 Hz | Today's ding, unchanged: 0.7 ms attack, a 9 ms fast decay into a 0.24 s ring, partials 3/2/5, a noise click |
 | 2 | Rise | E5 659.3, then B5 987.8, 130 ms apart | 8 ms attack, 0.22 s ring, 2nd partial 0.05 |
-| 3 | Fall | B5, then E5, 130 ms apart | The same as Rise |
+| 3 | Fall | G5 784, E5 659.3, C5 523.25, 180 ms apart (changed 2026-12-17: the old B5 to E5 sounded the same as Rise on the board) | 8 ms attack, 2nd partial 0.05. Rings 0.07, 0.07, 0.26 s; levels 0.78, 0.78, 0.82 |
 | 4 | Pluck | G5 784 | 2 ms attack, 12 ms fast and 0.09 s slow decay, partials 2 (0.25) and 3 (0.08) |
 | 5 | Glass | A6 1760 | 3 ms attack, 0.55 s ring, inharmonic partials ×2.76 (0.18) and ×5.4 (0.05) |
 | 6 | Double tap | C6 1046.5 twice, 140 ms apart | 2 ms attack, 0.05 s decay |
@@ -1007,7 +1007,7 @@ The Mac app keeps only what §8 and §11–§21 draw and use; everything else go
 | Desk & Orca | Desk status (now, Tell my PM chat, service address), Orca (show waiting chats, project icons) | Settings → Orca and the Desk bits scattered across Usage and the panel |
 | General | Window appearance, Open at login, **new** global shortcut to open the menu panel (default ⌥⌘M), About, Activity log, **new** Reset Mac settings…, Quit | "Sounds on this Mac" leaves; board software lives only on Board |
 
-**Sound defaults** keep §12: chat → Strike, back → Rise, running out → Fall. New events: limit reached → Fall, question → Double tap, weather → None.
+**Sound defaults** keep §12: chat → Strike, back → Rise, running out → Fall. New events: limit reached → Knock (each alert has its own sound), question → Double tap, weather → None.
 
 **Config keys don't change names.** Only where each one appears changes, and the owner's existing values carry over untouched (§ persistence rule: `menu_used`/`percent_used` stay on).
 

@@ -1,5 +1,5 @@
 use super::*;
-use mini::{line, panel};
+use mini::{group, line};
 use mini_display_core::weather::{self, Place};
 #[derive(Default)]
 pub(super) struct State {
@@ -61,10 +61,10 @@ impl SettingsView {
         .detach();
         cx.notify()
     }
-    pub(super) fn weather_group(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn weather_group(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.settings;
         let w = &self.location;
-        let mut rows = panel(t).child(line(
+        let mut rows = group(t).child(line(
             t,
             "Show weather",
             "The board checks Open-Meteo over Wi-Fi every 15 minutes.",

@@ -170,7 +170,8 @@ pub fn error_message(code: u8) -> &'static str {
         10 => "The board ran out of memory for the update.",
         11 => "The board stopped waiting for data.",
         12 => "The update wasn't allowed on the board in time. Tap its screen (or press a button twice) when it asks.",
-        13 => "The board is busy with another update request, or refused one moments ago. Try again in half a minute.",
+        13 => "The board is busy. Try again in a moment.",
+        14 => "Plug in the board or charge it to at least 30% before updating.",
         _ => "The board stopped the update.",
     }
 }

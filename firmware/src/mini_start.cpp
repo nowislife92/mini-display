@@ -94,9 +94,11 @@ static void draw(lv_event_t* e) {
          "Connecting over Bluetooth..." : "Connecting to your Mac",480);
     if (pair) word(g,0,362,FONT(18),ink,"Open Mini Display on your Mac",480);
     char link[64];
-    snprintf(link,sizeof(link),"Over Wi-Fi  /  %.26s",wifi_network());
+    const int route = displayed_link();
+    if (wifi_online()) snprintf(link,sizeof(link),"Over Wi-Fi  /  %.26s",wifi_network());
+    else snprintf(link, sizeof(link), "Connecting over Wi-Fi...");
     word(g,0,426,FONT(16),ink,
-         pair ? "Board name: Mini Display" : active_link()==3 ? "Over USB cable" : active_link()==2 ? link : live_link ? "Over Bluetooth" : "Waiting for a connection",480);
+         pair ? "Board name: Mini Display" : route==3 ? "Over USB cable" : route==2 ? link : live_link ? "Over Bluetooth" : "Waiting for a connection",480);
 }
 
 void mini_start_repaint() {
@@ -131,7 +133,7 @@ void mini_start_tick(uint32_t now, bool linked, bool data, bool overlay) {
     const uint32_t age = now - start_ms;
     if (age >= 1700) booting = false;
     static int last_wifi = 0;
-    const int wireless = active_link();
+    const int wireless = displayed_link() + (wifi_online() ? 4 : 0);
     // A handoff needn't change the screen at all. The normal breathing
     // animation only invalidates the dot, leaving the old footer behind.
     if (wireless != last_wifi || live_link != linked) {

@@ -501,7 +501,7 @@ pub fn scan_accounts(accounts: Vec<crate::engine::AccountRow>, cache: &Path, his
     let mut reports = BTreeMap::new();
     let now = Local::now();
     for a in &accounts {
-        index.insert(a.folder.clone(), root(&a.folder, a.codex));
+        index.insert(a.folder.clone(), root(&a.folder, a.provider == crate::usage::Provider::Codex));
     }
     // Provider totals use the next known weekly reset for that provider.
     // The anchor is independent of display order and applies to each root
@@ -509,7 +509,7 @@ pub fn scan_accounts(accounts: Vec<crate::engine::AccountRow>, cache: &Path, his
     let anchors = [false, true].map(|codex| {
         accounts
             .iter()
-            .filter(|a| a.codex == codex)
+            .filter(|a| (a.provider == crate::usage::Provider::Codex) == codex)
             .filter_map(|a| a.resets_at)
             .filter(|end| *end > now.timestamp())
             .min()
@@ -519,7 +519,14 @@ pub fn scan_accounts(accounts: Vec<crate::engine::AccountRow>, cache: &Path, his
         if reports.contains_key(key) {
             continue;
         }
-        match scan_inner(&a.folder, a.codex, cache, now, anchors[a.codex as usize], Some(history)) {
+        match scan_inner(
+            &a.folder,
+            a.provider == crate::usage::Provider::Codex,
+            cache,
+            now,
+            anchors[(a.provider == crate::usage::Provider::Codex) as usize],
+            Some(history),
+        ) {
             Ok(Some(report)) => {
                 reports.insert(key.clone(), report);
             }

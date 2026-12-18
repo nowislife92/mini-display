@@ -1,14 +1,19 @@
 //! One anchored status panel for each account, with a shared body and footer style.
 //! Click targets carry stable account identities across reorder and relaunch.
+use mini_display_core::usage::Provider;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
+use objc2::{
+    define_class, msg_send, sel, AnyThread, DefinedClass, DowncastTarget, MainThreadMarker, MainThreadOnly, Message,
+};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBox, NSBoxType, NSButton,
-    NSCellImagePosition, NSColor, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSLineBreakMode,
-    NSTextAlignment, NSTextField, NSTitlePosition, NSView,
+    NSCellImagePosition, NSColor, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageView,
+    NSLineBreakMode, NSTextAlignment, NSTextField, NSTitlePosition, NSView,
 };
 use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSSize, NSString};
 
@@ -55,6 +60,16 @@ pub fn take_actions() -> Vec<Action> {
 const ICON: f64 = 16.0;
 /// The reload button's square, larger than the glyph so it's easy to hit.
 const HIT: f64 = 28.0;
+
+#[derive(Default)]
+struct Contents {
+    // Snapshots are cheap. Attaching a new tree of AppKit controls to a
+    // hidden window registers appearance dependencies even when never shown.
+    latest: RefCell<Option<Header>>,
+    drawn_dark: Cell<Option<bool>>,
+    artwork: RefCell<HashMap<Vec<u8>, Retained<NSImage>>>,
+}
+
 define_class!(
     /// A flipped view (y grows down, like the layout below), and its buttons'
     /// target. The panel tracks each button in its flipped coordinates. Buttons that
@@ -62,12 +77,18 @@ define_class!(
     /// to show what changed.
     #[unsafe(super(NSView))]
     #[name = "MiniDisplayMenuHeader"]
+    #[ivars = Contents]
     struct HeaderView;
 
     impl HeaderView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
+        }
+
+        #[unsafe(method(preparePanel:footer:))]
+        fn prepare_panel(&self, panel: &AnyObject, foot: &HeaderView) {
+            self.prepare(panel, foot);
         }
 
         #[unsafe(method(refresh:))]
@@ -119,14 +140,27 @@ define_class!(
 impl HeaderView {
     fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         // SAFETY: NSView's designated initializer, on a fresh allocation of a
-        // subclass with no ivars.
-        unsafe { msg_send![Self::alloc(mtm), initWithFrame: frame] }
+        // subclass with its Rust state already initialized.
+        let this = Self::alloc(mtm).set_ivars(Contents::default());
+        unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+
+    fn prepare(&self, panel: &AnyObject, foot: &HeaderView) {
+        let state = self.ivars();
+        let dark = is_dark(self);
+        if state.drawn_dark.get() != Some(dark) {
+            if let Some(header) = state.latest.borrow().as_ref() {
+                MenuHeader::draw(panel, self, foot, header, dark);
+                state.drawn_dark.set(Some(dark));
+            }
+        }
     }
 
     /// Queue `action` for the tray, closing the menu first when it opens
     /// the window or quits.
     fn ask(&self, action: Action, close: bool) {
         ACTIONS.lock().unwrap_or_else(|e| e.into_inner()).push(action);
+        super::event_loop::wake();
         if close {
             // SAFETY: The sender is alive throughout this action, on the AppKit thread.
             unsafe { md_panel_close(self) };
@@ -156,15 +190,83 @@ pub struct MenuHeader {
     panel: Retained<AnyObject>,
     view: Retained<HeaderView>,
     foot_view: Retained<HeaderView>,
-    shown: Option<(Header, bool)>,
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
 
-fn label(mtm: MainThreadMarker, font: &NSFont, color: &NSColor) -> Retained<NSTextField> {
-    let l = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+// AppKit on macOS 27 keeps per-attachment key-value dependencies on the
+// window. Reuse attached controls by kind and preserve their paint order.
+// Normally only values change, so setSubviews: isn't called at all.
+struct DrawPass<'a> {
+    parent: &'a HeaderView,
+    available: RefCell<Vec<Retained<NSView>>>,
+    ordered: RefCell<Vec<Retained<NSView>>>,
+}
+
+impl<'a> DrawPass<'a> {
+    fn new(parent: &'a HeaderView) -> Self {
+        let mut available: Vec<_> = parent.subviews().iter().collect();
+        available.reverse();
+        Self { parent, available: RefCell::new(available), ordered: RefCell::default() }
+    }
+
+    fn reuse<T: DowncastTarget>(&self, make: impl FnOnce() -> Retained<T>) -> Retained<T> {
+        let mut pool = self.available.borrow_mut();
+        if let Some(i) = pool.iter().rposition(|v| v.downcast_ref::<T>().is_some()) {
+            return pool.remove(i).downcast().expect("matched native control");
+        }
+        drop(pool);
+        make()
+    }
+
+    fn add(&self, child: &NSView) {
+        if child.isHidden() {
+            child.setHidden(false);
+        }
+        self.ordered.borrow_mut().push(child.retain());
+    }
+
+    fn finish(&self) {
+        // A waiting chat can vanish and return often. Park unused slots
+        // without detaching them, clearing their text, art and actions.
+        // Capacity tracks the largest simultaneous layout, never the number
+        // of updates. Hidden slots follow the visible controls in paint order.
+        let mut next = self.ordered.borrow_mut();
+        for spare in self.available.borrow_mut().drain(..).rev() {
+            if !spare.isHidden() {
+                spare.setHidden(true);
+                if let Some(label) = spare.downcast_ref::<NSTextField>() {
+                    label.setStringValue(&NSString::from_str(""));
+                } else if let Some(art) = spare.downcast_ref::<NSImageView>() {
+                    art.setImage(None);
+                } else if let Some(button) = spare.downcast_ref::<NSButton>() {
+                    button.setEnabled(false);
+                    button.setToolTip(None);
+                    // SAFETY: no selector will be sent while the slot is unused.
+                    unsafe { button.setAction(None) };
+                }
+            }
+            next.push(spare);
+        }
+        let old = self.parent.subviews();
+        if old.len() != next.len() || old.iter().zip(next.iter()).any(|(a, b)| !std::ptr::eq(&*a, &**b)) {
+            self.parent.setSubviews(&NSArray::from_retained_slice(&next));
+        }
+    }
+
+    fn image(&self, frame: NSRect) -> Retained<NSImageView> {
+        let v = self.reuse(|| NSImageView::initWithFrame(NSImageView::alloc(self.parent.mtm()), frame));
+        v.setFrame(frame);
+        v.setContentTintColor(None);
+        v
+    }
+}
+
+fn label(parent: &DrawPass, font: &NSFont, color: &NSColor) -> Retained<NSTextField> {
+    let l = parent.reuse(|| NSTextField::labelWithString(&NSString::from_str(""), parent.parent.mtm()));
+    l.setAlignment(NSTextAlignment::Left);
     l.setFont(Some(font));
     l.setTextColor(Some(color));
     l.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -178,8 +280,8 @@ fn fit_width(label: &NSTextField) -> f64 {
 }
 
 /// A borderless rounded rectangle filled with `color`.
-fn bar(mtm: MainThreadMarker, radius: f64, color: &NSColor) -> Retained<NSBox> {
-    let b = NSBox::initWithFrame(NSBox::alloc(mtm), rect(0.0, 0.0, 1.0, 1.0));
+fn bar(parent: &DrawPass, radius: f64, color: &NSColor) -> Retained<NSBox> {
+    let b = parent.reuse(|| NSBox::initWithFrame(NSBox::alloc(parent.parent.mtm()), rect(0.0, 0.0, 1.0, 1.0)));
     b.setBoxType(NSBoxType::Custom);
     b.setTitlePosition(NSTitlePosition::NoTitle);
     b.setBorderWidth(0.0);
@@ -190,11 +292,22 @@ fn bar(mtm: MainThreadMarker, radius: f64, color: &NSColor) -> Retained<NSBox> {
 
 /// An invisible button over a drawn control: it takes the clicks and draws
 /// nothing (the views under it are the look).
-fn hit(mtm: MainThreadMarker, target: &AnyObject, action: objc2::runtime::Sel) -> Retained<NSButton> {
-    // SAFETY: the target is the panel view, which holds the button (a
-    // control doesn't retain its target), and `action` is its method.
-    let b =
-        unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str(""), Some(target), Some(action), mtm) };
+fn hit(pass: &DrawPass, action: objc2::runtime::Sel) -> Retained<NSButton> {
+    // SAFETY: the parent outlives its controls and implements each selector.
+    let b = pass.reuse(|| unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(""),
+            Some(pass.parent),
+            Some(action),
+            pass.parent.mtm(),
+        )
+    });
+    // A chat may now occupy an account's slot, or vice versa.
+    if b.action() != Some(action) {
+        // SAFETY: all of the selectors above are implemented by HeaderView.
+        unsafe { b.setAction(Some(action)) };
+        b.setEnabled(true);
+    }
     b.setBordered(false);
     b.setTransparent(true);
     b
@@ -224,16 +337,56 @@ fn image_from_rgba(rgba: &[u8], w: usize, h: usize, size: NSSize) -> Option<Reta
     Some(image)
 }
 
-/// One of the app's bundled Lucide icons (`assets/icons/<name>.svg`, the
-/// ones the window draws) at 2x, as a template image: AppKit tints it for
-/// the appearance and the button's state.
-fn icon_image(name: &str) -> Option<Retained<NSImage>> {
-    icon_image_at(name, ICON)
+/// Fixed artwork only. Account names, percentages and project icons never
+/// enter this cache. Keep the images on the AppKit thread.
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+enum Asset {
+    PanelMark,
+    PanelIcon(&'static str),
+    StatusMark { connected: bool },
+    StatusProvider(Provider),
 }
 
-/// [`icon_image`], `size` points square.
-fn icon_image_at(name: &str, size: f64) -> Option<Retained<NSImage>> {
-    template_image(name, size, NSSize::new(size, size), (0., 0.))
+impl Asset {
+    fn image(self) -> Option<Retained<NSImage>> {
+        thread_local! {
+            static IMAGES: RefCell<HashMap<Asset, Retained<NSImage>>> = RefCell::default();
+        }
+        IMAGES.with(|images| {
+            if let Some(img) = images.borrow().get(&self) {
+                return Some(img.clone());
+            }
+            let image = self.load()?;
+            images.borrow_mut().insert(self, image.clone());
+            Some(image)
+        })
+    }
+
+    fn load(self) -> Option<Retained<NSImage>> {
+        let trimmed_image = |pixels: &[u8], width| {
+            let (data, w, h) = trimmed(pixels, width)?;
+            image_from_rgba(&data, w, h, NSSize::new(w as f64 / 2., h as f64 / 2.))
+        };
+        match self {
+            Self::PanelMark => {
+                let pixels = mark_rgba(true, "23 21 56 56");
+                let image = image_from_rgba(&pixels, GLYPH_PX as usize, GLYPH_PX as usize, NSSize::new(18., 18.))?;
+                image.setTemplate(true);
+                Some(image)
+            }
+            Self::PanelIcon(name) => {
+                let size = if matches!(name, "claude" | "codex" | "copilot") { 14. } else { ICON };
+                template_image(name, size, NSSize::new(size, size), (0., 0.))
+            }
+            Self::StatusMark { connected } => trimmed_image(&glyph_rgba(connected), GLYPH_PX as usize),
+            Self::StatusProvider(provider) => {
+                let size = super::menubar::MARK_SIZE.into();
+                let name = provider.icon();
+                let pix = render_mark(name, size, NSSize::new(size, size), (0., 0.))?;
+                trimmed_image(pix.data(), pix.width() as usize)
+            }
+        }
+    }
 }
 
 fn template_image(name: &str, size: f64, frame: NSSize, origin: (f32, f32)) -> Option<Retained<NSImage>> {
@@ -313,53 +466,49 @@ impl MenuHeader {
         let panel =
             unsafe { Retained::from_raw(md_panel_create(Retained::as_ptr(&button).cast(), &*view, &*foot_view)) }
                 .expect("status panel");
-        Self { panel, view, foot_view, shown: None }
+        Self { panel, view, foot_view }
     }
 
     /// Each NSStatusItem owns its own panel. There is no shared current
     /// selection that could change between opening and clicking a row.
     pub fn update(&mut self, h: &Header) {
-        let dark = is_dark(&self.view);
-        // A status age or countdown tick that doesn't affect this menu must
-        // not replace its live controls while the pointer is over a button.
-        if self.shown.as_ref().is_some_and(|(p, d)| {
-            *d == dark
-                && p.connected == h.connected
-                && p.lan == h.lan
-                && p.usb == h.usb
-                && p.focus == h.focus
-                && p.rows == h.rows
-                && p.chats == h.chats
-                && p.desk == h.desk
-                && p.usage_age == h.usage_age
-                && std::mem::discriminant(&p.refresh) == std::mem::discriminant(&h.refresh)
-        }) {
-            return;
+        let state = self.view.ivars();
+        if state.latest.borrow().as_ref() != Some(h) {
+            state.latest.replace(Some(h.clone()));
+            state.drawn_dark.set(None);
         }
-        let t = if dark { Theme::dark() } else { Theme::light() };
-        let mtm = MainThreadMarker::from(&*self.view);
-        let view = &*self.view;
-        let foot = &*self.foot_view;
-        for parent in [view, foot] {
-            for old in parent.subviews().iter() {
-                old.removeFromSuperview();
+        // SAFETY: md_panel_create returns an MDStatusPanel owned by this header.
+        let visible: bool = unsafe { msg_send![&*self.panel, isVisible] };
+        if visible {
+            // AppKit calls preparePanel:footer: on release with the latest state.
+            let tracking: bool = unsafe { msg_send![&*self.panel, trackingButton] };
+            if tracking {
+                return;
             }
+            self.view.prepare(&self.panel, &self.foot_view);
         }
+    }
+
+    fn draw(panel: &AnyObject, body: &HeaderView, footer: &HeaderView, h: &Header, dark: bool) {
+        let t = if dark { Theme::dark() } else { Theme::light() };
+        let mtm = MainThreadMarker::from(body);
+        let view = &DrawPass::new(body);
+        let foot = &DrawPass::new(footer);
         // The native menu material can show saturated windows through
         // unselected rows. Paint both sections before adding controls.
         let base = srgb(if dark { 0x1e1e21 } else { 0xfafafb });
-        let backing = bar(mtm, 0., &base);
-        view.addSubview(&backing);
-        let footer_backing = bar(mtm, 0., &base);
-        footer_backing.setFrame(foot.bounds());
-        foot.addSubview(&footer_backing);
-        let rect_in = |parent: &HeaderView, frame: NSRect, radius: f64, color: gpui::Rgba| {
-            let b = bar(mtm, radius, &rgba_color(color));
+        let backing = bar(view, 0., &base);
+        view.add(&backing);
+        let footer_backing = bar(foot, 0., &base);
+        footer_backing.setFrame(footer.bounds());
+        foot.add(&footer_backing);
+        let rect_in = |parent: &DrawPass, frame: NSRect, radius: f64, color: gpui::Rgba| {
+            let b = bar(parent, radius, &rgba_color(color));
             b.setFrame(frame);
-            parent.addSubview(&b);
+            parent.add(&b);
         };
         let text =
-            |parent: &HeaderView, frame: NSRect, s: &str, sz: f64, strong: bool, color: gpui::Rgba, right: bool| {
+            |parent: &DrawPass, frame: NSRect, s: &str, sz: f64, strong: bool, color: gpui::Rgba, right: bool| {
                 // SAFETY: read the AppKit font constants on its main thread.
                 let weight = unsafe {
                     if strong {
@@ -368,30 +517,25 @@ impl MenuHeader {
                         NSFontWeightRegular
                     }
                 };
-                let l = label(mtm, &NSFont::systemFontOfSize_weight(sz, weight), &rgba_color(color));
+                let l = label(parent, &NSFont::systemFontOfSize_weight(sz, weight), &rgba_color(color));
                 l.setStringValue(&NSString::from_str(s));
                 l.setFrame(frame);
                 if right {
                     l.setAlignment(NSTextAlignment::Right);
                 }
-                parent.addSubview(&l);
+                parent.add(&l);
             };
-        let action = |parent: &HeaderView, frame: NSRect, sel: objc2::runtime::Sel, description: &str| {
-            let b = hit(mtm, parent, sel);
+        let action = |parent: &DrawPass, frame: NSRect, sel: objc2::runtime::Sel, description: &str| {
+            let b = hit(parent, sel);
             b.setFrame(frame);
             b.setToolTip(Some(&NSString::from_str(description)));
-            parent.addSubview(&b);
+            parent.add(&b);
             b
         };
-        let mark =
-            objc2_app_kit::NSImageView::initWithFrame(objc2_app_kit::NSImageView::alloc(mtm), rect(14., 14., 18., 18.));
-        let pixels = mark_rgba(true, "23 21 56 56");
-        if let Some(img) = image_from_rgba(&pixels, GLYPH_PX as usize, GLYPH_PX as usize, NSSize::new(18., 18.)) {
-            img.setTemplate(true);
-            mark.setImage(Some(&img));
-            mark.setContentTintColor(Some(&rgba_color(t.text)));
-        }
-        view.addSubview(&mark);
+        let mark = view.image(rect(14., 14., 18., 18.));
+        mark.setImage(Asset::PanelMark.image().as_deref());
+        mark.setContentTintColor(Some(&rgba_color(t.text)));
+        view.add(&mark);
         text(view, rect(39., 14., 145., 20.), "Mini Display", 14., true, t.text, false);
         let state = if h.connected {
             if h.usb {
@@ -404,11 +548,11 @@ impl MenuHeader {
         } else {
             "Board disconnected"
         };
-        let state_l = label(mtm, &NSFont::systemFontOfSize(12.), &rgba_color(t.dim));
+        let state_l = label(view, &NSFont::systemFontOfSize(12.), &rgba_color(t.dim));
         state_l.setStringValue(&NSString::from_str(state));
         let width = fit_width(&state_l).min(145.);
         state_l.setFrame(rect(W - 14. - width, 15., width, 18.));
-        view.addSubview(&state_l);
+        view.add(&state_l);
         rect_in(view, rect(W - 26. - width, 19., 7., 7.), 3.5, t.dim);
         let mut y = 46.;
         if !h.chats.is_empty() {
@@ -416,25 +560,32 @@ impl MenuHeader {
             text(view, rect(W - 59., y, 45., 17.), &h.chats.len().to_string(), 11., true, t.dim, true);
             y += 20.;
         }
+        let mut artwork = body.ivars().artwork.borrow_mut();
+        artwork.retain(|png, _| h.chats.iter().any(|c| c.icon.as_deref() == Some(png.as_slice())));
         for (i, c) in h.chats.iter().enumerate() {
             rect_in(view, rect(13., y + 24., 6., 6.), 3., t.brand);
             let bounds = rect(26., y + 14., 26., 26.);
-            if let Some(image) =
-                c.icon.as_deref().and_then(|png| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png)))
-            {
-                let art = objc2_app_kit::NSImageView::initWithFrame(objc2_app_kit::NSImageView::alloc(mtm), bounds);
+            if let Some(image) = c.icon.as_deref().and_then(|png| {
+                if let Some(img) = artwork.get(png) {
+                    return Some(img.clone());
+                }
+                let img = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))?;
+                artwork.insert(png.to_vec(), img.clone());
+                Some(img)
+            }) {
+                let art = view.image(bounds);
                 art.setImage(Some(&image));
-                view.addSubview(&art);
+                view.add(&art);
             } else {
                 rect_in(view, bounds, 7., t.selected);
                 text(view, rect(30., y + 19., 22., 17.), &c.initials, 11., true, t.dim, false);
             }
             text(view, rect(60., y + 7., W - 76., 17.), &c.meta, 11.5, false, t.dim, false);
-            let age = label(mtm, &NSFont::systemFontOfSize(11.5), &rgba_color(t.dim));
+            let age = label(view, &NSFont::systemFontOfSize(11.5), &rgba_color(t.dim));
             age.setStringValue(&NSString::from_str(&c.age));
             let width = fit_width(&age).min(80.);
             age.setFrame(rect(W - 14. - width, y + 26., width, 18.));
-            view.addSubview(&age);
+            view.add(&age);
             text(view, rect(60., y + 25., W - 82. - width, 20.), &c.title, 13., true, t.text, false);
             let chat = action(view, rect(5., y, W - 10., 55.), sel!(orca:), "Open in Orca");
             chat.setTag(-1 - i as isize);
@@ -445,21 +596,33 @@ impl MenuHeader {
         }
         for r in h.display_rows() {
             let selected = h.focus == Some(r.page);
-            let (x, height, top) = (14., if selected { 180. } else { 75. }, 10.);
+            let metered = r.metered;
+            let (x, height, top) = (
+                14.,
+                if !metered {
+                    if r.metrics.caption.is_empty() {
+                        42.
+                    } else {
+                        60.
+                    }
+                } else if selected {
+                    180.
+                } else {
+                    75.
+                },
+                10.,
+            );
             if selected {
                 rect_in(view, rect(5., y, W - 10., height), 10., gpui::rgb(if dark { 0x2f2f34 } else { 0xefeff2 }));
             }
             let colors = t.usage(r.metrics.state);
             let ink = if r.stale { t.dim } else { colors.number };
-            let mark = objc2_app_kit::NSImageView::initWithFrame(
-                objc2_app_kit::NSImageView::alloc(mtm),
-                rect(x, y + top + 1., 15., 15.),
-            );
-            mark.setImage(icon_image_at(if r.codex { "codex" } else { "claude" }, 14.).as_deref());
+            let mark = view.image(rect(x, y + top + 1., 15., 15.));
+            mark.setImage(Asset::PanelIcon(r.provider.icon()).image().as_deref());
             mark.setContentTintColor(Some(&rgba_color(t.text)));
-            view.addSubview(&mark);
+            view.add(&mark);
             let name = label(
-                mtm,
+                view,
                 &NSFont::systemFontOfSize_weight(13.5, unsafe { NSFontWeightSemibold }),
                 &rgba_color(t.text),
             );
@@ -467,7 +630,7 @@ impl MenuHeader {
             let name_y = y + top;
             let chip = r.plan.as_ref().map(|plan| {
                 let l = label(
-                    mtm,
+                    view,
                     &NSFont::systemFontOfSize_weight(10.5, unsafe { NSFontWeightSemibold }),
                     &rgba_color(if selected { t.text } else { t.dim }),
                 );
@@ -478,12 +641,12 @@ impl MenuHeader {
             let chip_space = chip.as_ref().map_or(0., |(_, w)| w + 6.);
             let title_w = fit_width(&name).min(191. - chip_space - if r.in_use { 44. } else { 0. });
             name.setFrame(rect(x + 20., name_y, title_w, 19.));
-            view.addSubview(&name);
+            view.add(&name);
             let mut after = x + 20. + title_w + 6.;
             if let Some((chip, w)) = chip {
                 rect_in(view, rect(after, name_y, w, 17.), 5., if selected { t.meter_track } else { t.selected });
                 chip.setFrame(rect(after + 4., name_y + 1., w - 8., 16.));
-                view.addSubview(&chip);
+                view.add(&chip);
                 after += w + 6.;
             }
             if r.in_use {
@@ -499,71 +662,85 @@ impl MenuHeader {
             if extra > 0. {
                 text(view, rect(W - x - extra, y + top + 1., extra, 17.), unit, 11.5, false, t.dim, true);
             }
-            let bar_y = y + 36.;
-            let width = W - 2. * x;
-            let track = gpui::rgb(if dark { 0x38383d } else { 0xe2e2e6 });
-            rect_in(view, rect(x, bar_y, width, 6.), 3., track);
-            if r.frac > 0. {
-                rect_in(view, rect(x, bar_y, width * r.frac, 6.), 3., colors.fill);
-            }
-            if let Some(fable) = r.metrics.fable {
-                let w = width * fable;
-                if w > 0. {
-                    let purple = gpui::rgb(crate::metrics::FABLE_INK);
-                    rect_in(view, rect(x, bar_y, w, 6.), 3., purple);
-                    if fable < r.frac && w > 3. {
-                        rect_in(view, rect(x + w - 3., bar_y, 3., 6.), 0., purple);
-                    }
+            if !metered {
+                if !r.metrics.caption.is_empty() {
+                    text(view, rect(x, y + 31., W - 2. * x, 18.), &r.metrics.caption, 11.5, false, t.dim, false);
                 }
-                rect_in(view, rect(x + width * 0.5, bar_y - 1., 1., 8.), 0., t.mark);
-            }
-            if let Some(at) = r.tick {
-                rect_in(view, rect((x + (width - 2.) * at).round(), bar_y - 2., 2., 10.), 1., t.meter_ink);
-            }
-            let bottom = bar_y + 12.;
-            let caption = if selected { &r.metrics.brief } else { &r.metrics.caption };
-            let forecast_color = if r.stale { t.dim } else { t.usage(r.metrics.caption_state).caption };
-            let reset = label(mtm, &NSFont::systemFontOfSize(11.5), &rgba_color(t.dim));
-            reset.setStringValue(&NSString::from_str(&r.reset));
-            let reset_w = fit_width(&reset).min(119.);
-            reset.setFrame(rect(x, bottom, reset_w, 18.));
-            view.addSubview(&reset);
-            text(
-                view,
-                rect(x + reset_w + 3., bottom, width - reset_w - 3., 18.),
-                caption,
-                11.5,
-                false,
-                forecast_color,
-                true,
-            );
-            if selected {
-                let m = &r.metrics;
-                let line = &m.curve;
-                // SAFETY: NSPoint is a pair of doubles on macOS. The view copies
-                // both arrays before returning and AppKit retains it on this thread.
-                unsafe {
-                    md_panel_curve(
-                        view,
-                        rect(x, bottom + 24., width, 46.),
-                        line.points.as_ptr().cast(),
-                        line.points.len(),
-                        line.projection.as_ref().map_or(std::ptr::null(), |p| p.as_ptr().cast()),
-                        dark,
-                    )
-                };
-                let value_ink = if r.stale { t.dim } else { colors.number };
-                let cell_w = (width - 12.) / 3.;
-                for (i, (title, value, color)) in
-                    [("Pace", &m.pace, value_ink), ("Runs out", &m.out, value_ink), ("Burn rate", &m.rate, t.text)]
-                        .into_iter()
-                        .enumerate()
-                {
-                    let left = x + i as f64 * (cell_w + 6.);
-                    let top = bottom + 78.;
-                    rect_in(view, rect(left, top, cell_w, 43.), 7., gpui::rgb(if dark { 0x1e1e21 } else { 0xfafafb }));
-                    text(view, rect(left + 6., top + 4., cell_w - 12., 15.), title, 10.5, false, t.dim, false);
-                    text(view, rect(left + 6., top + 19., cell_w - 10., 19.), value, 13., true, color, false);
+            } else {
+                let bar_y = y + 36.;
+                let width = W - 2. * x;
+                let track = gpui::rgb(if dark { 0x38383d } else { 0xe2e2e6 });
+                rect_in(view, rect(x, bar_y, width, 6.), 3., track);
+                if r.frac > 0. {
+                    rect_in(view, rect(x, bar_y, width * r.frac, 6.), 3., colors.fill);
+                }
+                if let Some(fable) = r.metrics.fable {
+                    let w = width * fable;
+                    if w > 0. {
+                        let purple = gpui::rgb(crate::metrics::FABLE_INK);
+                        rect_in(view, rect(x, bar_y, w, 6.), 3., purple);
+                        if fable < r.frac && w > 3. {
+                            rect_in(view, rect(x + w - 3., bar_y, 3., 6.), 0., purple);
+                        }
+                    }
+                    rect_in(view, rect(x + width * 0.5, bar_y - 1., 1., 8.), 0., t.mark);
+                }
+                if let Some(at) = r.tick {
+                    rect_in(view, rect((x + (width - 2.) * at).round(), bar_y - 2., 2., 10.), 1., t.meter_ink);
+                }
+                let bottom = bar_y + 12.;
+                let caption = if selected { &r.metrics.brief } else { &r.metrics.caption };
+                let forecast_color = if r.stale { t.dim } else { t.usage(r.metrics.caption_state).caption };
+                let reset = label(view, &NSFont::systemFontOfSize(11.5), &rgba_color(t.dim));
+                reset.setStringValue(&NSString::from_str(&r.reset));
+                let reset_w = fit_width(&reset).min(119.);
+                reset.setFrame(rect(x, bottom, reset_w, 18.));
+                view.add(&reset);
+                text(
+                    view,
+                    rect(x + reset_w + 3., bottom, width - reset_w - 3., 18.),
+                    caption,
+                    11.5,
+                    false,
+                    forecast_color,
+                    true,
+                );
+                if selected {
+                    let m = &r.metrics;
+                    let line = &m.curve;
+                    let plot = view.reuse(|| HeaderView::new(mtm, rect(0., 0., width, 46.)));
+                    plot.setFrame(rect(x, bottom + 24., width, 46.));
+                    view.add(&plot);
+                    // SAFETY: NSPoint is a pair of doubles on macOS. The view copies
+                    // both arrays before returning and AppKit retains it on this thread.
+                    unsafe {
+                        md_panel_curve(
+                            &*plot,
+                            plot.bounds(),
+                            line.points.as_ptr().cast(),
+                            line.points.len(),
+                            line.projection.as_ref().map_or(std::ptr::null(), |p| p.as_ptr().cast()),
+                            dark,
+                        )
+                    };
+                    let value_ink = if r.stale { t.dim } else { colors.number };
+                    let cell_w = (width - 12.) / 3.;
+                    for (i, (title, value, color)) in
+                        [("Pace", &m.pace, value_ink), ("Runs out", &m.out, value_ink), ("Burn rate", &m.rate, t.text)]
+                            .into_iter()
+                            .enumerate()
+                    {
+                        let left = x + i as f64 * (cell_w + 6.);
+                        let top = bottom + 78.;
+                        rect_in(
+                            view,
+                            rect(left, top, cell_w, 43.),
+                            7.,
+                            gpui::rgb(if dark { 0x1e1e21 } else { 0xfafafb }),
+                        );
+                        text(view, rect(left + 6., top + 4., cell_w - 12., 15.), title, 10.5, false, t.dim, false);
+                        text(view, rect(left + 6., top + 19., cell_w - 10., 19.), value, 13., true, color, false);
+                    }
                 }
             }
             let b = action(view, rect(5., y, W - 10., height), sel!(profile:), &format!("Open {}", r.label));
@@ -581,28 +758,30 @@ impl MenuHeader {
         let width = 200. / choices.len() as f64;
         let chosen =
             choices.iter().position(|(word, _)| h.desk.current.as_deref() == Some(word.to_ascii_lowercase().as_str()));
-        let labels = |parent: &HeaderView, left: f64, top: f64, ink| {
+        let labels = |parent: &DrawPass, left: f64, top: f64, ink| {
             for (i, (word, _)) in choices.iter().enumerate() {
-                let l = label(mtm, &NSFont::systemFontOfSize(12.5), &rgba_color(ink));
+                let l = label(parent, &NSFont::systemFontOfSize(12.5), &rgba_color(ink));
                 l.setStringValue(&NSString::from_str(word));
                 l.setAlignment(NSTextAlignment::Center);
                 l.setFrame(rect(left + i as f64 * width, top, width, 18.));
-                parent.addSubview(&l);
+                parent.add(&l);
             }
         };
         labels(foot, 16., 14., t.dim);
         // Move a single mask over the fill and its text so the two never separate.
         let selection = chosen.map(|_| {
-            let layer = HeaderView::new(mtm, rect(16., 10., 200., 24.));
-            rect_in(&layer, layer.bounds(), 0., if h.desk.pending { t.dim } else { t.accent });
-            labels(&layer, 0., 4., t.accent_ink);
-            foot.addSubview(&layer);
+            let layer = foot.reuse(|| HeaderView::new(mtm, rect(16., 10., 200., 24.)));
+            let pass = DrawPass::new(&layer);
+            rect_in(&pass, layer.bounds(), 0., if h.desk.pending { t.dim } else { t.accent });
+            labels(&pass, 0., 4., t.accent_ink);
+            pass.finish();
+            foot.add(&layer);
             layer
         });
         // SAFETY: the footer retains the overlay and all views are on the main thread.
         unsafe {
             md_panel_desk(
-                &*self.panel,
+                panel,
                 selection.as_deref().map_or(std::ptr::null(), std::ptr::from_ref),
                 rect(chosen.unwrap_or_default() as f64 * width, 0., width, 24.),
             )
@@ -620,28 +799,31 @@ impl MenuHeader {
         .into_iter()
         .enumerate()
         {
-            let b = hit(mtm, foot, selector);
+            let b = hit(foot, selector);
             b.setTransparent(false);
             b.setImagePosition(NSCellImagePosition::ImageOnly);
             let description = NSString::from_str(desc);
             b.setToolTip(Some(&description));
-            if let Some(image) = icon_image(icon) {
-                image.setAccessibilityDescription(Some(&description));
-                b.setImage(Some(&image));
+            // The description belongs to this button, not the shared icon.
+            // SAFETY: NSButton implements NSAccessibility on the main thread.
+            unsafe {
+                let _: () = msg_send![&*b, setAccessibilityLabel: &*description];
             }
+            b.setImage(Asset::PanelIcon(icon).image().as_deref());
             b.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
             b.setFrame(rect(W - 106. + i as f64 * 32., 8., HIT, HIT));
-            foot.addSubview(&b);
+            foot.add(&b);
         }
         text(foot, rect(14., 51., 130., 20.), "Open Mini Display", 12.5, true, t.text, false);
         text(foot, rect(132., 51., W - 146., 20.), &h.usage_age, 12.5, false, t.dim, true);
         action(foot, rect(5., 44., W - 10., 28.), sel!(open:), "Open Mini Display");
         let height = y - 6.;
         backing.setFrame(rect(0., 0., W, height));
-        view.setFrameSize(NSSize::new(W, height));
+        body.setFrameSize(NSSize::new(W, height));
         // SAFETY: see install. The panel owns both freshly updated views.
-        unsafe { md_panel_layout(&*self.panel, h.refresh == RefreshState::Checking) };
-        self.shown = Some((h.clone(), dark));
+        view.finish();
+        foot.finish();
+        unsafe { md_panel_layout(panel, h.refresh == RefreshState::Checking) };
     }
 }
 
@@ -671,7 +853,7 @@ fn trimmed(rgba: &[u8], w: usize) -> Option<(Vec<u8>, usize, usize)> {
     Some((pixels, r - l, b - t))
 }
 
-fn status_image(icon: &tray_icon::TrayIcon, pixels: &[u8], width: usize, title: &str, name: &str, waiting: bool) {
+fn status_image(icon: &tray_icon::TrayIcon, asset: Asset, title: &str, name: &str, waiting: bool) {
     unsafe extern "C" {
         fn md_status_image(
             item: *const AnyObject,
@@ -683,8 +865,7 @@ fn status_image(icon: &tray_icon::TrayIcon, pixels: &[u8], width: usize, title: 
         );
     }
     let Some(item) = icon.ns_status_item() else { return };
-    let Some((data, w, h)) = trimmed(pixels, width) else { return };
-    let Some(image) = image_from_rgba(&data, w, h, NSSize::new(w as f64 / 2., h as f64 / 2.)) else { return };
+    let Some(image) = asset.image() else { return };
     // SAFETY: the tray owns the item on the main thread. The bridge
     // retains the template and all drawing inputs before returning.
     unsafe {
@@ -701,22 +882,18 @@ fn status_image(icon: &tray_icon::TrayIcon, pixels: &[u8], width: usize, title: 
 
 /// The plain mark occupies the same slot whether or not a chat waits.
 pub fn status_mark(icon: &tray_icon::TrayIcon, connected: bool, waiting: bool) {
-    status_image(icon, &glyph_rgba(connected), GLYPH_PX as usize, "", "Mini Display", waiting);
+    status_image(icon, Asset::StatusMark { connected }, "", "Mini Display", waiting);
 }
 
 /// Preserve native template tint for both the provider and its value.
-pub fn provider(icon: &tray_icon::TrayIcon, codex: bool, title: &str, label: &str, waiting: bool) {
-    let size = super::menubar::MARK_SIZE.into();
-    let name = if codex { "codex" } else { "claude" };
-    if let Some(pix) = render_mark(name, size, NSSize::new(size, size), (0., 0.)) {
-        status_image(icon, pix.data(), pix.width() as usize, title, label, waiting);
-    }
+pub fn provider(icon: &tray_icon::TrayIcon, provider: Provider, title: &str, label: &str, waiting: bool) {
+    status_image(icon, Asset::StatusProvider(provider), title, label, waiting);
 }
 
 #[test]
 fn provider_marks_have_twelve_points_of_ink_and_fit_their_frame() {
     let frame = NSSize::new(15., 15.);
-    for name in ["claude", "codex"] {
+    for name in ["claude", "codex", "copilot"] {
         let size = super::menubar::MARK_SIZE.into();
         let mark = render_mark(name, size, frame, (0., 0.)).unwrap();
         let padded = render_mark(name, size, NSSize::new(frame.width + 4., frame.height + 4.), (0., 0.)).unwrap();

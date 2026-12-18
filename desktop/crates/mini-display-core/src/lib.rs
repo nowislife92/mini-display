@@ -33,6 +33,7 @@ pub mod buttons;
 pub mod cadence;
 pub mod codex;
 pub mod config;
+pub mod copilot;
 pub mod cost;
 pub mod desk;
 pub mod engine;

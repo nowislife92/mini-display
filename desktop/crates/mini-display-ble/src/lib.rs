@@ -326,12 +326,14 @@ pub enum DeviceEvent {
     Hide(Vec<String>),
     /// Board v2, TX `{"night":1|0}`: the owner turned the night clock on or off.
     NightToggle(bool),
-    /// Board v2, TX `{"br":{"m":"d"|"n","l":0..9}}`: a brightness level changed on the board.
+    /// Board-local edits. Only the changed levels are authoritative.
     Brightness {
-        /// The night clock's level (else the day's).
-        night: bool,
-        /// The level, 0–3.
-        level: u8,
+        /// Day step (0–9). A day press also chooses Manual.
+        day: Option<u8>,
+        /// Night step (0–9), independent of the day source.
+        night: Option<u8>,
+        /// Nonzero for durable edits. Older firmware reports a single level.
+        revision: u32,
     },
     /// Board v2, TX `{"need":key}`: the board lacks this icon.
     NeedIcon(String),
@@ -391,13 +393,31 @@ fn v2_event(value: &[u8]) -> Option<DeviceEvent> {
         return (n <= 1).then_some(DeviceEvent::NightToggle(n == 1));
     }
     if let Some(br) = o.get("br").and_then(|b| b.as_object()) {
+        if let Some(r) = br.get("r") {
+            let revision = u32::try_from(r.as_u64()?).ok()?;
+            let step = |key: &str| match br.get(key)?.as_i64()? {
+                -1 => Some(None),
+                n @ 0..=9 => Some(Some(n as u8)),
+                _ => None,
+            };
+            let (day, night) = (step("d")?, step("n")?);
+            return (revision != 0 && (day.is_some() || night.is_some())).then_some(DeviceEvent::Brightness {
+                day,
+                night,
+                revision,
+            });
+        }
         let night = match br.get("m").and_then(|m| m.as_str())? {
             "n" => true,
             "d" => false,
             _ => return None,
         };
         let level = br.get("l").and_then(serde_json::Value::as_u64).filter(|l| *l <= 9)? as u8;
-        return Some(DeviceEvent::Brightness { night, level });
+        return Some(DeviceEvent::Brightness {
+            day: (!night).then_some(level),
+            night: night.then_some(level),
+            revision: 0,
+        });
     }
     if let Some(pct) = o.get("battery").and_then(|v| v.as_i64()) {
         return (-1..=100).contains(&pct).then(|| {
@@ -729,6 +749,8 @@ pub enum UpdateError {
     Board(u8),
     /// A write failed or the link dropped.
     Link(String),
+    /// The encrypted transfer lost its peer.
+    Wifi,
     /// The board went quiet.
     Timeout(&'static str),
     /// The link dropped after END, before DONE: the board may well be
@@ -744,6 +766,7 @@ pub enum UpdateError {
 impl std::fmt::Display for UpdateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            UpdateError::Wifi => f.write_str("Wi-Fi disconnected. Reconnect and try the update again."),
             UpdateError::Board(c) => f.write_str(ota::error_message(*c)),
             UpdateError::Link(e) => write!(f, "The Bluetooth link failed: {e}"),
             UpdateError::Timeout(what) => write!(f, "The board stopped answering while {what}."),
@@ -1105,7 +1128,17 @@ mod tests {
         assert_eq!(device_event(TX_UUID, br#"{"night":0}"#), Some(DeviceEvent::NightToggle(false)));
         assert_eq!(
             device_event(TX_UUID, br#"{"br":{"m":"n","l":2}}"#),
-            Some(DeviceEvent::Brightness { night: true, level: 2 })
+            Some(DeviceEvent::Brightness { day: None, night: Some(2), revision: 0 })
+        );
+        assert_eq!(
+            v2_event(br#"{"br":{"r":2,"d":0,"n":-1}}"#),
+            Some(DeviceEvent::Brightness { day: Some(0), night: None, revision: 2 })
+        );
+        assert_eq!(v2_event(br#"{"br":{"r":2,"d":-1,"n":10}}"#), None);
+        assert_eq!(v2_event(br#"{"br":{"r":2,"d":-1,"n":-1}}"#), None);
+        assert_eq!(
+            v2_event(br#"{"br":{"r":2,"d":9,"n":4}}"#),
+            Some(DeviceEvent::Brightness { day: Some(9), night: Some(4), revision: 2 })
         );
         assert_eq!(device_event(TX_UUID, br#"{"need":"3f9a1c"}"#), Some(DeviceEvent::NeedIcon("3f9a1c".into())));
         // Malformed: nothing.

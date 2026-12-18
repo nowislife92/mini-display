@@ -245,7 +245,8 @@ void wifi_tick() {
     if (waiting) {
         Preferences pref;
         const bool opened = pref.begin("mini", false);
-        const bool saved = opened && pref.putBytes("network", &cfg, sizeof(cfg)) == sizeof(cfg);
+        const bool changed = memcmp(&previous, &cfg, sizeof(cfg)) != 0;
+        const bool saved = !changed || (opened && pref.putBytes("network", &cfg, sizeof(cfg)) == sizeof(cfg));
         if (opened) pref.end();
         if (!saved) {
             rollback_setup("storage");
@@ -257,7 +258,7 @@ void wifi_tick() {
         // Without a setup reply the Mac retains the old key. Restore that
         // profile both in memory and across the next boot.
         if (!setup_reply(msg)) {
-            if (pref.begin("mini", false)) {
+            if (changed && pref.begin("mini", false)) {
                 if (previous.ssid[0]) pref.putBytes("network", &previous, sizeof(previous));
                 else pref.remove("network");
                 pref.end();

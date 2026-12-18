@@ -2,6 +2,21 @@
 // input, the Rust views own the snapshot, actions and layout of each row.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <notify.h>
+
+// The queue file is authoritative. Darwin notifications carry no commands or
+// user data, and only wake the tray after the window has closed the file.
+static const char* const commandSignal = "com.minidisplay.app.commands";
+void md_command_written(void) { notify_post(commandSignal); }
+int md_listen_commands(void (*wake)(void)) {
+    int token;
+    uint32_t result = notify_register_dispatch(commandSignal, &token, dispatch_get_main_queue(),
+                                               ^(int __unused token) { wake(); });
+    return result == NOTIFY_STATUS_OK ? token : -1;
+}
+void md_stop_commands(int token) {
+    if (token >= 0) notify_cancel(token);
+}
 
 // Read the current macOS preferences, including changes made while the app is open.
 bool md_reduce_motion(void) {
@@ -112,15 +127,26 @@ void md_status_image(NSStatusItem* item, NSImage* mark, NSString* title, NSStrin
 
 void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t count,
                     const NSPoint* projection, bool dark) {
-    MDUsageCurve* curve = [[MDUsageCurve alloc] initWithFrame:frame];
+    MDUsageCurve* curve = (MDUsageCurve*)parent.subviews.firstObject;
+    if (!curve) {
+        curve = [[MDUsageCurve alloc] initWithFrame:frame];
+        [parent addSubview:curve];
+    }
+    curve.frame = frame;
     curve.samples = [NSData dataWithBytes:points length:count*sizeof(NSPoint)];
     curve.dark = dark;
+    curve.projected = projection != NULL;
     if (projection) {
-        curve.projected = YES;
         curve.end = *projection;
     }
-    [parent addSubview:curve];
+    curve.needsDisplay = YES;
 }
+
+// Implemented by the Rust HeaderView. Populate the latest model synchronously
+// before placement, so the first visible frame always has the right height.
+@interface NSView (MiniDisplayContent)
+- (void)preparePanel:(NSPanel*)panel footer:(NSView*)footer;
+@end
 
 @interface MDStatusPanel : NSPanel
 @property(weak) NSStatusBarButton* anchor;
@@ -130,9 +156,13 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
 @property NSArray<NSButton*>* rows;
 @property(weak) NSButton* openButton;
 @property(weak) NSButton* pointed;
+// Retain the semantic selection, even if a new chat reuses this button.
+@property NSInteger pointedTag;
+@property SEL pointedAction;
 @property BOOL keyboard;
 @property BOOL dark;
 @property BOOL pressing;
+@property BOOL trackingButton;
 @property CFTimeInterval spinUntil;
 @property CGFloat deskOrigin;
 @property BOOL hasDeskSelection;
@@ -195,6 +225,7 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
         [self closePanel];
         return;
     }
+    [self.body preparePanel:self footer:self.foot];
     [self place];
     [self.body scrollPoint:NSZeroPoint];
     self.anchor.state = NSControlStateValueOn;
@@ -246,6 +277,8 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
     self.cursor = i == NSNotFound ? -1 : i;
     NSButton* previous = self.pointed;
     self.pointed = button;
+    self.pointedTag = button.tag;
+    self.pointedAction = button.action;
     self.pressing = pressing;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -276,7 +309,10 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
 }
 
 - (void)spin:(NSButton*)button continuous:(BOOL)continuous {
-    if (md_reduce_motion()) return; // The footer already reads “Updating…” while polling.
+    if (md_reduce_motion()) {
+        [button.layer removeAnimationForKey:@"refresh"];
+        return; // The footer already reads “Updating…” while polling.
+    }
     CABasicAnimation* turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation"];
     turn.fromValue = @0;
     turn.toValue = @(-2.0 * M_PI);
@@ -349,8 +385,15 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
         if (down) {
             [self displayIfNeeded];
             [CATransaction flush];
-            [super sendEvent:event]; // NSButton tracks through mouse-up.
-            if (self.visible) [self selectButton:[self buttonAt:self.mouseLocationOutsideOfEventStream] pressing:NO];
+            // NSButton can run a nested event loop until mouse-up. A chat
+            // arriving mid-click must never repurpose the pressed button.
+            self.trackingButton = YES;
+            [super sendEvent:event];
+            self.trackingButton = NO;
+            if (self.visible) {
+                [self.body preparePanel:self footer:self.foot];
+                [self selectButton:[self buttonAt:self.mouseLocationOutsideOfEventStream] pressing:NO];
+            }
             return;
         }
     }
@@ -379,8 +422,8 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
         if ([v isKindOfClass:NSButton.class] && (((NSButton*)v).action == @selector(profile:) || ((NSButton*)v).action == @selector(orca:)))
             [buttons addObject:v];
     }
-    NSInteger focusedTag = self.pointed.tag;
-    SEL oldAction = self.pointed.action;
+    NSInteger focusedTag = self.pointedTag;
+    SEL oldAction = self.pointedAction;
     BOOL hadRow = self.cursor >= 0;
     self.rows = buttons;
     for (NSView* v in self.foot.subviews) {
@@ -394,8 +437,12 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
         NSRect frame = button.frame;
         button.layer.anchorPoint = CGPointMake(.5, .5);
         button.layer.position = CGPointMake(NSMidX(frame), NSMidY(frame));
-        if (button.action == @selector(refresh:) && (spinning || self.spinUntil > CACurrentMediaTime()))
-            [self spin:button continuous:spinning];
+        if (button.action == @selector(refresh:)) {
+            if (spinning || self.spinUntil > CACurrentMediaTime())
+                [self spin:button continuous:spinning];
+            else
+                [button.layer removeAnimationForKey:@"refresh"];
+        }
     }
     if (self.visible) {
         [self place];
@@ -408,6 +455,8 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
                     if ([v isKindOfClass:NSButton.class] && ((NSButton*)v).action && [(NSButton*)v isEnabled] && ((NSButton*)v).action == oldAction)
                         next = (NSButton*)v;
         } else if (!self.keyboard) next = [self buttonAt:self.mouseLocationOutsideOfEventStream];
+        // The same button may have moved, changed action or changed rows.
+        self.pointed = nil;
         [self selectButton:next pressing:NO];
     }
 }

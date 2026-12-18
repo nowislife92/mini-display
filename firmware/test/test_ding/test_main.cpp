@@ -110,11 +110,87 @@ static void test_volume() {
     for (int i = -10; i <= 110; ++i)
         TEST_ASSERT_EQUAL(i >= 0 && i <= 100 && i % 10 == 0, ding_volume_valid(i));
     const int samples[] = {-32768, -9, 0, 11, 32767};
-    for (int s : samples) {
-        TEST_ASSERT_EQUAL(0, ding_scaled(s, 0));
-        TEST_ASSERT_EQUAL(s / 2, ding_scaled(s, 50));
-        TEST_ASSERT_EQUAL(s, ding_scaled(s, 100));
+    const unsigned levels[] = {0, 10, 20, 30, 40, 55, 75, 100, 100, 100, 100};
+    const unsigned codecs[] = {77, 77, 77, 77, 77, 77, 77, 77, 79, 81, 83};
+    for (int i = 0; i <= 10; ++i) {
+        TEST_ASSERT_EQUAL(codecs[i], ding_level(i * 10).codec);
+        for (int s : samples)
+            TEST_ASSERT_EQUAL(s * (int)levels[i] / 100, ding_scaled(s, i * 10));
     }
+    const uint8_t defaults[] = {1, 2, 3, 7, 6, 0};
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(defaults, DING_DEFAULTS, 6);
+    for (int i = 0; i < 6; i++)
+        for (int j = 0; j < i; j++)
+            TEST_ASSERT_TRUE(!DING_DEFAULTS[i] || DING_DEFAULTS[i] != DING_DEFAULTS[j]);
+}
+
+static void test_silent_boot_and_first_real_alert() {
+    ChimeQueue q;
+    ChimeRequest out{};
+    // A cold start applies even the loudest saved level without requesting audio.
+    TEST_ASSERT_EQUAL(83, q.prepare_codec(true, false, 100, 77));
+    TEST_ASSERT_FALSE(q.waiting());
+    q.finish(DING_STRIKE, true);
+    TEST_ASSERT_FALSE(q.dispatch(true, 83));
+    TEST_ASSERT_FALSE(q.begin(out));
+    // The first event can arrive before its own samples are ready.
+    TEST_ASSERT_TRUE(q.submit({DING_RISE, 100, 1, 1000, false}));
+    TEST_ASSERT_EQUAL(DING_RISE, q.next_clip(false));
+    TEST_ASSERT_FALSE(q.dispatch(true, 83));
+    q.finish(DING_RISE, true);
+    TEST_ASSERT_TRUE(q.dispatch(true, 83));
+    TEST_ASSERT_TRUE(q.begin(out));
+    TEST_ASSERT_EQUAL(DING_RISE, out.style);
+    TEST_ASSERT_FALSE(out.preview);
+    TEST_ASSERT_FALSE(q.dispatch(true, 83));
+    TEST_ASSERT_FALSE(q.begin(out));
+}
+
+static void test_codec_updates_only_when_idle_and_before_preview() {
+    ChimeQueue q;
+    ChimeRequest out{};
+    q.finish(DING_STRIKE, true);
+    TEST_ASSERT_EQUAL(83, q.prepare_codec(false, false, 100, 77)); // quiet boot
+    TEST_ASSERT_EQUAL(-1, q.prepare_codec(true, false, 100, 83));
+    TEST_ASSERT_EQUAL(77, q.prepare_codec(true, false, 40, 83));
+    TEST_ASSERT_TRUE(q.submit({DING_STRIKE, 40, 1, 1, false}));
+    TEST_ASSERT_TRUE(q.dispatch(true, 77));
+    TEST_ASSERT_EQUAL(-1, q.prepare_codec(true, false, 90, 77)); // armed
+    TEST_ASSERT_TRUE(q.begin(out));
+    q.started_or_aborted();
+    TEST_ASSERT_TRUE(q.submit({DING_STRIKE, 90, 1, 2, true}));
+    TEST_ASSERT_EQUAL(-1, q.prepare_codec(true, true, 90, 77));
+    TEST_ASSERT_TRUE(q.stop_playback());
+    TEST_ASSERT_FALSE(q.dispatch(true, 77));
+    TEST_ASSERT_EQUAL(81, q.prepare_codec(true, false, 90, 77));
+    TEST_ASSERT_TRUE(q.dispatch(true, 81));
+    TEST_ASSERT_TRUE(q.begin(out));
+    TEST_ASSERT_EQUAL(90, out.volume);
+    TEST_ASSERT_EQUAL(81, out.codec());
+    TEST_ASSERT_TRUE(q.submit({DING_STRIKE, 0, 1, 3, true}));
+    TEST_ASSERT_EQUAL(-1, q.prepare_codec(false, true, 0, 81));
+    TEST_ASSERT_TRUE(q.stop_playback());
+    TEST_ASSERT_FALSE(q.dispatch(true, 81));
+    TEST_ASSERT_FALSE(q.begin(out));
+}
+
+static void test_codec_tuning_is_one_request() {
+    ChimeQueue q;
+    ChimeRequest out{};
+    q.finish(DING_STRIKE, true);
+    TEST_ASSERT_TRUE(q.submit({DING_STRIKE, 40, 1.4f, 1, false, 87}));
+    TEST_ASSERT_EQUAL(87, q.prepare_codec(true, false, 40, 77));
+    TEST_ASSERT_TRUE(q.dispatch(true, 87));
+    TEST_ASSERT_TRUE(q.begin(out));
+    TEST_ASSERT_EQUAL(87, out.codec());
+    TEST_ASSERT_EQUAL(-1, q.prepare_codec(true, true, 40, 87));
+    TEST_ASSERT_EQUAL(77, q.prepare_codec(true, false, 40, 87));
+    TEST_ASSERT_TRUE(q.submit({DING_STRIKE, 40, 1, 2, false}));
+    TEST_ASSERT_FALSE(q.dispatch(true, 87));
+    TEST_ASSERT_TRUE(q.dispatch(true, 77));
+    TEST_ASSERT_TRUE(q.begin(out));
+    TEST_ASSERT_EQUAL(77, out.codec());
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, out.scale);
 }
 
 static void test_cold_preview_preempts_boot_render_and_waits_for_all_frames() {
@@ -204,11 +280,14 @@ static void test_failed_render_cannot_block_rest_of_cache() {
 
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_silent_boot_and_first_real_alert);
     RUN_TEST(test_cold_preview_preempts_boot_render_and_waits_for_all_frames);
     RUN_TEST(test_latest_preview_and_quiet_cancellation);
     RUN_TEST(test_quiet_revokes_dispatched_and_active_previews);
     RUN_TEST(test_failed_render_cannot_block_rest_of_cache);
     RUN_TEST(test_volume);
+    RUN_TEST(test_codec_updates_only_when_idle_and_before_preview);
+    RUN_TEST(test_codec_tuning_is_one_request);
     RUN_TEST(test_shared_sound_frames);
     RUN_TEST(test_length);
     RUN_TEST(test_strike_peaks_just_under_full_scale);

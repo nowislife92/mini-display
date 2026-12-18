@@ -15,6 +15,7 @@
 //!   process takes the file (rename, read, delete) every tick.
 //! - `window-commands`: `show <page>` lines for the window process, taken the
 //!   same way: bring the window to the front on that page.
+use mini_display_core::{copilot, usage::Provider};
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -48,7 +49,7 @@ pub fn firmware_record_file(paths: &Paths) -> PathBuf {
 }
 
 /// `<state>/firmware-update.json`: identifiers of the bundled software to send
-/// over Bluetooth (with [`AppCommand::FirmwareUpdate`]).
+/// over the selected link (with [`AppCommand::FirmwareUpdate`]).
 pub fn firmware_request_file(paths: &Paths) -> PathBuf {
     paths.state_dir.join("firmware-update.json")
 }
@@ -64,7 +65,7 @@ pub fn load_firmware_request(paths: &Paths) -> Option<FirmwareRequest> {
     serde_json::from_slice(&fs::read(firmware_request_file(paths)).ok()?).ok()
 }
 
-/// A firmware update over Bluetooth, for the window.
+/// A firmware update over Bluetooth or Wi-Fi, for the window.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateSnapshot {
     /// The request it belongs to (`FirmwareRequest::id`).
@@ -149,6 +150,9 @@ pub struct AccountError {
 /// One account's row (board v2's rows, the Overview, the dropdown).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountRowSnap {
+    /// Filtered GitHub quota only. Unlimited has a reading without a meter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copilot: Option<copilot::Reading>,
     /// Its folder (what rename and reorder save under).
     pub folder: String,
     /// Its name.
@@ -163,8 +167,9 @@ pub struct AccountRowSnap {
     pub runs_out: Option<String>,
     /// The account the board shows.
     pub in_use: bool,
-    /// Codex.
-    pub codex: bool,
+    /// Usage provider.
+    #[serde(default, alias = "codex", deserialize_with = "mini_display_core::usage::deserialize_provider")]
+    pub provider: Provider,
     /// Last successful read of this folder, independent of the active account.
     #[serde(default)]
     pub read_at: Option<i64>,
@@ -180,6 +185,16 @@ pub struct AccountRowSnap {
 }
 
 impl AccountRowSnap {
+    pub(crate) fn unlimited(&self) -> bool {
+        self.copilot.as_ref().is_some_and(|r| r.monthly.is_none())
+    }
+    pub(crate) fn monthly(&self) -> Option<&copilot::Monthly> {
+        self.copilot.as_ref()?.monthly.as_ref()
+    }
+    pub(crate) fn period(&self) -> i64 {
+        self.monthly().and_then(copilot::Monthly::duration).unwrap_or(mini_display_core::runs_out::WEEK_SECS)
+    }
+
     /// On a failed poll keep the last percentage and say how old it is.
     pub(crate) fn last_update(&self, now: i64) -> String {
         match self.read_at {
@@ -319,9 +334,9 @@ pub struct StatusSnapshot {
     /// 100), and there is no session or weekly window to show.
     #[serde(default)]
     pub spend: bool,
-    /// The shown account is a Codex account (a trial).
-    #[serde(default)]
-    pub codex: bool,
+    /// Provider of the shown folder account.
+    #[serde(default, alias = "codex", deserialize_with = "mini_display_core::usage::deserialize_provider")]
+    pub provider: Provider,
     /// The connected board's env, from its INFO characteristic (`None`: not
     /// connected, or firmware from before Bluetooth updates).
     #[serde(default)]
@@ -338,7 +353,7 @@ pub struct StatusSnapshot {
     /// than this app.
     #[serde(default)]
     pub device_ota_slot: Option<u32>,
-    /// A firmware update over Bluetooth, running or just finished.
+    /// A firmware update over Bluetooth or Wi-Fi, running or just finished.
     #[serde(default)]
     pub firmware_update: Option<UpdateSnapshot>,
     /// Every account, in `account_order` (board v2).
@@ -368,17 +383,14 @@ impl StatusSnapshot {
     /// Preserve display values across an offline tray restart. These rows
     /// never enter the poll engine, its selector, or the alert detector.
     pub(crate) fn retain_readings(&mut self, previous: &Self, settings: &mini_display_core::Settings) {
-        if self.logged_out {
-            return;
-        }
-        if self.accounts.is_empty() && self.link == "starting" {
+        if !self.logged_out && self.accounts.is_empty() && self.link == "starting" {
             self.accounts = previous
                 .accounts
                 .iter()
                 .filter(|old| {
                     settings
                         .accounts()
-                        .any(|(dir, codex)| codex == old.codex && *dir == std::path::Path::new(&old.folder))
+                        .any(|(dir, codex)| codex == old.provider && *dir == std::path::Path::new(&old.folder))
                 })
                 .cloned()
                 .collect();
@@ -390,15 +402,20 @@ impl StatusSnapshot {
             }
         }
         for a in &mut self.accounts {
-            if a.read_at.is_some() || a.pct.is_some() || self.errors.iter().any(|e| e.dir == a.folder && !e.retrying) {
+            if (self.logged_out && a.provider != Provider::Copilot)
+                || a.read_at.is_some()
+                || a.pct.is_some()
+                || self.errors.iter().any(|e| e.dir == a.folder && !e.retrying)
+            {
                 continue;
             }
-            let Some(old) = previous.accounts.iter().find(|r| r.folder == a.folder && r.codex == a.codex) else {
+            let Some(old) = previous.accounts.iter().find(|r| r.folder == a.folder && r.provider == a.provider) else {
                 continue;
             };
-            if old.pct.is_none() && !previous.usage.limits.contains_key(&a.folder) {
+            if old.pct.is_none() && !old.unlimited() && !previous.usage.limits.contains_key(&a.folder) {
                 continue;
             }
+            a.copilot = old.copilot.clone();
             a.pct = old.pct;
             a.read_at = old.read_at;
             a.resets_at = old.resets_at;
@@ -429,7 +446,7 @@ impl StatusSnapshot {
             row.samples = std::mem::take(&mut row.session_samples);
             return (row, 18_000);
         }
-        (row, mini_display_core::runs_out::WEEK_SECS)
+        (row, a.period())
     }
 
     fn session(&self, a: &AccountRowSnap) -> Option<&mini_display_core::summary::Limit> {
@@ -444,7 +461,8 @@ impl StatusSnapshot {
         let same_window =
             |before: Option<i64>, after: Option<i64>| before.zip(after).is_some_and(|(a, b)| a.abs_diff(b) < 120);
         for row in &mut self.accounts {
-            let old = previous.and_then(|s| s.accounts.iter().find(|a| a.folder == row.folder && a.codex == row.codex));
+            let old =
+                previous.and_then(|s| s.accounts.iter().find(|a| a.folder == row.folder && a.provider == row.provider));
             let session =
                 self.usage.limits.get(&row.folder).and_then(|d| d.other.iter().find(|l| l.name == "5-hour limit"));
             let previous_session = old.and_then(|o| previous?.session(o));
@@ -481,7 +499,7 @@ impl StatusSnapshot {
                 weekly.and_then(|o| o.read_at.zip(o.pct)),
                 row.pct,
                 row.resets_at,
-                mini_display_core::runs_out::WEEK_SECS,
+                row.period(),
             );
             let short =
                 old.filter(|_| same_window(previous_session.and_then(|l| l.reset), session.and_then(|l| l.reset)));
@@ -552,7 +570,7 @@ impl StatusSnapshot {
             polling: e.polling,
             windowed: false,
             spend: reading.is_some_and(|r| r.meter_kind() == mini_display_core::usage::MeterKind::Spend),
-            codex: reading.is_some_and(|r| r.provider == mini_display_core::usage::Provider::Codex),
+            provider: reading.map(|r| r.provider).unwrap_or_default(),
             device_env: if s.connections.usb || s.using_lan {
                 Some("waveshare_amoled_216".into())
             } else {
@@ -579,7 +597,8 @@ impl StatusSnapshot {
                     resets_at: a.resets_at,
                     runs_out: a.runs_out.clone(),
                     in_use: a.in_use,
-                    codex: a.codex,
+                    provider: a.provider,
+                    copilot: None,
                     read_at: a.read_at,
                     stale: a.stale,
                     samples: Vec::new(),
@@ -616,6 +635,11 @@ impl StatusSnapshot {
     /// Equal apart from `updated_at`.
     pub fn same_content(&self, other: &StatusSnapshot) -> bool {
         StatusSnapshot { updated_at: 0, ..self.clone() } == StatusSnapshot { updated_at: 0, ..other.clone() }
+    }
+
+    /// Use for captions only. Delivery, setup and update checks use actual receipts.
+    pub fn displayed_link(&self) -> Option<&'static str> {
+        self.connected_over().map(|path| if self.connections.wifi_handover { "Wi-Fi" } else { path })
     }
 
     /// A background reconnect cannot mask a route that still carries data.
@@ -659,7 +683,7 @@ impl StatusSnapshot {
     }
 }
 
-fn board_offer(candidate: &str, have: &str) -> bool {
+pub(crate) fn board_offer(candidate: &str, have: &str) -> bool {
     use crate::board_software::valid_version;
     if !valid_version(candidate) {
         return false;
@@ -693,7 +717,7 @@ pub fn write_status(paths: &Paths, snap: &StatusSnapshot) -> io::Result<()> {
     write_json(status_file(paths), snap)
 }
 
-fn write_json(path: PathBuf, data: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write_json(path: PathBuf, data: &impl Serialize) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_vec(data).map_err(io::Error::other)?)?;
     fs::rename(tmp, path)
@@ -819,7 +843,14 @@ impl AppCommand {
 pub fn send_command(paths: &Paths, cmd: &AppCommand) -> io::Result<()> {
     fs::create_dir_all(&paths.state_dir)?;
     let mut f = fs::OpenOptions::new().create(true).append(true).open(commands_file(paths))?;
-    writeln!(f, "{}", cmd.encode())
+    writeln!(f, "{}", cmd.encode())?;
+    drop(f);
+    unsafe extern "C" {
+        fn md_command_written();
+    }
+    // SAFETY: the notification has no payload or lifetime requirements.
+    unsafe { md_command_written() };
+    Ok(())
 }
 
 /// Take every pending command. The file is renamed first, so a window that
@@ -932,7 +963,6 @@ pub fn load_firmware_record(paths: &Paths) -> Option<FirmwareRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn readings_survive_a_restart_but_never_cross_windows_or_accounts() {
         use mini_display_core::runs_out::WEEK_SECS;
@@ -966,7 +996,7 @@ mod tests {
         changed.record_samples(Some(&fresh));
         assert_eq!(changed.accounts[0].samples, [(3701, 3)]);
         let mut other = snap(3702, 4);
-        other.accounts[0].codex = true;
+        other.accounts[0].provider = Provider::Codex;
         other.record_samples(Some(&fresh));
         assert_eq!(other.accounts[0].samples, [(3702, 4)]);
     }
@@ -1020,10 +1050,10 @@ mod tests {
         missed.retain_readings(&startup, &settings);
         let row = &missed.accounts[0];
         assert_eq!((row.pct, row.read_at, row.stale), (Some(99), Some(100), true));
-        first.accounts[0].codex = true;
+        first.accounts[0].provider = Provider::Codex;
         first.retain_readings(&startup, &settings);
         assert_eq!(first.accounts[0].pct, None);
-        first.accounts[0].codex = false;
+        first.accounts[0].provider = Provider::Claude;
         first.logged_out = true;
         first.retain_readings(&startup, &settings);
         assert_eq!(first.accounts[0].pct, None);
@@ -1059,6 +1089,11 @@ mod tests {
         assert_eq!(s.connected_over(), Some("Wi-Fi"));
         s.connections.usb = true;
         assert_eq!(s.connected_over(), Some("USB"));
+        s.connections.wifi_handover = true;
+        assert_eq!(s.displayed_link(), Some("Wi-Fi"));
+        assert_eq!(s.connected_over(), Some("USB"));
+        s.connections.wifi_handover = false;
+        assert_eq!(s.displayed_link(), Some("USB"));
         s.using_lan = true;
         assert_eq!(s.connected_over(), Some("Wi-Fi"));
     }
@@ -1203,6 +1238,8 @@ mod tests {
         let paths = Paths::under(&dir);
         assert_eq!(load_firmware_request(&paths), None);
         let req = FirmwareRequest {
+            wifi_board: None,
+            developer: false,
             env: "waveshare_amoled_216".into(),
             version: "v1.10.0".into(),
             sha256: "00".into(),

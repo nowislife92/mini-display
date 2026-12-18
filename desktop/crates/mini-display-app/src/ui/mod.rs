@@ -93,6 +93,7 @@ const ASSETS: &[(&str, &[u8])] = bundled![
         "bell",
         "claude",
         "codex",
+        "copilot",
         "circle-dot",
     ],
 ];

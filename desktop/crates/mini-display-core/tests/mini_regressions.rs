@@ -45,7 +45,7 @@ fn row(folder: PathBuf, codex: bool) -> AccountRow {
         resets_at: Some(Local::now().timestamp() + 86400),
         runs_out: None,
         in_use: true,
-        codex,
+        provider: if codex { Provider::Codex } else { Provider::Claude },
         read_at: None,
         stale: false,
     }
