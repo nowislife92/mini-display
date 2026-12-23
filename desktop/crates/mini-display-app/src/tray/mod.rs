@@ -247,7 +247,8 @@ impl TrayApp {
                 self.menu_at = 0;
             }
             AppCommand::RetryWifi => self.send(Command::RetryWifi),
-            AppCommand::Reconnect => self.send(Command::Reconnect),
+            AppCommand::Reconnect => self.send(Command::Reconnect { manual: true }),
+            AppCommand::AfterFlash => self.send(Command::Reconnect { manual: false }),
             AppCommand::FactoryReset(id) => self.send(Command::FactoryReset(id)),
             AppCommand::BoardReset(id) => self.send(Command::BoardReset(id)),
             AppCommand::Forget => self.send(Command::Forget),

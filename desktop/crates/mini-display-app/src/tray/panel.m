@@ -483,6 +483,9 @@ void* md_panel_create(NSStatusBarButton* button, NSView* body, NSView* footer) {
     p.foot = footer;
     p.cursor = -1;
     p.releasedWhenClosed = NO;
+    // A hidden launch (open -j) still delivers status item clicks. Let the
+    // menu appear independently or it can take focus while staying invisible.
+    p.canHide = NO;
     p.hidesOnDeactivate = NO;
     p.acceptsMouseMovedEvents = YES;
     p.level = NSPopUpMenuWindowLevel;

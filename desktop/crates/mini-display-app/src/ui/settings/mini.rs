@@ -1,6 +1,9 @@
+use super::super::overview::usage;
 use super::super::widgets::{menu_button, menu_row, popover_menu, Rows};
 use super::*;
+use crate::tray::menubar;
 use gpui::{Corner, Div, FontWeight};
+use mini_display_core::account_list;
 fn other_app_connected(home: &Path, id: Option<&str>) -> bool {
     let path = home.join(".config/clawdmeter/app-status.json");
     let Some(status) = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
@@ -13,15 +16,13 @@ fn other_app_connected(home: &Path, id: Option<&str>) -> bool {
         .is_some_and(|t| (0..=ipc::STATUS_ALIVE_SECS).contains(&(mini_display_core::unix_now() - t)));
     connected && recent && id.zip(status["board_id"].as_str()).is_none_or(|(a, b)| a == b)
 }
-fn bluetooth_hint(linked: bool, permission: bool, trying: bool, paired: bool) -> &'static str {
+fn bluetooth_hint(linked: bool, permission: bool, paired: bool) -> &'static str {
     if linked {
         "Paired with this Mac"
     } else if permission {
         "Mini Display needs Bluetooth permission"
-    } else if trying {
-        "Looking for the board"
     } else if paired {
-        "Paired · waiting for a connection"
+        "Paired with this Mac"
     } else {
         "Keep the board nearby to pair"
     }
@@ -29,11 +30,11 @@ fn bluetooth_hint(linked: bool, permission: bool, trying: bool, paired: bool) ->
 
 fn setup_hint(linked: bool, permission: bool) -> &'static str {
     if permission {
-        "Allow Bluetooth access or plug in a USB data cable to change Wi-Fi."
+        "Allow Bluetooth, or plug in a USB data cable, to change Wi-Fi"
     } else if linked {
-        "Wi-Fi setup is unavailable until the board is ready."
+        "Wi-Fi setup is unavailable until the board is ready"
     } else {
-        "Connect the board over Bluetooth or with a USB data cable to change Wi-Fi."
+        "Connect by Bluetooth or USB data cable to change Wi-Fi"
     }
 }
 
@@ -279,6 +280,85 @@ impl SettingsView {
         }
         bars.child(div().w(px(24.)).text_right().text_size(px(13.)).text_color(t.text).child((step + 1).to_string()))
     }
+    fn board_account_group(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let s = &self.settings;
+        let active = self.snap.as_ref().map(menubar::in_use).unwrap_or_default();
+        let shown = s.board_selection(&active);
+        let accounts = s.accounts_in_order();
+        let full = s.board_full(shown.len());
+        let hint = if s.board_menu {
+            "Changes when your menu bar does"
+        } else if full && accounts.len() > shown.len() {
+            "The board fits four accounts"
+        } else if shown.len() == 1 && accounts.len() > 1 {
+            "At least one account stays on"
+        } else {
+            ""
+        };
+        let mut rows = group(t).child(line(
+            t,
+            "Show on the board",
+            hint,
+            Self::select(
+                t,
+                "board-accounts",
+                &[(true, "Same as menu bar"), (false, "Choose")],
+                s.board_menu,
+                cx,
+                |s, menu| s.board_menu = menu,
+            ),
+        ));
+        if s.board_menu {
+            rows = rows.child(line(
+                t,
+                "Menu bar",
+                "Choose which accounts it shows",
+                button(
+                    t,
+                    "board-menu-link",
+                    "Menu bar settings…",
+                    ButtonKind::Small,
+                    true,
+                    cx.listener(|_, _, _, cx| cx.emit(Navigate(Page::MenuBar))),
+                ),
+            ));
+        } else {
+            for (i, (dir, provider)) in accounts.into_iter().enumerate() {
+                let checked = shown.iter().any(|(d, _)| *d == dir);
+                let enabled = if checked { shown.len() > 1 } else { !full };
+                let label = self.account(dir, provider).label;
+                let dir = dir.clone();
+                let active = active.clone();
+                rows = rows.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .min_h(px(52.))
+                        .gap(px(8.))
+                        .child(usage::glyph(t, provider, 14.))
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .child(toggle(
+                            t,
+                            ("board-account", i),
+                            checked,
+                            enabled,
+                            cx.listener(move |v, _, _, cx| {
+                                v.save(|s, _| s.toggle_board_account(&active, &dir));
+                                cx.notify();
+                            }),
+                        )),
+                );
+            }
+        }
+        div().flex().flex_col().child(rows).child(
+            div()
+                .mt(px(7.))
+                .pl(px(2.))
+                .text_size(px(12.5))
+                .text_color(t.dim)
+                .child("Accounts that aren’t on the board warn you on this Mac only."),
+        )
+    }
     pub(super) fn display_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
         let screen = group(t)
@@ -298,7 +378,7 @@ impl SettingsView {
             .child(line(
                 t,
                 "Big number",
-                "On each account's tile",
+                "On each account’s tile",
                 Self::select(t, "percent-used", &[(false, "% left"), (true, "% used")], s.percent_used, cx, |s, v| {
                     s.percent_used = v
                 }),
@@ -323,11 +403,11 @@ impl SettingsView {
                 t,
                 "Adjust",
                 match s.brightness_mode {
-                    0 if !monitor => "This monitor doesn't share its brightness. Choose Manual to set it here.",
+                    0 if !monitor => "This monitor doesn’t share its brightness. Choose Manual to set it here.",
                     1 if !monitor => {
-                        "Uses the day and night levels for your time zone. Match Mac isn't available with this monitor."
+                        "Uses the day and night levels for your time zone. Match Mac isn’t available with this monitor."
                     }
-                    _ if !monitor => "Uses the levels you set below. Match Mac isn't available with this monitor.",
+                    _ if !monitor => "Uses the levels you set below. Match Mac isn’t available with this monitor.",
                     0 => "Follows your Mac. Keeps the last level while the display is asleep.",
                     1 => "Uses the day and night levels for your time zone.",
                     _ => "Uses the levels you set below.",
@@ -372,6 +452,8 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(title(t, "Display", "How the screen on your board looks"))
+            .child(heading_group(t, "Accounts"))
+            .child(self.board_account_group(t, cx))
             .child(heading_group(t, "Look"))
             .child(screen)
             .child(heading_group(t, "Brightness"))
@@ -686,7 +768,13 @@ impl SettingsView {
                             .font_weight(FontWeight(550.))
                             .child(name)
                             .when(!detail.is_empty(), |d| {
-                                d.child(div().text_size(px(12.)).text_color(t.dim).child(detail))
+                                d.child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(t.dim)
+                                        .child(detail),
+                                )
                             }),
                     )
                     .child(div().w(px(column)).flex_none().child(mac_toggle))
@@ -773,7 +861,7 @@ impl SettingsView {
                     .child(line(
                         t,
                         "Show waiting chats",
-                        "On the board, in the menu panel and on Usage",
+                        "On the board, in the menu panel and on Waiting",
                         Self::flip(t, "orca-chats", s.orca_chats, cx, |s, v| s.orca_chats = v),
                     ))
                     .child(line(
@@ -855,17 +943,20 @@ impl SettingsView {
             header = header.child(div().size(px(4.)).rounded_full().bg(gpui::rgb(dot))).child(status);
         }
         screen = screen.child(header);
-        for pair in data
-            .accounts
-            .iter()
-            .filter(|r| r.provider != mini_display_core::usage::Provider::Copilot)
-            .take(4)
-            .collect::<Vec<_>>()
-            .chunks(2)
-        {
-            let mut group = div().flex().flex_1().gap(px(4.));
-            for row in pair {
-                let name = self.settings.account_label(&PathBuf::from(&row.folder)).unwrap_or(&row.label);
+        let rows = self.settings.board_rows(&menubar::in_use(data), data.account.as_deref().map(Path::new));
+        let detail = rows.len() == 1;
+        let columns = if rows.len() == 4 { 2 } else { 1 };
+        for pair in rows.chunks(columns) {
+            let mut group = div().flex().flex_1().min_h_0().gap(px(4.));
+            for &(dir, provider) in pair {
+                let row = self.account(dir, provider);
+                let name = account_list::label(
+                    &self
+                        .settings
+                        .account_label(dir)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| mini_display_core::payload::account_name(dir, Some(&self.paths.home))),
+                );
                 let val =
                     row.pct.map(|p| if self.settings.percent_used { p.min(100) } else { 100u32.saturating_sub(p) });
                 let mut tile = div()
@@ -875,15 +966,29 @@ impl SettingsView {
                     .min_w_0()
                     .rounded(px(6.))
                     .bg(color(0xffffff, 0x242424))
-                    .p(px(5.))
+                    .px(px(5.))
                     .justify_center()
-                    .child(div().truncate().text_size(px(9.)).child(name.to_owned()))
+                    .line_height(px(12.))
+                    .child(div().truncate().text_size(px(9.)).child(name))
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .line_height(px(if detail { 30. } else { 16. }))
+                            .text_size(px(if detail { 26. } else { 15. }))
                             .font_weight(FontWeight(620.))
                             .child(val.map_or_else(|| "–".into(), |n| format!("{n}%"))),
                     );
+                if detail {
+                    if let Some(reset) = row.resets_at.and_then(|at| chrono::DateTime::from_timestamp(at, 0)) {
+                        let reset = reset.with_timezone(&chrono::Local);
+                        tile = tile.child(div().text_size(px(9.)).child(
+                            reset.format(if h12 { "Resets %a %-I:%M %p" } else { "Resets %a %H:%M" }).to_string(),
+                        ));
+                    }
+                    if let Some(forecast) = row.runs_out {
+                        tile = tile.child(div().text_size(px(9.)).text_color(dim).truncate().child(forecast));
+                    }
+                    tile = tile.child(div().mt(px(6.)).text_size(px(9.)).child("Weekly"));
+                }
                 if let Some(n) = val {
                     let used_up = row.pct.is_some_and(|p| p >= 100);
                     tile = tile.child(
@@ -908,7 +1013,7 @@ impl SettingsView {
         let name = if env.is_some() || snap.is_some_and(|s| s.connected_over().is_some()) {
             "AMOLED 2.16"
         } else {
-            "Looking for your board"
+            "Mini Display"
         };
         let version = snap.and_then(|s| s.device_ver.clone());
         let links = snap.map(|s| s.connections.clone()).unwrap_or_default();
@@ -921,7 +1026,8 @@ impl SettingsView {
         let ssid = mini_display_ble::wifi::known_network(&self.paths.state_dir)
             .or_else(|| snap.and_then(|s| s.device_name.as_deref())?.strip_prefix("Wi-Fi · ").map(str::to_owned));
         let needs_access = !linked && links.ble_needs_permission;
-        let trying_ble = !needs_access && links.ble_pending;
+        let trying_ble = !needs_access && !linked && links.ble_connecting;
+        let trying_wifi = !lan && links.wifi_connecting;
         let active = snap.and_then(|s| s.displayed_link()).map(|path| if path == "USB" { "USB cable" } else { path });
         let last = snap
             .and_then(|s| s.last_write_at)
@@ -939,15 +1045,11 @@ impl SettingsView {
         let (summary, subtitle, color) = if installing {
             ("Board update in progress".into(), "Keep the board on and this Mac awake.".into(), t.accent)
         } else if links.wifi_handover && snap.is_some_and(|s| s.last_write_at.is_none()) {
-            ("Connecting over Wi-Fi…".into(), last, t.dim)
+            ("Board connected".into(), last, t.dim)
         } else if let Some(path) = active {
             (format!("Sending usage over {path}"), format!("{last}{backup}"), t.ok)
         } else {
-            (
-                "Board is off or out of reach".into(),
-                "It reconnects by itself over Wi-Fi, USB or Bluetooth when it’s back.".into(),
-                t.mark,
-            )
+            ("Board is off or out of reach".into(), "It reconnects by itself when it’s back".into(), t.mark)
         };
         let power = if active.is_none() {
             "Battery –".into()
@@ -984,11 +1086,11 @@ impl SettingsView {
             .py(px(14.))
             .child(if active.is_none() { offline_outline(t) } else { self.miniature(snap) })
             .child(info);
-        let unavailable = ssid.is_some() && !lan && !links.wifi_pending;
+        let unavailable = ssid.is_some() && !lan;
         let radio = |glyph: &'static str, label: &'static str, on: bool, trying: bool, help: String| {
             use gpui::{percentage, Animation, AnimationExt, Transformation};
             let busy = glyph == "usb" && links.usb_busy;
-            let problem = glyph == "wifi" && unavailable || busy;
+            let problem = glyph == "wifi" && unavailable && !trying || busy;
             let status = if busy {
                 "In use by another app"
             } else if on {
@@ -996,9 +1098,7 @@ impl SettingsView {
             } else if trying {
                 "Connecting…"
             } else if problem {
-                "Can't reach"
-            } else if glyph == "wifi" && ssid.is_none() {
-                "Not set up"
+                "Can’t reach"
             } else {
                 "Not connected"
             };
@@ -1090,7 +1190,6 @@ impl SettingsView {
                     None => "Connected",
                 }
             ),
-            Some(n) if unavailable => format!("{n} · the board isn’t answering"),
             Some(n) => n.into(),
             None => "Set up over USB or Bluetooth".into(),
         };
@@ -1103,19 +1202,17 @@ impl SettingsView {
                 "usb",
                 "USB cable",
                 usb,
-                links.usb_pending,
+                false,
                 if links.usb_busy {
                     "Plugged into this Mac"
                 } else if usb {
                     "Plugged into this Mac · charging"
-                } else if links.usb_pending {
-                    "Identifying the board"
                 } else {
                     "Not plugged into this Mac"
                 }
                 .into(),
             ))
-            .child(radio("wifi", "Wi-Fi", lan, links.wifi_pending, wifi_text).child(button(
+            .child(radio("wifi", "Wi-Fi", lan, trying_wifi, wifi_text).child(button(
                 t,
                 "wifi",
                 if unavailable && !can_setup {
@@ -1126,7 +1223,7 @@ impl SettingsView {
                     "Set up Wi-Fi…"
                 },
                 ButtonKind::Normal,
-                !installing && !self.wifi_pending && (unavailable || can_setup),
+                !installing && !self.wifi_pending && (unavailable && !trying_wifi || can_setup),
                 cx.listener(move |v, _, w, cx| {
                     w.focus(&v.reset_focus);
                     if unavailable && !can_setup {
@@ -1142,7 +1239,7 @@ impl SettingsView {
                     "Bluetooth",
                     linked,
                     trying_ble,
-                    bluetooth_hint(linked, needs_access, trying_ble, self.paths.ble_address_file().exists()).into(),
+                    bluetooth_hint(linked, needs_access, self.paths.ble_address_file().exists()).into(),
                 )
                 .when(needs_access, |row| {
                     row.child(button(
@@ -1280,7 +1377,7 @@ impl SettingsView {
                 t,
                 "Reinstall over USB",
                 if supported {
-                    "If the board won't start or connect. Plug it into this Mac first."
+                    "If the board won’t start or connect. Plug it into this Mac first."
                 } else {
                     crate::board_software::MISSING
                 },
@@ -1363,7 +1460,7 @@ impl SettingsView {
         if let Some((tone, msg)) = &self.device.unpair {
             software = software.child(notice(t, *tone, msg.clone()));
         }
-        let header = format!("{name} · {}", version.as_deref().unwrap_or("–"));
+        let header = version.map_or_else(|| name.to_owned(), |v| format!("{name} · {v}"));
         let mut page = div().flex().flex_col().child(title(t, "Board", header)).child(top);
         if self.paths.state_dir.join("pair-again").exists() {
             page=page.child(panel(t).py(px(14.)).child("Pair your board")
@@ -1401,13 +1498,11 @@ mod tests {
     use super::*;
     #[test]
     fn permission_precedes_pairing_and_background_retries() {
-        for trying in [true, false] {
-            assert_eq!(bluetooth_hint(false, true, trying, true), "Mini Display needs Bluetooth permission");
-        }
-        assert_eq!(bluetooth_hint(true, false, false, true), "Paired with this Mac");
-        assert_eq!(bluetooth_hint(false, false, true, true), "Looking for the board");
+        assert_eq!(bluetooth_hint(false, true, true), "Mini Display needs Bluetooth permission");
+        assert_eq!(bluetooth_hint(true, false, true), "Paired with this Mac");
+        assert_eq!(bluetooth_hint(false, false, true), "Paired with this Mac");
         assert!(setup_hint(false, true).contains("Allow Bluetooth"));
-        assert!(setup_hint(false, false).contains("over Bluetooth"));
+        assert!(setup_hint(false, false).contains("by Bluetooth"));
     }
 
     #[test]

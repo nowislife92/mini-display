@@ -122,7 +122,7 @@ impl OverviewView {
         let note = if s.desk.is_none() {
             "Desk Status unavailable"
         } else if s.desk_failed {
-            "That didn't go through"
+            "That didn’t go through"
         } else {
             ""
         };

@@ -10,6 +10,7 @@ use crate::account_list::{self, AccountList};
 use crate::board_v2::{BoardV2, NightClock, V2Settings, V2Write};
 use crate::desk::DeskView;
 use crate::orca::{RepoBadge, Snapshot};
+use crate::runs_out::Restart;
 use chrono::{DateTime, TimeZone, Utc};
 
 use crate::attention::{Alert, AttentionState};
@@ -168,6 +169,8 @@ pub struct AccountRow {
     pub expected: Option<u32>,
     /// When the week resets (unix seconds).
     pub resets_at: Option<i64>,
+    /// When an extra reset started the week over.
+    pub since: Option<i64>,
     /// "out in 12h", "on pace", "limit reached".
     pub runs_out: Option<String>,
     /// The account the device shows.
@@ -178,6 +181,8 @@ pub struct AccountRow {
     pub read_at: Option<i64>,
     /// Its numbers are stale or a newer poll failed.
     pub stale: bool,
+    /// What the next start needs to know an extra reset again.
+    pub restarts: (Restart, Restart),
 }
 
 /// One waiting chat (board v2 and the app).
@@ -559,7 +564,9 @@ impl Engine {
             if let Some(a) = &shown {
                 log::info!("active plan: {}", a.display());
             }
-            self.shown_changed |= shown.is_some();
+            // With only unread accounts on the board, the hidden one's
+            // numbers must leave it too.
+            self.shown_changed |= shown.is_some() || self.auto_active.is_some();
             self.active = shown;
         } else if auto != self.shown_auto {
             // The same account picked another way (`al`: the selector's
@@ -578,6 +585,29 @@ impl Engine {
     /// History from events.log at start-up (no `e` is emitted for it).
     pub fn seed_events(&mut self, events: &[HookEvent]) {
         self.activity.seed(events);
+    }
+
+    /// The extra resets known before this start.
+    pub fn seed_restarts(&mut self, folder: &std::path::Path, week: &Restart, session: &Restart) {
+        if let Some(dir) = self.settings.accounts().map(|(d, _)| d).find(|d| *d == folder).cloned() {
+            let st = self.accounts.entry(dir).or_default();
+            (st.week_restart, st.session_restart) = (week.clone(), session.clone());
+        }
+    }
+
+    /// Readings kept by a version that didn't look for them, to find an extra reset in the
+    /// windows still running (`(series, end)` for the week and the session).
+    pub fn seed_readings(
+        &mut self,
+        folder: &std::path::Path,
+        week: (&[(i64, u32)], Option<i64>),
+        session: (&[(i64, u32)], Option<i64>),
+    ) {
+        let Some(dir) = self.settings.accounts().map(|(d, _)| d).find(|d| *d == folder).cloned() else { return };
+        let st = self.accounts.entry(dir).or_default();
+        for (restart, (series, end)) in [(&mut st.week_restart, week), (&mut st.session_restart, session)] {
+            series.iter().for_each(|&(at, used)| restart.observe(at, used, end));
+        }
     }
 
     /// One live hook event.
@@ -967,7 +997,10 @@ impl Engine {
             if let Ok(reading) = &r.result {
                 let mut announced_limit = false;
                 let mut announced_back = false;
-                for ev in self.warnings.observe(&dir, reading, now, !r.idle) {
+                let (week, session) = st.restarts_after(now, reading, r.idle || probed);
+                let mut events = self.warnings.restarted(&dir, reading, now, &week, &session);
+                events.extend(self.warnings.observe(&dir, reading, now, !r.idle));
+                for ev in events {
                     if self.settings.warnings_off.contains(&dir) {
                         continue;
                     }
@@ -1079,7 +1112,7 @@ impl Engine {
         // goes out like a device setting: that account is stale by then,
         // so it waits for the next poll or alert.
         let auto = self.shows_auto_named();
-        if self.active.is_some() && !active_fresh {
+        if !active_fresh && (self.active.is_some() || self.auto_active.is_some()) {
             if self.active != prev_active {
                 self.shown_changed = true;
             } else if auto != self.shown_auto {
@@ -1139,7 +1172,24 @@ impl Engine {
     /// would put on the device: the account while it's readable, else the
     /// selector's pick ([`Engine::shown_choice`]).
     fn shows(&self, choice: Option<&PathBuf>) -> Option<PathBuf> {
-        choice.filter(|d| self.readable(d)).cloned().or_else(|| self.orca_choice()).or_else(|| self.auto_active.clone())
+        let rows = self.board_choices();
+        let visible = |d: &PathBuf| rows.iter().any(|(dir, _)| *dir == d);
+        choice
+            .filter(|d| visible(d) && self.readable(d))
+            .cloned()
+            .or_else(|| self.orca_choice().filter(visible))
+            .or_else(|| {
+                // The automatic choice may be hidden: then the first one on
+                // the board with numbers, a readable one before a stale one.
+                let auto = self.auto_active.as_ref()?;
+                let read = |d: &PathBuf| self.accounts.get(d).is_some_and(|a| a.last.is_some());
+                std::iter::once(auto)
+                    .filter(|d| visible(d))
+                    .chain(rows.iter().map(|(d, _)| *d).filter(|d| self.readable(d)))
+                    .chain(rows.iter().map(|(d, _)| *d).filter(|d| read(d)))
+                    .next()
+                    .cloned()
+            })
     }
 
     /// Orca's account, while it's a listed Claude folder that can be read.
@@ -1154,14 +1204,14 @@ impl Engine {
     /// Whether `choice` would show the most recent account: it is that
     /// choice (`None`), or a chosen account that can't be read.
     fn shows_auto(&self, choice: Option<&PathBuf>) -> bool {
-        choice.is_none_or(|d| !self.readable(d))
+        choice.is_none_or(|d| !self.readable(d) || !self.board_choices().iter().any(|(dir, _)| *dir == d))
     }
 
     /// `al` as the device gets it: whether the shown account is the latest
     /// active one, with two or more accounts (with one nothing is named, so
     /// a change there is nothing to send).
     fn shows_auto_named(&self) -> bool {
-        self.settings.accounts().nth(1).is_some() && self.shows_auto(self.settings.chosen_account())
+        self.board_choices().len() > 1 && self.shows_auto(self.settings.chosen_account())
     }
 
     /// An account with a reading whose last [`STALE_AFTER_MISSES`] polls
@@ -1182,7 +1232,7 @@ impl Engine {
     /// `None` when none would.
     pub fn next_device_account(&self, now: i64) -> Option<Option<PathBuf>> {
         // In the owner's order (the board's rows, the Accounts page).
-        let accounts: Vec<&PathBuf> = self.settings.accounts_in_order().into_iter().map(|(d, _)| d).collect();
+        let accounts: Vec<&PathBuf> = self.board_choices().into_iter().map(|(d, _)| d).collect();
         if accounts.len() < 2 {
             return None;
         }
@@ -1343,32 +1393,17 @@ impl Engine {
             .or_else(|| dirs.first().cloned())
     }
 
-    /// Retain both in-use profiles when more accounts exist than tiles.
+    /// The accounts the board may show. The Next button goes round these.
+    fn board_choices(&self) -> Vec<(&PathBuf, Provider)> {
+        self.settings.board_selection(&[self.in_use(false), self.in_use(true)])
+    }
+
+    /// The tiles on the board now, in order.
     fn board_accounts(&self) -> Vec<(&PathBuf, Provider)> {
-        let ordered = self.settings.accounts_in_order();
-        if self.device_mini && self.settings.device_layout == DeviceLayout::One {
-            // Match the usage frame, including automatic fallback from an unreadable pin.
-            let chosen = self.active.as_ref().or_else(|| self.settings.chosen_account());
-            return chosen
-                .and_then(|d| ordered.iter().find(|(dir, _)| *dir == d))
-                .or_else(|| ordered.first())
-                .copied()
-                .into_iter()
-                .collect();
+        if !self.device_mini {
+            return self.board_choices();
         }
-        let mut shown: Vec<_> = ordered.iter().take(account_list::LIST_MAX).copied().collect();
-        let active = [self.in_use(false), self.in_use(true)];
-        for dir in active.iter().flatten() {
-            if !shown.iter().any(|(d, _)| *d == dir) {
-                if let Some(slot) = shown.iter_mut().rev().find(|(d, _)| !active.iter().flatten().any(|a| a == *d)) {
-                    if let Some(a) = ordered.iter().find(|(d, _)| *d == dir) {
-                        *slot = *a;
-                    }
-                }
-            }
-        }
-        shown.sort_by_key(|row| ordered.iter().position(|x| x == row));
-        shown
+        self.settings.board_rows(&[self.in_use(false), self.in_use(true)], self.active.as_deref())
     }
 
     fn label_for(&self, dir: &PathBuf) -> String {
@@ -1397,7 +1432,7 @@ impl Engine {
                     utc(now),
                 );
                 if let Some(w) = last.and_then(|r| r.week.as_ref()).filter(|_| e.w.is_some()) {
-                    let metrics = crate::runs_out::weekly(w, now);
+                    let metrics = crate::runs_out::weekly(w, now, st.and_then(|a| a.week_restart.since()));
                     e.e = metrics.expected;
                     e.o = metrics.forecast.and_then(crate::runs_out::RunsOut::board_minutes);
                 }
@@ -1605,6 +1640,12 @@ impl Engine {
     ///
     /// Call [`Engine::mark_outgoing`] after a successful write.
     pub fn next_outgoing(&mut self, now: i64, host: HostClock) -> Option<Outgoing> {
+        // The board can only alert for a tile it shows. Looked at here, not when
+        // the event comes: the same poll can put its account on the board.
+        if !self.mini_events.is_empty() {
+            let shown: Vec<PathBuf> = self.board_accounts().into_iter().map(|(d, _)| d.clone()).collect();
+            self.mini_events.retain(|e| shown.contains(&e.folder));
+        }
         let s = self.v2_settings();
         if let Some(w) = self.v2.next_urgent(&s, self.night_clock(now, host)) {
             return Some(Outgoing::V2(w));
@@ -1612,6 +1653,19 @@ impl Engine {
         if self.list_overdue(now) {
             if let Some(l) = self.next_list_write(now) {
                 return Some(Outgoing::List(l));
+            }
+        }
+        // A changed roster takes precedence over a usage replay or chat.
+        // Metadata follows on the next tick, before any indexed alert.
+        if self.device_mini {
+            if let Some(list) = self.next_list_write(now) {
+                if self
+                    .sent_list
+                    .as_ref()
+                    .is_none_or(|old| old.ma.iter().map(|a| &a.n).ne(list.ma.iter().map(|a| &a.n)))
+                {
+                    return Some(Outgoing::List(list));
+                }
             }
         }
         if let Some(m) = self.mini_write(now) {
@@ -1673,8 +1727,10 @@ impl Engine {
             utc(now).with_timezone(&chrono::Local).date_naive(),
         );
         for (dir, _) in self.settings.accounts() {
-            if let Some(r) = self.accounts.get(dir).and_then(|a| a.last.as_ref()) {
-                summary.limits.insert(dir.display().to_string(), crate::summary::AccountDetail::new(r, now));
+            let Some(a) = self.accounts.get(dir) else { continue };
+            if let Some(r) = &a.last {
+                let detail = crate::summary::AccountDetail::new(r, now, &a.week_restart, &a.session_restart);
+                summary.limits.insert(dir.display().to_string(), detail);
             }
         }
         summary
@@ -1686,7 +1742,8 @@ impl Engine {
             runs_out::{pace, RunsOut, WEEK_SECS},
             warnings::Notice,
         };
-        let reading = self.accounts.get(&event.folder)?.last.as_ref()?;
+        let state = self.accounts.get(&event.folder)?;
+        let reading = state.last.as_ref()?;
         let name =
             self.settings.mac_label(&event.folder).map(str::to_owned).unwrap_or_else(|| self.label_for(&event.folder));
         let (window, period, lane) = match event.lane.as_str() {
@@ -1700,7 +1757,9 @@ impl Engine {
             Notice::Threshold(100) => ("Limit reached".to_owned(), format!("Its {lane} limit is used up.")),
             Notice::Threshold(p) => (format!("Reached {p}%"), format!("{left}% of its {lane} limit is left.")),
             Notice::Forecast => {
-                let RunsOut::In(seconds) = pace(window, event.at, period)?.out else { return None };
+                let restart = if event.lane == "session" { &state.session_restart } else { &state.week_restart };
+                let since = restart.since_for(window.resets_at.map(|t| t.timestamp()));
+                let RunsOut::In(seconds) = pace(window, event.at, period, since)?.out else { return None };
                 let until = window.resets_at?.timestamp() - event.at;
                 let hours = ((seconds + 1800) / 3600).max(1);
                 let estimate = if seconds < 3600 {
@@ -1733,7 +1792,8 @@ impl Engine {
                 let last = st.and_then(|a| a.last.as_ref());
                 let e = account_list::entry(&self.label_for(dir), last, provider, false, false, utc(now));
                 let week = last.and_then(|r| r.week.as_ref()).filter(|_| e.w.is_some());
-                let metrics = week.map(|w| crate::runs_out::weekly(w, now)).unwrap_or_default();
+                let since = st.and_then(|a| a.week_restart.since()).filter(|_| week.is_some());
+                let metrics = week.map(|w| crate::runs_out::weekly(w, now, since)).unwrap_or_default();
                 let cap = last.filter(|r| r.is_spend_only()).and_then(|r| r.spend.as_ref());
                 AccountRow {
                     folder: dir.clone(),
@@ -1744,11 +1804,13 @@ impl Engine {
                         .and_then(|s| s.resets_at)
                         .or_else(|| week.and_then(|w| w.resets_at))
                         .map(|t| t.timestamp()),
+                    since,
                     runs_out: metrics.forecast.map(crate::runs_out::label),
                     in_use: in_use[(provider == Provider::Codex) as usize].as_ref() == Some(dir),
                     provider,
                     read_at: st.and_then(|a| a.last_ok_at),
                     stale: st.is_some_and(|a| a.misses > 0 && a.last.is_some()),
+                    restarts: st.map(|a| (a.week_restart.clone(), a.session_restart.clone())).unwrap_or_default(),
                 }
             })
             .collect()
@@ -1833,8 +1895,10 @@ impl Engine {
             || self.sent_tf != Some(tf)
             || self.sent_clock_on != Some(clock.is_some());
 
-        let (mut payload, kind) = if self.logged_out || (self.codex_gone && self.active.is_none()) {
-            if !(self.fresh_poll || self.attention.pending()) {
+        let (mut payload, kind) = if self.logged_out
+            || ((self.codex_gone || self.shown_changed) && self.active.is_none())
+        {
+            if !(self.fresh_poll || self.attention.pending() || self.shown_changed) {
                 return None;
             }
             (Payload::no_data(), WriteKind::NoData)
@@ -1873,7 +1937,7 @@ impl Engine {
             // Which account, with two or more: the device names it when it
             // changes (and now and then), "Auto:" for the most recent one,
             // and starts its rate math over on another account's numbers.
-            if self.settings.accounts().nth(1).is_some() {
+            if self.board_choices().len() > 1 {
                 p.an = self.active.as_ref().map(|a| crate::payload::account_name(a, self.home.as_deref()));
                 p.al = p.an.as_ref().and(self.shows_auto_named().then_some(1));
             }
@@ -4283,6 +4347,246 @@ mod tests {
         assert_eq!(l.ma.len(), 4);
         assert_eq!(l.ma[3].n, "~/e");
         assert_eq!(l.ma[3].u, Some(1));
+    }
+
+    /// Everything the board would get over the next ticks, in order.
+    fn sent(e: &mut Engine, from: i64) -> Vec<serde_json::Value> {
+        let clock = HostClock { utc_offset_secs: 0, prefers_12h: true };
+        (from..from + 12)
+            .filter_map(|now| {
+                let o = e.next_outgoing(now, clock)?;
+                e.mark_outgoing(now, &o);
+                let bytes = match &o {
+                    Outgoing::Mini(data, _) => data.clone(),
+                    Outgoing::Usage(w) => w.payload.encode(512),
+                    Outgoing::List(l) => l.encode(),
+                    Outgoing::V2(w) => w.bytes.clone(),
+                };
+                Some(serde_json::from_slice(&bytes).unwrap())
+            })
+            .collect()
+    }
+    fn mini_four() -> Engine {
+        let mut e = four(true);
+        e.set_device_mini(true);
+        e.set_device_v2(true);
+        sent(&mut e, T0);
+        e
+    }
+    fn hide(e: &mut Engine, dirs: &[&str]) {
+        let mut s = e.settings().clone();
+        s.board_hidden = dirs.iter().map(PathBuf::from).collect();
+        e.update_settings(s);
+    }
+    fn names(v: &serde_json::Value) -> Vec<&str> {
+        v["ma"].as_array().unwrap().iter().map(|r| r["n"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_new_choice_goes_first_and_brings_matching_rows() {
+        for (hidden, left) in [
+            (&["/h/d"][..], &["Personal", "Work", "Codex"][..]),
+            (&["/h/d", "/h/p"], &["Work", "Codex"]),
+            (&["/h/d", "/h/p", "/h/.codex"], &["Work"]),
+        ] {
+            let mut e = mini_four();
+            hide(&mut e, hidden);
+            let out = sent(&mut e, T0 + 20);
+            assert_eq!(names(&out[0]), left);
+            let rows: Vec<_> = out[1]["md"]["rows"].as_array().unwrap().iter().map(|r| r[0].clone()).collect();
+            assert_eq!(rows, left, "the detail rows follow on the next tick");
+            for usage in out.iter().filter(|v| v.get("s").is_some()) {
+                assert_ne!(usage["an"], "~/p", "{usage}");
+                assert_eq!(usage.get("an").is_some(), left.len() > 1, "one account isn't named");
+            }
+            assert_eq!(e.status(T0).accounts.len(), 4, "the app keeps them all");
+            hide(&mut e, &[]);
+            assert_eq!(names(&sent(&mut e, T0 + 40)[0]).len(), 4);
+        }
+    }
+
+    #[test]
+    fn a_hidden_account_never_alerts_and_a_shown_one_still_does() {
+        for (dir, alerts) in [("/h/p", 0), ("/h/w", 1)] {
+            let mut e = mini_four();
+            hide(&mut e, &["/h/p"]);
+            sent(&mut e, T0 + 20);
+            e.mini_events.push_back(crate::warnings::Event {
+                folder: dir.into(),
+                lane: "week".into(),
+                notice: crate::warnings::Notice::Back,
+                at: T0 + 40,
+            });
+            let out = sent(&mut e, T0 + 40);
+            let got: Vec<_> = out.iter().filter(|v| v["md"].get("alert").is_some()).collect();
+            assert_eq!(got.len(), alerts, "{dir}");
+            if let Some(a) = got.first() {
+                assert_eq!(a["md"]["alert"], serde_json::json!([0, 1, "Work"]), "its place among the shown");
+            }
+        }
+    }
+
+    #[test]
+    fn an_alert_does_not_follow_an_account_off_the_board_and_back() {
+        let mut e = mini_four();
+        hide(&mut e, &["/h/p"]);
+        sent(&mut e, T0 + 20);
+        let event = |folder: &str| crate::warnings::Event {
+            folder: folder.into(),
+            lane: "week".into(),
+            notice: crate::warnings::Notice::Back,
+            at: T0 + 40,
+        };
+        let clock = HostClock { utc_offset_secs: 0, prefers_12h: true };
+        e.mini_events.push_back(event("/h/w"));
+        hide(&mut e, &["/h/w"]);
+        e.next_outgoing(T0 + 40, clock);
+        hide(&mut e, &[]);
+        assert!(sent(&mut e, T0 + 41).iter().all(|v| v["md"].get("alert").is_none()));
+        // One that came up while hidden is dropped at the next tick.
+        hide(&mut e, &["/h/w"]);
+        for (at, pct) in [(T0 + 60, 99), (T0 + 120, 100)] {
+            e.on_poll_results(at, vec![(PathBuf::from("/h/w"), Ok(weekly(pct, 0)))]);
+        }
+        assert!(sent(&mut e, T0 + 121).iter().all(|v| v["md"].get("alert").is_none()));
+        assert!(e.mini_events.is_empty());
+    }
+
+    #[test]
+    fn the_rise_that_puts_an_account_on_the_board_still_alerts() {
+        let mut e =
+            Engine::new(settings("config_dirs = ~/a, ~/b\nboard_accounts = menu\naccount_labels = A: ~/a, B: ~/b\n"));
+        e.set_home(PathBuf::from("/h"));
+        e.set_device_multi(true);
+        e.set_device_mini(true);
+        e.set_limit_alert_supported(Some("mini-2.9.8"));
+        let poll = |e: &mut Engine, at, a, b| {
+            let read = [("/h/a", a), ("/h/b", b)].map(|(d, p)| (PathBuf::from(d), Ok(weekly(p, 0))));
+            e.on_poll_results(at, read.to_vec());
+        };
+        poll(&mut e, T0, 10, 98);
+        poll(&mut e, T0 + 60, 12, 98);
+        assert_eq!(names(&sent(&mut e, T0 + 61)[0]), ["A"]);
+        poll(&mut e, T0 + 120, 12, 100);
+        let out = sent(&mut e, T0 + 121);
+        assert_eq!(names(&out[0]), ["B"]);
+        assert!(out.iter().any(|v| v["md"]["alert"] == serde_json::json!([0, 3, "B"])), "{out:?}");
+    }
+
+    #[test]
+    fn a_reading_worked_out_from_the_last_one_confirms_no_reset() {
+        let mut a = AccountState::default();
+        let polled = |pct, probe| probe::Polled { result: Ok(weekly(pct, 0)), idle: false, probe, idle_miss: None };
+        a.record_polled(T0, polled(100, probe::ProbeRun::Answered));
+        a.record_polled(T0 + 600, polled(1, probe::ProbeRun::Answered));
+        a.record_polled(T0 + 1200, polled(1, probe::ProbeRun::NotRun));
+        assert_eq!((a.week_restart.since(), a.week_restart.confirmed()), (Some(T0 + 600), None));
+        a.record_polled(T0 + 1300, polled(1, probe::ProbeRun::Answered));
+        assert_eq!(a.week_restart.confirmed(), Some(T0 + 600));
+    }
+
+    #[test]
+    fn next_and_a_pin_stay_within_the_shown_accounts() {
+        let mut e = mini_four();
+        hide(&mut e, &["/h/p", "/h/d"]);
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            let Some(next) = e.next_device_account(T0) else { break };
+            seen.extend(next.clone());
+            let mut s = e.settings().clone();
+            s.device_account = next;
+            e.update_settings(s);
+        }
+        assert!(seen.iter().any(|d| d.ends_with(".codex")), "{seen:?}");
+        assert!(seen.iter().all(|d| !d.ends_with("p") && !d.ends_with("d")), "{seen:?}");
+        let mut s = e.settings().clone();
+        s.device_account = Some("/h/p".into());
+        e.update_settings(s);
+        assert_ne!(e.active, Some("/h/p".into()), "a pinned account that is hidden");
+        hide(&mut e, &["/h/p", "/h/d", "/h/.codex"]);
+        assert_eq!(e.next_device_account(T0), None, "one shown: the button does nothing");
+    }
+
+    #[test]
+    fn only_an_unread_account_shown_clears_the_hidden_numbers() {
+        let mut e = mini_four();
+        hide(&mut e, &["/h/p", "/h/w", "/h/.codex"]);
+        assert_eq!(e.active, None);
+        let out = sent(&mut e, T0 + 20);
+        assert_eq!(names(&out[0]), ["Dev"]);
+        assert!(out.iter().any(|v| v["ok"] == false), "{out:?}");
+        assert!(out.iter().all(|v| v.get("s").is_none()), "{out:?}");
+        hide(&mut e, &[]);
+        assert!(sent(&mut e, T0 + 40).iter().any(|v| v.get("s").is_some()), "and they come back");
+    }
+
+    #[test]
+    fn menu_mode_swaps_tiles_with_the_account_in_use() {
+        let mut e = mini_four();
+        e.set_orca_active(Some("/h/p".into()));
+        let mut s = e.settings().clone();
+        s.board_menu = true;
+        e.update_settings(s);
+        assert_eq!(names(&sent(&mut e, T0 + 20)[0]), ["Personal", "Codex"]);
+        e.set_orca_active(Some("/h/w".into()));
+        assert_eq!(names(&sent(&mut e, T0 + 40)[0]), ["Work", "Codex"]);
+    }
+
+    #[test]
+    fn an_extra_reset_moves_every_forecast_and_rearms_the_warnings() {
+        use crate::warnings::Notice;
+        const H: i64 = 3600;
+        let p = PathBuf::from("/h/p");
+        let end = T0 + 48 * H;
+        let read = |pct, fable| {
+            let mut r = weekly(pct, fable);
+            for w in r.week.iter_mut().chain(r.models.iter_mut().map(|(_, w)| w)) {
+                w.resets_at = Some(utc(end));
+            }
+            r
+        };
+        let run = |seeded: bool| {
+            let mut e = Engine::new(settings(FOUR));
+            e.set_device_multi(true);
+            e.set_device_mini(true);
+            e.on_poll_results(T0 - 2 * H, vec![(p.clone(), Ok(read(85, 60)))]);
+            e.on_poll_results(T0 - H, vec![(p.clone(), Ok(read(100, 60)))]);
+            e.mini_events.clear();
+            for (at, pct) in [(T0, 1), (T0 + 720, 2)] {
+                e.on_poll_results(at, vec![(p.clone(), Ok(read(pct, 0)))]);
+            }
+            let back: Vec<_> = e.mini_events.drain(..).map(|v| v.notice).collect();
+            assert_eq!(back, [Notice::Back], "once, when a second reading agrees");
+            if seeded {
+                // A new start knows only the saved series.
+                let mut fresh = Engine::new(settings(FOUR));
+                fresh.set_device_multi(true);
+                fresh.set_device_mini(true);
+                let series = [(T0 - 2 * H, 85), (T0 - H, 100), (T0, 1), (T0 + 720, 2)];
+                fresh.seed_readings(&p, (&series, Some(end)), (&[], None));
+                e = fresh;
+            }
+            e.on_poll_results(T0 + 8 * H, vec![(p.clone(), Ok(read(50, 30)))]);
+            e
+        };
+        for seeded in [false, true] {
+            let mut e = run(seeded);
+            let now = T0 + 8 * H;
+            let row = &e.next_list_write(now).unwrap().ma[0];
+            assert_eq!((row.e, row.o), (Some(17), Some(8 * 60)), "50 % in 8 h: the rest goes in 8 h");
+            let status = e.status(now);
+            assert_eq!(status.accounts[0].since, Some(T0));
+            assert_eq!(status.accounts[0].runs_out.as_deref(), Some("out in 8h"));
+            let limits = &e.usage_summary(now).limits["/h/p"];
+            assert_eq!(limits.pace.as_deref(), Some("33% over pace · out in 8h"));
+            assert_eq!((limits.other[0].since, limits.other[0].expected), (Some(T0), Some(17)), "Fable too");
+            if !seeded {
+                let got: Vec<_> = e.mini_events.drain(..).map(|v| v.notice).collect();
+                assert!(got.contains(&Notice::Forecast), "{got:?}");
+                e.on_poll_results(now + H, vec![(p.clone(), Ok(read(100, 30)))]);
+                assert!(e.mini_events.iter().any(|v| v.notice == Notice::Threshold(100)), "and the limit again");
+            }
+        }
     }
 
     #[test]

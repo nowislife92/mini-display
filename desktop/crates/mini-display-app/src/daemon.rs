@@ -5,7 +5,9 @@
 //! event loop never shares a reactor with it. The UI talks to it through a
 //! [`DaemonHandle`]: commands in, a [`Status`] snapshot out.
 
+mod reconnect;
 mod recovery;
+use reconnect::{Feedback, Trigger};
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,17 +52,16 @@ const UPDATE_SETTLE_SECS: i64 = 20;
 const UPDATE_ACK_SETTLE_SECS: i64 = 20;
 /// How long a finished or failed update stays in the status (s).
 const UPDATE_SHOWN_SECS: i64 = 600;
-/// While the device stays missing, say so in the log this often (s); the
-/// retries in between are quiet.
-const NOT_FOUND_LOG_EVERY: i64 = 300;
-
 /// Requests from the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Poll `/usage` now.
     RefreshNow,
     /// Drop the link and look for the device again (e.g. after pairing).
-    Reconnect,
+    Reconnect {
+        /// Only owner-initiated retries show temporary progress.
+        manual: bool,
+    },
     /// Confirmed USB reset, scoped to the named BLE identity.
     BoardReset(String),
     /// Request a factory reset for a specific board.
@@ -347,21 +348,20 @@ pub struct Connections {
     pub vbus: bool,
     /// Cable replied to a board-specific request.
     pub usb: bool,
-    /// Identifying a newly attached board.
-    pub usb_pending: bool,
     /// A serial utility is holding the cable. No extra probe is needed.
     #[serde(default)]
     pub usb_busy: bool,
     /// Encrypted heartbeat acknowledged independently of the active writer.
     pub wifi: bool,
-    /// Wi-Fi handshake in progress.
-    pub wifi_pending: bool,
+    /// Only a board response or an explicit retry warrants a spinner.
+    /// Older daemons' *_pending fields also included background probes.
+    pub wifi_connecting: bool,
     /// RSSI in dBm, when supplied by the board.
     pub signal: Option<i32>,
     /// macOS has not granted Bluetooth access to the process holding the adapter.
     pub ble_needs_permission: bool,
-    /// Searching for, or connecting to, the paired board.
-    pub ble_pending: bool,
+    /// Bluetooth answered and discovery is in progress, or a manual retry.
+    pub ble_connecting: bool,
     /// USB version without depending on BLE.
     pub usb_ver: Option<String>,
     /// Firmware version from an authenticated Wi-Fi heartbeat.
@@ -702,9 +702,12 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     let inbox = AttentionInbox::new(&paths.state_dir);
     let (mut tail, seed) = EventTail::open(paths.events_log());
     engine.seed_events(&seed);
+    if let Some(previous) = crate::ipc::previous_readings(&paths) {
+        previous.seed(&mut engine);
+    }
     engine.set_hooks_installed(tail.exists());
     let cache = AddressCache::new(paths.ble_address_file());
-    let link_opts = LinkOptions::default();
+    let mut link_opts = LinkOptions::default();
 
     let mut claude = usage::find_claude(engine.settings().claude_path.as_deref(), &paths.home);
     match &claude {
@@ -746,8 +749,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     let mut credits = Some(CreditCaches::default());
     let mut link_state = LinkState::Starting;
     let mut reconnect = Reconnect::default();
-    let mut not_found_since: Option<i64> = None;
-    let mut not_found_logged_at = 0;
+    let mut feedback = Feedback::default();
     let bt = Bluetooth::default();
     let mut wakeups = mini_display_ble::spawn_watcher(bt.clone());
     let mut last_settings = unix_now();
@@ -824,19 +826,16 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             let next = network_route();
             if next != route || now - last_tick > 5 {
                 engine.network_changed(now);
-                if next != route && lan.network().is_none() {
-                    lan.retry_unavailable();
-                }
-                if now - last_tick > 5 {
+                let wake = now - last_tick > 5;
+                feedback.trigger(now, if wake { Trigger::Wake } else { Trigger::Network }, &mut lan, &mut reconnect);
+                if wake {
                     cable.reset();
-                    lan.restart();
                     ble_answered = 0;
                     ping_due = 0;
                     active = Route::Offline;
                     choice = LinkChoice::default();
-                    log::info!("{} ms: wake, retrying all links", started.elapsed().as_millis());
+                    log::debug!("wake, retrying all links");
                 }
-                reconnect.retry_in(now, 0);
             }
             route = next;
             last_tick = now;
@@ -848,7 +847,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     engine.request_refresh(now);
                     copilot.refresh()
                 }
-                Ok(Command::FactoryReset(_) | Command::Forget | Command::Reconnect | Command::RetryWifi)
+                Ok(Command::FactoryReset(_) | Command::Forget | Command::Reconnect { .. } | Command::RetryWifi)
                     if trial.is_some() =>
                 {
                     continue
@@ -879,8 +878,8 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         reconnect.retry_in(now, 0);
                     }
                 }
-                Ok(Command::RetryWifi) => lan.retry_unavailable(),
-                Ok(cmd @ (Command::Reconnect | Command::Forget)) => {
+                Ok(Command::RetryWifi) => feedback.trigger(now, Trigger::RetryWifi, &mut lan, &mut reconnect),
+                Ok(cmd @ (Command::Reconnect { .. } | Command::Forget)) => {
                     if let Some(l) = link.take() {
                         l.close().await;
                     }
@@ -897,7 +896,12 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     device_events = None;
                     device = None;
                     link_state = LinkState::Searching;
-                    reconnect.retry_in(now, 0);
+                    if let Command::Reconnect { manual } = cmd {
+                        let cause = if manual { Trigger::Reconnect } else { Trigger::AfterFlash };
+                        feedback.trigger(now, cause, &mut lan, &mut reconnect);
+                    } else {
+                        reconnect.retry_in(now, 0);
+                    }
                 }
                 Ok(Command::ReloadSettings) => {
                     // This tick's write check sees the new settings.
@@ -1015,12 +1019,16 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             if request_reset.is_some() {
                 cable.suspend().await;
             } else {
+                let was_attached = cable.attached();
                 for ev in cable.tick(expected.clone(), paused).await {
                     if let DeviceEvent::Wifi(reply) = ev {
                         lan.answer_from(&reply, true);
                     } else {
                         received.push(ev);
                     }
+                }
+                if !was_attached && cable.attached() {
+                    feedback.trigger(now, Trigger::Cable, &mut lan, &mut reconnect);
                 }
             }
             if cable.take_restart() {
@@ -1248,10 +1256,10 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         if connecting.as_ref().is_some_and(JoinHandle::is_finished) {
             match connecting.take().expect("checked").await {
                 Ok(Ok((l, rx))) => {
-                    log::info!("connected to {} ({})", l.name().unwrap_or("device"), l.key());
+                    log::debug!("connected to {} ({})", l.name().unwrap_or("device"), l.key());
                     device = l.info().cloned();
                     if let Some(i) = &device {
-                        log::info!(
+                        log::debug!(
                             "board: {} {}{}",
                             i.env,
                             i.ver,
@@ -1269,12 +1277,12 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     link = Some(l);
                     device_events = Some(rx);
                     reconnect.connected();
-                    not_found_since = None;
+                    crate::logger::bluetooth_connected();
                     inbox.reset();
                     if device.is_some() {
                         ble_answered = now;
                         ping_due = now + 6;
-                        log::info!("{} ms: Bluetooth answered INFO", started.elapsed().as_millis());
+                        log::debug!("{} ms: Bluetooth answered INFO", started.elapsed().as_millis());
                     } else {
                         log::warn!("Bluetooth: no INFO response, retrying");
                         ble_answered = 0;
@@ -1293,19 +1301,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         wait = 60;
                         reconnect.retry_in(now, wait);
                     }
-                    let since = matches!(e, LinkError::NotFound).then(|| *not_found_since.get_or_insert(now));
-                    if since.is_none() {
-                        log::info!("{e}; retrying in {wait}s");
-                    } else if let Some(since) =
-                        since.filter(|_| wait == 1 || now - not_found_logged_at >= NOT_FOUND_LOG_EVERY)
-                    {
-                        if now - since >= 60 {
-                            log::info!("{e} for {} min; still retrying", (now - since) / 60);
-                        } else {
-                            log::info!("{e}; retrying in {wait}s");
-                        }
-                        not_found_logged_at = now;
-                    }
+                    log::debug!("{e}; retrying in {wait}s");
                 }
                 Err(e) => log::error!("connect task failed: {e}"),
             }
@@ -1321,15 +1317,14 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     Sighting::Connected => "connected at the OS level",
                     Sighting::Advertising => "advertising",
                 };
-                log::info!("device {} {how}; reconnecting now", w.key);
+                log::debug!("device {} {how}; reconnecting now", w.key);
             }
         }
         if !waiting_for_pair && link.is_none() && connecting.is_none() && reconnect.due(now) {
-            if link_state == LinkState::Starting {
-                link_state = LinkState::Connecting;
-            }
+            link_opts = LinkOptions::default();
             let (bt, cache, opts) = (bt.clone(), cache.clone(), link_opts.clone());
-            log::info!("{} ms: Bluetooth start", started.elapsed().as_millis());
+            reconnect.started(now);
+            log::debug!("Bluetooth start");
             connecting = Some(tokio::spawn(async move { DeviceLink::open(&bt, &cache, &opts).await }));
         }
         if let Some(l) = &link {
@@ -1342,7 +1337,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             if now - last_link_check >= LINK_CHECK_EVERY {
                 last_link_check = now;
                 if !l.is_connected().await || (now - ble_answered >= 20 && update.is_none()) {
-                    log::info!("device disconnected, reconnecting...");
+                    log::debug!("device disconnected, reconnecting...");
                     drop_link(&mut link).await;
                     device_events = None;
                     device = None;
@@ -1509,7 +1504,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             choice.choose(started.elapsed(), active, lan.saved_id().is_some(), cable.live(), promote, bluetooth)
         };
         if active != next {
-            log::info!("{} ms: active link {next:?}", started.elapsed().as_millis());
+            log::debug!("{} ms: active link {next:?}", started.elapsed().as_millis());
             if next == Route::Offline && matches!(active, Route::Usb | Route::Wifi) && link.is_none() {
                 reconnect.retry_in(now, 0);
             }
@@ -1694,6 +1689,21 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             continue;
         }
         let on_wifi = live_lan && (using_lan || (!cable.live() && !bluetooth));
+        let reachable = live_lan || bluetooth || cable.live();
+        if update.is_none() && trial.is_none() && !waiting_for_pair {
+            let failed = lan.search_failed() || matches!(link_state, LinkState::Searching | LinkState::NoAdapter(_));
+            if let Some(line) = feedback.report(now, reachable, failed, lan.last_dial(), reconnect.last_start()) {
+                log::info!("{line}");
+            }
+        }
+        let wifi_connecting = feedback.connecting(now, Trigger::RetryWifi, live_lan, lan.handshaking());
+        let ble_connecting = !ble_needs_permission
+            && feedback.connecting(
+                now,
+                Trigger::Reconnect,
+                bluetooth,
+                connecting.is_some() && link_opts.handshaking.load(Ordering::Relaxed),
+            );
         let _ = status.send(Status {
             using_lan: on_wifi,
             connections: Connections {
@@ -1704,13 +1714,12 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 battery: power_sample.filter(|s| now.abs_diff(s.0) < 75).and_then(|s| s.1),
                 vbus: power_sample.is_some_and(|s| now.abs_diff(s.0) < 75 && s.2),
                 usb: cable.live(),
-                usb_pending: cable.probing(),
                 usb_busy: cable.busy(),
                 wifi: live_lan,
-                wifi_pending: lan.connecting(),
+                wifi_connecting,
                 signal: lan.signal(),
                 ble_needs_permission,
-                ble_pending: !ble_needs_permission && connecting.is_some(),
+                ble_connecting,
                 usb_ver: cable.version(),
                 wifi_ver: lan.version(),
                 flash: lan.flash().cloned(),
@@ -1722,6 +1731,8 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 LinkState::Connected { key: cache.load().unwrap_or_default(), name: Some("USB cable".into()) }
             } else if let Some(ssid) = network.filter(|_| on_wifi) {
                 LinkState::Connected { key: cache.load().unwrap_or_default(), name: Some(format!("Wi-Fi · {ssid}")) }
+            } else if !bluetooth && (wifi_connecting || ble_connecting) {
+                LinkState::Connecting
             } else if !bluetooth && matches!(link_state, LinkState::Connected { .. }) {
                 LinkState::Searching
             } else {

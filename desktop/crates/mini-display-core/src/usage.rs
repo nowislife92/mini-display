@@ -28,6 +28,7 @@
 //! the 5-hour window hasn't started. A text with no session, week or spend
 //! line is a parse failure, never a zero.
 
+use crate::runs_out::Restart;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -476,15 +477,15 @@ impl UsageError {
         }
         let again = again(retry_in);
         match self {
-            UsageError::Timeout => format!("Codex's usage took too long to answer. {again}"),
-            UsageError::BadOutput(_) => format!("Couldn't read Codex's usage response. {again}"),
-            UsageError::NotLoggedIn(_) => "Sign in to Codex for this folder (codex login).".into(),
-            UsageError::NoUsageLines(_) => format!("Codex didn't report a usage limit for this account. {again}"),
-            UsageError::TokenExpired => "Codex's sign-in has expired. Running Codex renews it.".into(),
+            UsageError::Timeout => format!("Codex’s usage took too long to answer. {again}"),
+            UsageError::BadOutput(_) => format!("Couldn’t read Codex’s usage response. {again}"),
+            UsageError::NotLoggedIn(_) => "Signed out. Sign in to Codex again (codex login).".into(),
+            UsageError::NoUsageLines(_) => format!("Codex didn’t report a usage limit for this account. {again}"),
+            UsageError::TokenExpired => "Codex’s sign-in has expired. Running Codex renews it.".into(),
             UsageError::TokenRejected => {
-                format!("OpenAI refused Codex's sign-in. Running Codex or codex login renews it. {again}")
+                format!("OpenAI refused Codex’s sign-in. Running Codex or codex login renews it. {again}")
             }
-            UsageError::Offline(_) => format!("Couldn't reach OpenAI. {again}"),
+            UsageError::Offline(_) => format!("Couldn’t reach OpenAI. {again}"),
             e => e.user_message(retry_in),
         }
     }
@@ -496,12 +497,12 @@ impl UsageError {
         let again = again(retry_in);
         match self {
             UsageError::Spawn(_) => {
-                "Couldn't run Claude Code. Check its installation and the claude_path setting.".into()
+                "Couldn’t run Claude Code. Check its installation and the claude_path setting.".into()
             }
             UsageError::Timeout => format!("Claude Code took too long to answer. {again}"),
-            UsageError::BadOutput(_) => format!("Couldn't read Claude Code's usage response. {again}"),
-            UsageError::NotLoggedIn(_) => "Sign in to Claude Code for this account folder.".into(),
-            UsageError::NotSubscription => "This account doesn't report subscription usage limits.".into(),
+            UsageError::BadOutput(_) => format!("Couldn’t read Claude Code’s usage response. {again}"),
+            UsageError::NotLoggedIn(_) => "Signed out. Sign in to this account again in Claude Code.".into(),
+            UsageError::NotSubscription => "This account doesn’t report subscription usage limits.".into(),
             UsageError::NoUsageLines(_) => format!("No usage data was returned. {again}"),
             UsageError::RateLimited { .. } | UsageError::Throttled { .. } => {
                 format!("Usage requests are temporarily limited. {again}")
@@ -510,7 +511,7 @@ impl UsageError {
                 "Waiting for Claude Code to renew its sign-in. Using Claude Code or the Claude desktop app renews it."
                     .into()
             }
-            UsageError::Offline(_) => format!("Couldn't reach Claude. {again}"),
+            UsageError::Offline(_) => format!("Couldn’t reach Claude. {again}"),
         }
     }
 }
@@ -999,10 +1000,26 @@ pub fn poll_account(
     match parse_cli_output(&out, now) {
         Err(UsageError::NoUsageLines(text)) => Err(match rate_limit_from_debug_log(config_dir, Utc::now()) {
             Some(retry_after_secs) => UsageError::RateLimited { retry_after_secs },
+            // Signed out, `/usage` prints only what the session cost.
+            None if signed_out(claude, config_dir, home) => UsageError::NotLoggedIn(text),
             None => UsageError::NoUsageLines(text),
         }),
         other => other,
     }
+}
+
+/// Whether Claude Code itself says nobody is signed in to this account. It
+/// reads local state only; no answer counts as signed in.
+fn signed_out(claude: &Path, config_dir: &Path, home: &Path) -> bool {
+    let mut cmd = Command::new(claude);
+    cmd.args(["auth", "status", "--json"]);
+    for_account(&mut cmd, config_dir, home);
+    // It exits 1 when signed out, with the same JSON.
+    run_cli(cmd, Duration::from_secs(10)).is_ok_and(|out| says_signed_out(&out))
+}
+
+fn says_signed_out(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|v| v["loggedIn"] == false)
 }
 
 /// How much of the debug log's end is read.
@@ -1106,6 +1123,10 @@ pub struct AccountState {
     pub first_activity: Option<i64>,
     /// Consecutive probe misses (see [`crate::probe::PROBE_MISS_LIMIT`]).
     pub probe_misses: u32,
+    /// An extra reset inside the current week.
+    pub week_restart: Restart,
+    /// The same for the 5-hour window.
+    pub session_restart: Restart,
 }
 
 impl AccountState {
@@ -1133,7 +1154,7 @@ impl AccountState {
             // missed again in this poll: misses in a row still climb.
             Ok(mut r) if !polled.idle => {
                 crate::probe::carry_models(&mut r, self.last.as_ref(), now);
-                self.store(now, r);
+                self.store(now, r, polled.probe != crate::probe::ProbeRun::NotRun);
                 if !self.backoff.active(now) && polled.idle_miss.is_none() {
                     self.backoff.on_success();
                 }
@@ -1176,7 +1197,7 @@ impl AccountState {
     pub fn record(&mut self, now: i64, result: Result<UsageReading, UsageError>) {
         match result {
             Ok(r) => {
-                self.store(now, r);
+                self.store(now, r, true);
                 self.backoff.on_success();
             }
             Err(e) => {
@@ -1187,9 +1208,24 @@ impl AccountState {
         }
     }
 
+    /// The week's and the session's extra resets once `r` counts too. Numbers
+    /// worked out from the last reading (an ended session) or found in an
+    /// old log say nothing new.
+    pub fn restarts_after(&self, now: i64, r: &UsageReading, measured: bool) -> (Restart, Restart) {
+        let mut out = (self.week_restart.clone(), self.session_restart.clone());
+        for (restart, window) in [(&mut out.0, &r.week), (&mut out.1, &r.session)] {
+            if let Some(w) = window.as_ref().filter(|_| measured) {
+                restart.observe(now, w.pct, w.resets_at.map(|t| t.timestamp()));
+            }
+        }
+        out
+    }
+
     /// Keep a good reading: everything [`AccountState::record`] does with
-    /// one except ending the backoff.
-    fn store(&mut self, now: i64, mut r: UsageReading) {
+    /// one except ending the backoff. `measured`: the provider said it just
+    /// now ([`AccountState::restarts_after`]).
+    fn store(&mut self, now: i64, mut r: UsageReading, measured: bool) {
+        (self.week_restart, self.session_restart) = self.restarts_after(now, &r, measured);
         // A session window is the limit, whatever the source (the parsers
         // leave this to here). Without one, a source that can't tell keeps
         // the last answer; only a reading with a week can be weekly-only (a
@@ -1596,5 +1632,25 @@ mod tests {
             .any(|(k, v)| *k == "CLAUDE_CONFIG_DIR" && *v == Some(home.join(".claude-work").as_os_str())));
         let args: Vec<_> = c.get_args().collect();
         assert_eq!(args, ["--output-format", "json", "-p", "/usage"]);
+    }
+
+    #[test]
+    fn an_empty_usage_answer_from_a_signed_out_account_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mini-signed-out-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cli = dir.join("claude");
+        let poll = |status: &str| {
+            let usage = r#"{"type":"result","is_error":false,"result":"Estimated cost:        $0.0000"}"#;
+            let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && {{ {status}; }}\necho '{usage}'\n");
+            std::fs::write(&cli, script).unwrap();
+            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+            poll_account(&cli, &dir, &dir, Utc::now()).unwrap_err()
+        };
+        let out = poll(r#"echo '{"loggedIn": false}'; exit 1"#);
+        assert!(out.is_auth() && out.user_message(None).starts_with("Signed out"), "{out:?}");
+        assert!(matches!(poll(r#"echo '{"loggedIn": true}'; exit 0"#), UsageError::NoUsageLines(_)));
+        assert!(matches!(poll("echo unknown command >&2; exit 1"), UsageError::NoUsageLines(_)), "an older CLI");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

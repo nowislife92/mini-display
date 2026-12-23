@@ -15,6 +15,7 @@
 //!   process takes the file (rename, read, delete) every tick.
 //! - `window-commands`: `show <page>` lines for the window process, taken the
 //!   same way: bring the window to the front on that page.
+use mini_display_core::runs_out::Restart;
 use mini_display_core::{copilot, usage::Provider};
 
 use std::fs;
@@ -163,6 +164,9 @@ pub struct AccountRowSnap {
     pub expected: Option<u32>,
     /// When the week resets (unix seconds).
     pub resets_at: Option<i64>,
+    /// When an extra reset started the week over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
     /// "out in 12h", "on pace", "limit reached".
     pub runs_out: Option<String>,
     /// The account the board shows.
@@ -182,6 +186,10 @@ pub struct AccountRowSnap {
     /// The shorter window is independent and can become the panel meter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_samples: Vec<(i64, u32)>,
+    /// Extra resets of the week and the session, for the next start. Absent
+    /// from a version that didn't look for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restarts: Option<(Restart, Restart)>,
 }
 
 impl AccountRowSnap {
@@ -419,6 +427,7 @@ impl StatusSnapshot {
             a.pct = old.pct;
             a.read_at = old.read_at;
             a.resets_at = old.resets_at;
+            a.since = old.since;
             a.expected = old.expected;
             a.stale = true;
             if let Some(detail) = previous.usage.limits.get(&a.folder) {
@@ -442,6 +451,7 @@ impl StatusSnapshot {
             row.pct = Some(limit.used);
             row.expected = limit.expected;
             row.resets_at = limit.reset;
+            row.since = limit.since;
             row.runs_out = limit.pace.clone();
             row.samples = std::mem::take(&mut row.session_samples);
             return (row, 18_000);
@@ -449,8 +459,27 @@ impl StatusSnapshot {
         (row, a.period())
     }
 
+    /// The account has to be signed in to again. Retrying won't help.
+    pub(crate) fn signed_out(&self, a: &AccountRowSnap) -> bool {
+        self.errors.iter().any(|e| e.dir == a.folder && !e.retrying && e.message.starts_with("Signed out"))
+    }
+
     fn session(&self, a: &AccountRowSnap) -> Option<&mini_display_core::summary::Limit> {
         self.usage.limits.get(&a.folder)?.other.iter().find(|l| l.name == "5-hour limit")
+    }
+
+    /// Give the engine the readings from before this start.
+    pub(crate) fn seed(&self, engine: &mut mini_display_core::engine::Engine) {
+        for a in &self.accounts {
+            let folder = std::path::Path::new(&a.folder);
+            if let Some((week, session)) = &a.restarts {
+                engine.seed_restarts(folder, week, session);
+                continue;
+            }
+            // The chart's points: enough for the first start after an update.
+            let session = self.session(a).and_then(|l| l.reset);
+            engine.seed_readings(folder, (&a.samples, a.resets_at), (&a.session_samples, session));
+        }
     }
 
     /// Only successful, timestamped samples may extend a series. A menu
@@ -595,6 +624,7 @@ impl StatusSnapshot {
                     pct: a.pct,
                     expected: a.expected,
                     resets_at: a.resets_at,
+                    since: a.since,
                     runs_out: a.runs_out.clone(),
                     in_use: a.in_use,
                     provider: a.provider,
@@ -603,6 +633,7 @@ impl StatusSnapshot {
                     stale: a.stale,
                     samples: Vec::new(),
                     session_samples: Vec::new(),
+                    restarts: Some(a.restarts.clone()),
                 })
                 .collect(),
             chats: e
@@ -759,6 +790,8 @@ pub enum AppCommand {
     Refresh,
     /// Drop the BLE link and look again.
     Reconnect,
+    /// Reopen the links after a USB install without showing a manual retry.
+    AfterFlash,
     /// Confirmed reset over USB.
     BoardReset(String),
     /// Request a factory reset on this exact board.
@@ -798,6 +831,7 @@ impl AppCommand {
             AppCommand::Refresh => "refresh".into(),
             AppCommand::RetryWifi => "retry-wifi".into(),
             AppCommand::Reconnect => "reconnect".into(),
+            AppCommand::AfterFlash => "after-flash".into(),
             AppCommand::FactoryReset(id) => format!("factory-reset {id}"),
             AppCommand::BoardReset(id) => format!("board-reset {id}"),
             AppCommand::Forget => "forget".into(),
@@ -819,6 +853,7 @@ impl AppCommand {
             ("refresh", None) => AppCommand::Refresh,
             ("retry-wifi", None) => AppCommand::RetryWifi,
             ("reconnect", None) => AppCommand::Reconnect,
+            ("after-flash", None) => AppCommand::AfterFlash,
             ("factory-reset", Some(id)) if valid_board_id(id) => AppCommand::FactoryReset(id.to_owned()),
             ("board-reset", Some(id)) if valid_board_id(id) => AppCommand::BoardReset(id.to_owned()),
             ("forget", None) => AppCommand::Forget,
@@ -1081,9 +1116,21 @@ mod tests {
     use mini_display_core::EngineStatus;
 
     #[test]
+    fn old_daemon_search_flags_are_not_handshake_receipts() {
+        let old = serde_json::json!({"wifi_pending":true,"ble_pending":true,"usb_pending":true});
+        let s = StatusSnapshot {
+            link: "searching".into(),
+            connections: serde_json::from_value(old).unwrap(),
+            ..Default::default()
+        };
+        assert!(!s.connections.wifi_connecting && !s.connections.ble_connecting);
+        assert_eq!(s.displayed_link(), None);
+    }
+
+    #[test]
     fn standby_search_does_not_hide_an_answering_link() {
         let mut s = StatusSnapshot { link: "searching".into(), ..Default::default() };
-        s.connections.ble_pending = true;
+        s.connections.ble_connecting = true;
         assert_eq!(s.connected_over(), None);
         s.connections.wifi = true;
         assert_eq!(s.connected_over(), Some("Wi-Fi"));
@@ -1256,6 +1303,9 @@ mod tests {
         let paths = Paths::under(&dir);
         let cmds = [
             AppCommand::Refresh,
+            AppCommand::Reconnect,
+            AppCommand::AfterFlash,
+            AppCommand::RetryWifi,
             AppCommand::Open("hooks".into()),
             AppCommand::FactoryReset("11:22:33:44:55:66".into()),
             AppCommand::BoardReset("11:22:33:44:55:66".into()),
@@ -1350,5 +1400,35 @@ mod tests {
         assert_ne!(s.latest_firmware.as_deref(), Some("v2.8.0"));
         assert_ne!(s.update_available(), Some("v2.8.0"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_extra_reset_survives_a_restart_without_dating_it_again() {
+        use mini_display_core::{config::ConfigFile, engine::Engine, Settings};
+        let settings = Settings::from_config(
+            &ConfigFile::parse("config_dirs = /w\n"),
+            &Paths::under(std::path::Path::new("/h")),
+            None,
+        );
+        let (minute, end) = (60, 48 * 3600);
+        let series = [(1, 100), (5, 1), (11, 2), (45, 80)].map(|(m, p)| (m * minute, p));
+        let mut week = Restart::default();
+        series.iter().for_each(|&(at, p)| week.observe(at, p, Some(end)));
+        let mut row = AccountRowSnap {
+            folder: "/w".into(),
+            resets_at: Some(end),
+            // All that the chart keeps of that hour.
+            samples: vec![series[0], series[3]],
+            ..Default::default()
+        };
+        let since = |row: &AccountRowSnap| {
+            let row = serde_json::from_slice(&serde_json::to_vec(row).unwrap()).unwrap();
+            let mut e = Engine::new(settings.clone());
+            StatusSnapshot { accounts: vec![row], ..Default::default() }.seed(&mut e);
+            e.status(3600).accounts[0].restarts.0.since()
+        };
+        assert_eq!(since(&row), Some(minute), "an older version's file: as near as its points allow");
+        row.restarts = Some((week, Restart::default()));
+        assert_eq!(since(&row), Some(5 * minute));
     }
 }

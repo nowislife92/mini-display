@@ -174,7 +174,10 @@ fn big(t: &Theme, a: &AccountRowSnap, caption: &str, narrow: bool, ink: Rgba) ->
                 .text_color(ink)
                 .child(number(t, a.pct)),
         )
-        .when(a.pct.is_some(), |d| d.child(label(t, caption.to_owned()).text_size(px(13.))))
+        .when(a.pct.is_some(), |d| {
+            // GPUI lines the boxes up by their bottoms, not the letters.
+            d.child(label(t, caption.to_owned()).text_size(px(13.)).pb(px(if narrow { 4. } else { 1.5 })))
+        })
 }
 fn history(t: &Theme, s: &StatusSnapshot, a: &AccountRowSnap) -> Div {
     let series = s.usage.sources.iter().find(|item| item.folders.contains(&a.folder));
@@ -226,7 +229,12 @@ fn provider(t: &Theme, u: &UsageSummary, codex: bool, now: i64) -> Div {
                     .flex_wrap()
                     .gap(px(4.))
                     .child(div().text_size(px(17.)).font_weight(FontWeight(650.)).child(money(tot.as_ref())))
-                    .child(label(t, format!("{} tokens", tokens(tot.as_ref()))).text_size(px(11.5)).text_color(t.dim)),
+                    .child(
+                        label(t, format!("{} tokens", tokens(tot.as_ref())))
+                            .text_size(px(11.5))
+                            .text_color(t.dim)
+                            .pb(px(2.5)),
+                    ),
             ),
         );
     }
@@ -325,7 +333,10 @@ fn spend(t: &Theme, u: &UsageSummary, narrow: bool, now: i64) -> Div {
     rows.into_element()
         .child(
             div().px(px(18.)).pb(px(14.)).child(
-                label(t, "“Since reset” follows each provider’s weekly limit. The 7-day total includes today and the six days before it.").text_size(px(12.)),
+                label(t, "“Since reset” follows each provider’s weekly limit. The 7-day total includes today and the six days before it.")
+                    .w_full()
+                    .whitespace_normal()
+                    .text_size(px(12.)),
             ),
         )
 }
@@ -502,11 +513,18 @@ pub(in crate::ui) fn details(t: &Theme, s: &StatusSnapshot, a: &AccountRowSnap, 
         .pct
         .zip(a.resets_at)
         .and_then(|(pct, at)| {
-            pace(&UsageWindow { pct, resets_at: DateTime::from_timestamp(at, 0) }, sampled, WEEK_SECS)
+            pace(&UsageWindow { pct, resets_at: DateTime::from_timestamp(at, 0) }, sampled, WEEK_SECS, a.since)
         })
         .filter(|_| !a.stale)
         .map_or_else(
-            || forecast(a, now),
+            || {
+                let line = forecast(a, now);
+                if s.signed_out(a) {
+                    format!("Signed out · {line}")
+                } else {
+                    line
+                }
+            },
             |p| match p.out {
                 RunsOut::In(sec) => format!("At this pace it runs out {}", clock(sampled + sec)),
                 RunsOut::OnPace => "At this pace it lasts until the reset".to_owned(),
@@ -570,13 +588,13 @@ impl OverviewView {
             .flex_col()
             .text_color(t.text)
             .text_size(px(14.))
-            .gap(px(8.))
+            .gap(px(4.))
             .child(div().text_size(px(22.)).font_weight(FontWeight(680.)).child("Waiting for you"))
             .child(
                 div()
                     .text_color(t.dim)
                     .text_size(px(13.))
-                    .mb(px(14.))
+                    .mb(px(18.))
                     .child("Chats in Orca that need you. They leave this list once you reply."),
             );
         let empty = StatusSnapshot::default();
@@ -768,7 +786,7 @@ impl OverviewView {
                     .when(!missing, |d| {
                         d.child(bar(t, a, &m).flex_1().min_w(px(24.))).child(
                             div()
-                                .w(px(if narrow { 72. } else { 90. }))
+                                .w(px(if narrow { 84. } else { 90. }))
                                 .flex()
                                 .justify_end()
                                 .gap(px(4.))
@@ -780,7 +798,7 @@ impl OverviewView {
                                         .text_size(px(16.))
                                         .child(number(t, a.pct)),
                                 )
-                                .when(a.pct.is_some(), |d| d.child(label(t, unit(t)))),
+                                .when(a.pct.is_some(), |d| d.child(label(t, unit(t)).pb(px(2.)))),
                         )
                     })
                     .child(
@@ -788,7 +806,7 @@ impl OverviewView {
                             .flex()
                             .justify_end()
                             .items_center()
-                            .w(px(if narrow { 135. } else { 205. }))
+                            .w(px(if narrow { 123. } else { 205. }))
                             .text_size(px(12.5))
                             .child(div().min_w_0().truncate().text_color(status).child(caption))
                             .when_some(recovery, |d, back| {

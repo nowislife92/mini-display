@@ -541,7 +541,7 @@ pub(super) fn segmented_options<V: Clone + PartialEq + 'static>(
     let on_select = std::rc::Rc::new(on_select);
     let mut row = div().relative().flex().flex_shrink_0().h(px(28.)).p(px(2.)).rounded(px(R_ITEM)).bg(t.selected);
     let width = options.iter().map(|(_, s)| s.chars().count()).max().unwrap_or(0) as f32;
-    let width = (width * 6.3 + 20.).max(72.);
+    let width = (width * 6.5 + 26.).max(72.);
     let segment = |label: &str, on: bool, ink| {
         div()
             .w(px(width))

@@ -141,6 +141,11 @@ for a full desktop and firmware rebuild before the next board session.
   dependencies behind even after the views disappear. The regression test
   `cargo test -p mini-display-app --test tray_panel` runs on the main thread
   with a hidden status item and synthetic data.
+  To check the separate window process, open Board and press ⌘H. Confirm
+  the window hides. Click the Claude percentage and check that the dropdown
+  has account rows. Choose Open Mini Display and verify Usage comes to the
+  front and accepts keys. Repeat with Codex. A tray visibility check alone
+  cannot verify that the window process became active.
   The tray polls once per second. Panel actions and the global shortcut wake
   it immediately. A Darwin notification wakes it after a window writes a
   command. The file queue still works if the notification is missed. The
@@ -186,7 +191,10 @@ this connection says `"v2":1` (`DeviceInfo::takes_v2`).
   with a hook alert), `desk.rs` (Desk Status: `GET /state`, `POST /set`,
   no redirects; a press is pending until a GET agrees; one queued press),
   `icon.rs` (fetch, pack 36×36 RGB565A8, key = 6 hex of SHA-256, 270-byte
-  chunks), `runs_out.rs` (the pace tick's expected %, "out in 12h"),
+  chunks), `runs_out.rs` (the pace tick's expected %, "out in 12h";
+  `Restart` finds an extra reset inside a window, whose end stays, and every
+  forecast then counts from it), `board_accounts.rs` (which accounts the board
+  and the menu bar show),
   `board_v2.rs` (`encode_wc` trims to 480 B; `BoardV2` picks the next v2
   write: urgent `nc`/`dk`, then `wc`, `br`, icons). The engine's
   `next_outgoing` / `mark_outgoing` interleave them with the usage and `ma`

@@ -160,7 +160,12 @@ impl SettingsView {
                 }
             };
             let info = if info.is_empty() { info } else { format!("{info} · ") };
-            let sub = format!("{info}{pct}{}", if account.stale { " · Last reading" } else { "" });
+            let out = self.snap.as_ref().is_some_and(|s| s.signed_out(&account));
+            let sub = match (out, account.stale) {
+                (true, _) => format!("{info}Signed out"),
+                (_, true) => format!("{info}{pct} · Last reading"),
+                _ => format!("{info}{pct}"),
+            };
             let row = div()
                 .id(("profile", i))
                 .debug_selector(move || format!("profile-{i}"))
@@ -205,7 +210,7 @@ impl SettingsView {
                 t,
                 "Claude",
                 if self.settings.follow_orca {
-                    "Marked with a dot on the board."
+                    "Marked with a dot on the board"
                 } else {
                     "The account whose usage rose most recently, even if it reached its limit."
                 },
@@ -289,6 +294,10 @@ impl SettingsView {
                         ),
                 ),
             )
+            // First: it's why the numbers below are old.
+            .when_some(snap.errors.iter().find(|e| e.dir == account.folder), |d, e| {
+                d.child(notice(t, Tone::Warn, e.message.clone()).mt(px(16.)))
+            })
             .child(usage::details(t, snap, &account, window.viewport_size().width < px(900.)))
             .child(heading_group(t, "Account preferences"))
             .child(
@@ -300,7 +309,7 @@ impl SettingsView {
                     .child(line(
                         t,
                         "Menu bar",
-                        "Choose extra accounts and labels.",
+                        "Choose extra accounts and labels",
                         button(
                             t,
                             "menu-settings-link",
@@ -315,7 +324,7 @@ impl SettingsView {
                     .child(line(
                         t,
                         "Warnings",
-                        "Choose which accounts warn you.",
+                        "Choose which accounts warn you",
                         button(
                             t,
                             "warnings-link",
@@ -403,9 +412,7 @@ impl SettingsView {
                 content = content.child(notice(t, *tone, msg.clone()));
             }
         }
-        if let Some(error) = snap.errors.iter().find(|e| e.dir == account.folder) {
-            content = content.child(notice(t, Tone::Warn, error.message.clone()));
-        }
+        let live = self.hooks.iter().any(|h| h.dir == dir && matches!(h.status, HookStatus::Installed));
         let show = dir.clone();
         let confirm = self.account_options.as_ref() == Some(&dir);
         let enough = provider == Provider::Copilot || self.settings.accounts().count() > 1;
@@ -454,6 +461,7 @@ impl SettingsView {
                         &mut s.menu_also,
                         &mut s.warnings_off,
                         &mut s.account_order,
+                        &mut s.board_hidden,
                     ] {
                         list.retain(|x| x != &dir);
                     }
@@ -473,19 +481,27 @@ impl SettingsView {
         ));
         content.child(heading_group(t, "Details")).child(
             group(t)
-                .when(provider!=Provider::Copilot,|d|d.child(line(
-                    t,
-                    "Folder",
-                    display_path(&account.folder, &self.paths.home),
-                    button(t, "show-folder", "Show in Finder", ButtonKind::Normal, true, move |_, _, cx| {
-                        cx.reveal_path(&show)
-                    }),
-                )))
+                .when(provider != Provider::Copilot, |d| {
+                    d.child(line(
+                        t,
+                        "Folder",
+                        display_path(&account.folder, &self.paths.home),
+                        button(t, "show-folder", "Show in Finder", ButtonKind::Normal, true, move |_, _, cx| {
+                            cx.reveal_path(&show)
+                        }),
+                    ))
+                })
                 .child(line(
                     t,
                     "Remove this account",
-                    if provider==Provider::Copilot{"Stops following Copilot. You stay signed in to GitHub."}else if enough {
-                        "Stops following this account. Files stay in place. Turn off live updates first to remove hooks."
+                    if provider == Provider::Copilot {
+                        "Stops following Copilot. You stay signed in to GitHub."
+                    } else if enough {
+                        if live {
+                            "Stops following this account. Its files stay in place. Turn off live updates first."
+                        } else {
+                            "Stops following this account. Its files stay in place."
+                        }
                     } else {
                         "Add another account before removing the last one."
                     },
@@ -573,6 +589,7 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .min_h(px(52.))
+                    .py(px(9.))
                     .gap(px(8.))
                     .child(usage::glyph(t, provider, 14.))
                     .child(

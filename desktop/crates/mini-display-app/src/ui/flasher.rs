@@ -118,7 +118,7 @@ impl FlasherView {
                                     &v.paths,
                                     &FirmwareRecord { env: bundle.env().into(), ver: bundle.version().into() },
                                 );
-                                command(&v.paths, AppCommand::Reconnect);
+                                command(&v.paths, AppCommand::AfterFlash);
                             }
                         }
                         cx.notify();

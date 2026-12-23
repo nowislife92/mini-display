@@ -280,7 +280,7 @@ mod tests {
             let end: &[u8] = if case == Case::RejectHash { br#"{"ota":[133,6]}"# } else { br#"{"ota":[132]}"# };
             ws.send(session.seal(end, *b"BRD1").unwrap()).unwrap();
         });
-        let sock = Socket::connect_at(&profile, addr).unwrap();
+        let sock = Socket::connect_at(&profile, addr, || {}).unwrap();
         assert_eq!(sock.flash.as_ref(), Some(&flash()));
         let (queue, rx) = mpsc::sync_channel(1);
         let (tx, _events) = mpsc::sync_channel(4);

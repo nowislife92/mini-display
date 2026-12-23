@@ -4,6 +4,8 @@
 //! driver and the policy is unit-tested. The policy:
 //!
 //! * a failed attempt waits 1, 2, 4, 8 … s, capped at [`BACKOFF_CAP`];
+//! * after a minute away, space regular starts one minute apart, including
+//!   time spent waiting for CoreBluetooth to return;
 //! * a success resets the delay;
 //! * a wakeup (the OS reports the device connected, or advertising) makes the
 //!   next attempt due at once and resets the delay. A wakeup that lands while
@@ -41,6 +43,8 @@ pub const OWN_CONNECT_WINDOW: i64 = 3;
 pub struct Reconnect {
     delay: u64,
     next_at: i64,
+    first_start: Option<i64>,
+    last_start: Option<i64>,
     /// What showed up while an attempt was in flight.
     woken: Option<Sighting>,
     /// Until when a "connected" sighting is a failed attempt's own report.
@@ -49,7 +53,7 @@ pub struct Reconnect {
 
 impl Default for Reconnect {
     fn default() -> Self {
-        Reconnect { delay: 1, next_at: 0, woken: None, own_until: None }
+        Reconnect { delay: 1, next_at: 0, first_start: None, last_start: None, woken: None, own_until: None }
     }
 }
 
@@ -64,6 +68,17 @@ impl Reconnect {
         self.next_at
     }
 
+    /// Record actual starts, including slow, bounded OS calls.
+    pub fn started(&mut self, now: i64) {
+        self.first_start.get_or_insert(now);
+        self.last_start = Some(now);
+    }
+
+    /// Most recent attempt, for the outage report.
+    pub fn last_start(&self) -> Option<i64> {
+        self.last_start
+    }
+
     /// An attempt failed; `reached_device`: it connected to a device, or
     /// tried to ([`crate::LinkError::reached_device`]). Returns the wait (s)
     /// before the next one.
@@ -76,6 +91,8 @@ impl Reconnect {
         let wait = if raced {
             self.delay = 1;
             WOKEN_RETRY
+        } else if self.first_start.is_some_and(|start| now - start >= 60) {
+            (self.last_start.unwrap_or(now) + 60 - now).clamp(1, 60) as u64
         } else {
             let d = self.delay;
             self.delay = (self.delay * 2).min(BACKOFF_CAP);
@@ -88,6 +105,8 @@ impl Reconnect {
 
     /// An attempt succeeded.
     pub fn connected(&mut self) {
+        self.first_start = None;
+        self.last_start = None;
         self.delay = 1;
         self.woken = None;
         self.own_until = None;
@@ -139,6 +158,24 @@ mod tests {
         assert_eq!(waits, [1, 2, 4, 8, 15, 15, 15]);
         assert!(!r.due(114));
         assert!(r.due(115));
+    }
+
+    #[test]
+    fn absent_board_slows_after_one_minute_but_sightings_still_wake_it() {
+        let mut r = Reconnect::default();
+        r.started(100);
+        assert_eq!(r.failed(120, NOTHING_FOUND), 1);
+        r.started(159);
+        assert_eq!(r.failed(179, NOTHING_FOUND), 40);
+        assert!(!r.due(218));
+        assert!(r.due(219));
+        r.started(219);
+        assert_eq!(r.failed(219, NOTHING_FOUND), 60);
+        assert!(r.wake(220, false, Advertising));
+        assert!(r.due(220));
+        r.connected();
+        r.started(300);
+        assert_eq!(r.failed(301, NOTHING_FOUND), 1);
     }
 
     #[test]

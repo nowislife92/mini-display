@@ -129,6 +129,7 @@ pub(crate) struct Cable {
     last: Option<Instant>,
     probe: Option<JoinHandle<(Reply, bool)>>,
     busy: bool,
+    attached: bool,
     next: Instant,
     events: Vec<DeviceEvent>,
     restarted: bool,
@@ -142,6 +143,7 @@ impl Cable {
             last: None,
             probe: None,
             busy: false,
+            attached: false,
             next: Instant::now(),
             events: vec![],
             restarted: false,
@@ -182,8 +184,9 @@ impl Cable {
     pub fn version(&self) -> Option<String> {
         self.board.as_ref().filter(|_| self.live()).map(|b| b.version.clone())
     }
-    pub fn probing(&self) -> bool {
-        self.probe.is_some() && !self.live() && !self.busy
+    /// USB metadata only. A port is not proof of an answering board.
+    pub fn attached(&self) -> bool {
+        self.attached
     }
     pub fn busy(&self) -> bool {
         self.busy
@@ -246,7 +249,9 @@ impl Cable {
             self.reset()
         }
         if self.probe.is_none() && Instant::now() >= self.next {
-            if device::list_ports().is_empty() {
+            self.attached = crate::usb_install::selected_port(expected.as_deref()).is_some();
+            if !self.attached {
+                self.next = Instant::now() + Duration::from_millis(800);
                 self.busy = false;
                 return std::mem::take(&mut self.events);
             }
@@ -274,7 +279,7 @@ mod tests {
     fn a_busy_cable_is_neither_disconnected_nor_still_connecting() {
         let mut cable = Cable::new(&std::env::temp_dir());
         assert!(!cable.completed((None, true)));
-        assert!(cable.busy() && !cable.live() && !cable.probing());
+        assert!(cable.busy() && !cable.live());
         cable.completed((None, false));
         assert!(!cable.busy());
     }

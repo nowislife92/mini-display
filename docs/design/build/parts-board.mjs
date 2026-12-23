@@ -44,9 +44,10 @@ add('Board/Header', 'The top 72 px of the home, detail, alert and chat screens (
 const BARS = {
   'Tile': { w: 196, h: 7, fill: 'B.Bar/Fill', pace: true },
   'Spent': { w: 196, h: 7, fill: 'B.Bar/Spent' },
+  'Wide': { w: 416, h: 7, fill: 'B.Bar/Fill', pace: true }, 'Spent wide': { w: 416, h: 7, fill: 'B.Bar/Spent' },
   'Detail': { w: 416, h: 8, fill: 'B.Bar/Fill', pace: true }, 'Plain': { w: 416, h: 8, fill: 'B.Bar/Fill' },
 };
-add('Board/Bar', 'The usage bar. The fill is the share left and empties as the account is used; the tick is the pace. Spent is a full dark-orange bar at the limit. Tile is 7 px, Detail and Plain are 8 px. Fill and tick are set per use.',
+add('Board/Bar', 'The usage bar. The fill is the share left and empties as the account is used; the tick is the pace. Spent is a full dark-orange bar at the limit. Tile and Wide are 7 px, Detail and Plain are 8 px. Fill and tick are set per use.',
   CSet('Board/Bar', {}, ...Object.entries(BARS).map(([k, b]) =>
     Comp(`Kind=${k}`, { w: b.w, h: b.h, rounded: b.h === 6 ? 'R3' : 'R4', bg: 'B.Bar/Track' },
       F('Fill', { x: 0, y: 0, w: k.startsWith('Spent') ? b.w : Math.round(b.w / 2), h: b.h, rounded: 'R4', bg: b.fill }),
@@ -74,6 +75,35 @@ for (const [st, run] of TV) {
 }
 add('Board/Tile', 'One account on the home screen, 220 × 194 (name 24, % left 52, a 7 px bar, two lines at 20, 12 px padding; no Fable line). Runs Out turns the percentage and the second line amber: any forecast that runs out before the reset. Limit shows a red 0%, the spent bar, "Back in" and "Limit reached". Stale keeps its last percentage and its bar, with the percentage and the lines in Dim and "Stale" where the run-out line goes: a stale forecast cannot describe the pace.',
   CSet('Board/Tile', {}, ...tileVars));
+
+// Two or three accounts: full-width rows, the same parts. With three the two lines sit beside the figure.
+const wideVars = [];
+for (const n of ['2', '3']) for (const [st, run] of TV) {
+  const runs = st === 'Normal' && run === 'Runs Out';
+  const pct = st === 'Limit' ? 'B.State/Bad' : st === 'Stale' ? 'B.Text/Dim' : runs ? 'B.State/Warn' : 'B.Text/Primary';
+  const l1 = st === 'Limit' ? 'B.Text/Primary' : 'B.Text/Dim';
+  const l2 = st === 'Limit' ? 'B.State/Bad' : runs ? 'B.State/Warn' : 'B.Text/Dim';
+  const nameRow = F('Name row', { flex: 'row', items: 'center', gap: 'S8' },
+    T('Board/Body', 'B.Text/Primary', 'Work', { prop: ['Name', 'Work'], name: 'Name' }),
+    Dot('In use dot', 8, 'B.Mark/In use', { visible: pv('In use', true) }));
+  const figure = T('Board/Tile figure', pct, '7%', { prop: ['Percent', '7%'], name: 'Percent' });
+  const bar = I('Board/Bar', { Kind: st === 'Limit' ? 'Spent wide' : 'Wide' }, { name: 'Bar' });
+  const lines = F('Lines', { flex: 'col' },
+    T('Board/Name', l1, 'Resets 1d 0h', { prop: ['Line 1', 'Resets 1d 0h'], name: 'Line 1' }),
+    T('Board/Name', l2, 'Out in 10h 49m', { prop: ['Line 2', 'Out in 10h 49m'], name: 'Line 2' }));
+  wideVars.push(n === '2'
+    ? Comp(`Accounts=${n}, State=${st}, Outlook=${run}`, { w: 440, h: 194, flex: 'col', gap: 'S8', p: 'S12' }, nameRow, figure, bar, lines)
+    : Comp(`Accounts=${n}, State=${st}, Outlook=${run}`, { w: 440, h: 129, flex: 'col', gap: 'S4', p: 'S12' },
+      F('Top', { flex: 'row', items: 'center' }, F('Left', { w: 216, flex: 'col' }, nameRow, figure), lines), bar));
+}
+add('Board/Wide tile', 'One account on the home screen when two or three are shown: 440 × 194 or 440 × 129, with the same parts and states as Board/Tile. With three, the two lines sit to the right of the name and the figure.',
+  CSet('Board/Wide tile', {}, ...wideVars));
+for (const [name, ys] of [['Two', [194]], ['Three', [129, 258]]])
+  add(`Board/${name} tiles`, `The home screen with ${name.toLowerCase()} accounts, 440 × 388, with a hairline between them. Drop Board/Wide tile rows into the Tiles slot.`,
+    Comp(`Board/${name} tiles`, { w: 440, h: 388 },
+      F('Tiles', { x: 0, y: 0, w: 440, h: 388, flex: 'col' }),
+      ...ys.map((y, i) => I('Board/Hairline', { Direction: 'Horizontal' }, { name: 'Line ' + (i + 1), position: 'absolute', x: 0, y }))),
+    { slot: 'Tiles' });
 
 add('Board/Tile grid', 'The four-tile grid of the home screen, 440 × 388 from x 20 and y 76, with its two hairlines. Drop the tiles into the Tiles slot.',
   Comp('Board/Tile grid', { w: 440, h: 388 },

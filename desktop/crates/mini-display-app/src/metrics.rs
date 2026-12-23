@@ -54,7 +54,7 @@ impl Metrics {
         let detail = s.usage.limits.get(&a.folder);
         let has_period = detail.is_none_or(|d| d.spend_period.is_none());
         let measured = a.pct.filter(|_| !a.stale && has_period);
-        let m = measured.map(|p| runs_out::metrics(p, a.resets_at, now, period)).unwrap_or_default();
+        let m = measured.map(|p| runs_out::metrics_since(p, a.resets_at, now, period, a.since)).unwrap_or_default();
         let state = match (a.pct, m.forecast) {
             (None, _) => MeterState::Missing,
             (Some(100..), _) => MeterState::Limit,
@@ -74,9 +74,10 @@ impl Metrics {
                 },
             ),
         };
+        let average = if a.since.is_some() { "average since it reset" } else { "average this window" };
         let (out, out_note, rate_note) = match m.forecast {
-            Some(RunsOut::In(t)) => (duration(t), "before the reset", "average this window"),
-            Some(RunsOut::OnPace) => ("After reset".into(), "at this pace", "average this window"),
+            Some(RunsOut::In(t)) => (duration(t), "before the reset", average),
+            Some(RunsOut::OnPace) => ("After reset".into(), "at this pace", average),
             _ if a.stale || matches!(state, MeterState::Missing | MeterState::Limit) || !has_period => {
                 ("—".into(), "", "")
             }
@@ -101,6 +102,9 @@ impl Metrics {
         {
             brief = "Can’t read usage".into();
         }
+        if (a.stale || a.pct.is_none()) && s.signed_out(a) {
+            brief = "Signed out".into();
+        }
         let mut caption = if let Some(RunsOut::In(t)) = m.forecast {
             format!("{brief} · {}", runs_out::label(RunsOut::In(t)))
         } else {
@@ -113,7 +117,7 @@ impl Metrics {
             })
             .and_then(|week| {
                 let f = detail?.other.iter().find(|l| l.name == "Fable")?;
-                let warning = match runs_out::metrics(f.used, f.reset, now, WEEK_SECS).forecast {
+                let warning = match runs_out::metrics_since(f.used, f.reset, now, WEEK_SECS, f.since).forecast {
                     Some(RunsOut::LimitReached) => Some((MeterState::Limit, "Fable used up".into())),
                     Some(RunsOut::In(t)) if !matches!(m.forecast, Some(RunsOut::In(w)) if w <= t) => {
                         Some((MeterState::RunningOut, format!("Fable out in {}", duration(t))))
@@ -146,7 +150,10 @@ impl Metrics {
             // timer tick loses hover and focus.
             curve.projection = match m.forecast {
                 Some(RunsOut::In(t)) => Some([position(now.saturating_add(t)), 1.]),
-                Some(RunsOut::OnPace) => m.per_hour.map(|r| [1., (r * period as f64 / 360_000.).min(1.)]),
+                Some(RunsOut::OnPace) => m.per_hour.map(|r| {
+                    let left = end.saturating_sub(now) as f64 / 3600.;
+                    [1., ((f64::from(pct) + r * left) / 100.).min(1.)]
+                }),
                 _ => None,
             }
             .map(|[x, y]| [(x * 600.).round() / 600., (y * 80.).round() / 80.]);
@@ -172,6 +179,37 @@ impl Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_signed_out_account_says_so_instead_of_its_age() {
+        let mut a = AccountRowSnap { pct: Some(9), stale: true, read_at: Some(0), ..Default::default() };
+        a.folder = "/w".into();
+        let mut s = StatusSnapshot::default();
+        let brief = |s: &StatusSnapshot, a: &AccountRowSnap| Metrics::new(s, a, NOW, WEEK_SECS, true).brief;
+        assert!(brief(&s, &a).starts_with("Updated "));
+        let message = mini_display_core::usage::UsageError::NotLoggedIn("".into()).user_message(None);
+        s.errors = vec![crate::ipc::AccountError { dir: "/w".into(), message, retrying: false }];
+        assert_eq!(brief(&s, &a), "Signed out");
+        a.pct = None;
+        a.stale = false;
+        assert_eq!(brief(&s, &a), "Signed out");
+        a.pct = Some(9);
+        assert_ne!(brief(&s, &a), "Signed out", "fresh numbers");
+    }
+    #[test]
+    fn an_extra_reset_restarts_the_average() {
+        let hour = 3600;
+        let mut a = AccountRowSnap { pct: Some(52), resets_at: Some(WEEK_SECS), ..Default::default() };
+        let now = WEEK_SECS - 36 * hour;
+        let new = |a: &AccountRowSnap| Metrics::new(&StatusSnapshot::default(), a, now, WEEK_SECS, true);
+        assert_eq!((new(&a).out.as_str(), new(&a).delta), ("After reset", Some(-27)));
+        a.since = Some(now - 8 * hour);
+        let m = new(&a);
+        assert_eq!((m.state, m.delta, m.out.as_str()), (MeterState::RunningOut, Some(34), "7h 23m"));
+        assert_eq!((m.rate.as_str(), m.rate_note), ("6.5%/h", "average since it reset"));
+        a.pct = Some(9);
+        let y = new(&a).curve.projection.unwrap();
+        assert_eq!(y, [1., 0.5], "9 % and 40 more by the reset");
+    }
     use mini_display_core::summary::Limit;
     const NOW: i64 = WEEK_SECS / 2;
     fn sample(used: u32, wf: Option<u32>, codex: bool) -> Metrics {
@@ -188,6 +226,7 @@ mod tests {
         };
         if let Some(w) = wf {
             s.usage.limits.entry(a.folder.clone()).or_default().other.push(Limit {
+                since: None,
                 name: "Fable".into(),
                 used: w,
                 reset: Some(WEEK_SECS),

@@ -164,6 +164,8 @@ pub struct LinkOptions {
     pub allow_scan: bool,
     /// How long that scan runs.
     pub scan_time: Duration,
+    /// A peripheral answered; discovery and subscription are in progress.
+    pub handshaking: Arc<AtomicBool>,
 }
 
 impl Default for LinkOptions {
@@ -174,6 +176,7 @@ impl Default for LinkOptions {
             subscribe_timeout: Duration::from_secs(10),
             allow_scan: false,
             scan_time: Duration::from_secs(8),
+            handshaking: Arc::default(),
         }
     }
 }
@@ -510,7 +513,9 @@ impl DeviceLink {
         }
         let mut last_err = LinkError::NotFound;
         for cand in connect_order(&cands, cached.as_deref()) {
-            match Self::connect(cand.clone(), opts, bluetooth, at.lost_connections).await {
+            let result = Self::connect(cand.clone(), opts, bluetooth, at.lost_connections).await;
+            opts.handshaking.store(false, Ordering::Relaxed);
+            match result {
                 Ok(ok) => {
                     if cached.as_deref() != Some(cand.key.as_str()) {
                         let _ = cache.save(&cand.key);
@@ -523,7 +528,7 @@ impl DeviceLink {
                     log::debug!("{} didn't answer a connect", cand.key);
                 }
                 Err(e) => {
-                    log::warn!("connect to {} failed: {e}", cand.key);
+                    log::debug!("connect to {} failed: {e}", cand.key);
                     let stale_bond = is_encryption_error(&e.to_string());
                     if stale_bond {
                         log::warn!(
@@ -569,6 +574,7 @@ impl DeviceLink {
                 }
             }
         }
+        opts.handshaking.store(true, Ordering::Relaxed);
         tokio::time::timeout(opts.discover_timeout, p.discover_services())
             .await
             .map_err(|_| LinkError::Timeout("service discovery"))??;

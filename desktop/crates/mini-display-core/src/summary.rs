@@ -2,7 +2,7 @@
 //! how many account profiles point to it. No log contents cross the IPC boundary.
 use crate::{
     cost::{Report, Totals},
-    runs_out::{self, RunsOut, WEEK_SECS},
+    runs_out::{self, Restart, RunsOut, WEEK_SECS},
     usage::{Provider, UsageReading, Window},
 };
 use chrono::{Days, NaiveDate};
@@ -53,23 +53,30 @@ pub struct Limit {
     pub pace: Option<String>,
     /// Reset instant, where known.
     pub reset: Option<i64>,
+    /// When an extra reset started it over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
 }
-fn describe(w: &Window, now: i64, length: i64) -> Option<String> {
+fn describe(w: &Window, now: i64, length: i64, since: Option<i64>) -> Option<String> {
     if w.pct >= 100 {
         return Some("Limit reached".into());
     }
-    let p = runs_out::pace(w, now, length)?;
+    let p = runs_out::pace(w, now, length, since)?;
     Some(if p.stage == 0 && p.out == RunsOut::OnPace { "On pace".into() } else { p.describe() })
 }
 impl AccountDetail {
     /// Derive all numbers from the same account sample.
-    pub fn new(r: &UsageReading, now: i64) -> Self {
+    pub fn new(r: &UsageReading, now: i64, week: &Restart, session: &Restart) -> Self {
         let mut other = Vec::new();
-        for (name, w, len) in [("Fable", r.fable(), WEEK_SECS), ("5-hour limit", r.session.as_ref(), 18000)] {
+        for (name, w, len, restart) in
+            [("Fable", r.fable(), WEEK_SECS, week), ("5-hour limit", r.session.as_ref(), 18000, session)]
+        {
             let Some(w) = w else { continue };
             let reset = w.resets_at.map(|t| t.timestamp());
-            let expected = runs_out::metrics(w.pct, reset, now, len).expected;
-            other.push(Limit { name: name.into(), used: w.pct, expected, reset, pace: describe(w, now, len) });
+            let since = restart.since_for(reset);
+            let expected = runs_out::metrics_since(w.pct, reset, now, len, since).expected;
+            let pace = describe(w, now, len, since);
+            other.push(Limit { name: name.into(), used: w.pct, expected, reset, since, pace });
         }
         let plan = match r.provider {
             Provider::Claude => r.claude_plan.clone(),
@@ -100,7 +107,8 @@ impl AccountDetail {
             }
             .to_owned()
         });
-        Self { plan, spend_period, pace: r.week.as_ref().and_then(|w| describe(w, now, WEEK_SECS)), other }
+        let pace = r.week.as_ref().and_then(|w| describe(w, now, WEEK_SECS, week.since()));
+        Self { plan, spend_period, pace, other }
     }
 }
 
@@ -261,7 +269,7 @@ mod tests {
             session: Some(Window { pct: 37, resets_at: None }),
             ..Default::default()
         };
-        let d = AccountDetail::new(&r, 123);
+        let d = AccountDetail::new(&r, 123, &Restart::default(), &Restart::default());
         assert_eq!(d.plan.as_deref(), Some("Pro"));
         assert!(d.pace.is_none());
         assert_eq!(d.other[0].used, 37);

@@ -230,6 +230,12 @@ Workflows in `.github/workflows/`:
 
 ## Skills
 
+Shared skills on the owner's Mac: read `desk-status` before asking or showing
+the owner anything, `orca-guide` before messaging another chat, `openpencil`
+before design file work and `shared-linux` before heavy checks
+(`~/.agents/skills/<name>/SKILL.md`). This project's rules win where they
+differ.
+
 Project skills in `.claude/skills/`:
 
 - `porting-a-board`: add a board end to end, including app, README, manifest and PR requirements.

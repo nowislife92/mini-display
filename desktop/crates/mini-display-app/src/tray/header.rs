@@ -144,9 +144,9 @@ pub fn glyph_state(s: &StatusSnapshot) -> (bool, bool) {
 
 fn desk(s: &StatusSnapshot) -> DeskRow {
     let note = if s.desk.is_none() {
-        "Desk Status isn't answering."
+        "Desk Status isn’t answering."
     } else if s.desk_failed {
-        "That didn't go through. Try again."
+        "That didn’t go through. Try again."
     } else {
         "Also tells your PM chat, like your Desk Status page."
     };
@@ -473,8 +473,12 @@ mod tests {
     #[test]
     fn only_a_connected_link_is_shown_as_online() {
         assert!(h(&snap()).connected);
-        for link in ["searching", "no_adapter"] {
-            assert!(!h(&StatusSnapshot { link: link.into(), ..snap() }).connected);
+        for link in ["starting", "searching", "no_adapter", "connecting"] {
+            let mut s = StatusSnapshot { link: link.into(), ..snap() };
+            s.connections.ble_connecting = true;
+            s.connections.wifi_connecting = true;
+            assert!(!h(&s).connected);
+            assert!(!glyph_state(&s).0);
         }
     }
 
@@ -483,6 +487,7 @@ mod tests {
         let mut s = snap();
         s.accounts[0].pct = Some(10);
         let limit = mini_display_core::summary::Limit {
+            since: None,
             name: "5-hour limit".into(),
             used: 100,
             reset: Some(NOW + 900),
@@ -512,7 +517,7 @@ mod tests {
     #[test]
     fn four_rows_in_order_with_the_tick() {
         let rows = h(&snap()).rows;
-        assert_eq!(rows.len(), 5, "the board's four");
+        assert_eq!(rows.len(), 5, "the board’s four");
         let names: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(names, ["Personal", "Work", "Dev", "Codex", "Fifth"]);
         assert_eq!((rows[0].value.as_str(), rows[0].frac, rows[0].tick), ("9% left", 0.09, Some(0.2)));
@@ -572,9 +577,9 @@ mod tests {
         assert_eq!(h(&snap()).desk.current.as_deref(), Some("phone"));
         assert!(h(&snap()).desk.note.starts_with("Also tells"));
         let failed = StatusSnapshot { desk_failed: true, ..snap() };
-        assert!(h(&failed).desk.note.starts_with("That didn't"));
+        assert!(h(&failed).desk.note.starts_with("That didn’t"));
         let down = StatusSnapshot { desk: None, ..snap() };
-        assert_eq!((h(&down).desk.current, h(&down).desk.note), (None, "Desk Status isn't answering."));
+        assert_eq!((h(&down).desk.current, h(&down).desk.note), (None, "Desk Status isn’t answering."));
     }
 
     #[test]

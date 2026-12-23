@@ -8,7 +8,14 @@ fn uses_am_pm(force_24: bool, force_12: bool, template: &str) -> bool {
     !force_24 && (force_12 || template.contains('a'))
 }
 
+/// The core tests also run on a Linux machine, which has no such setting.
+#[cfg(not(target_os = "macos"))]
+pub fn prefers_12h() -> bool {
+    uses_am_pm(false, false, "")
+}
+
 /// Ask the user's Mac, even when launchd gives us a POSIX environment.
+#[cfg(target_os = "macos")]
 pub fn prefers_12h() -> bool {
     use objc2_foundation::{NSDateFormatter, NSLocale, NSString, NSUserDefaults};
     let prefs = NSUserDefaults::standardUserDefaults();

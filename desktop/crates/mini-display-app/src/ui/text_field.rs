@@ -7,6 +7,7 @@
 #[derive(Debug, Clone)]
 pub struct TextFieldState {
     text: Vec<char>,
+    start: Vec<char>,
     caret: usize,
     all: bool,
     max: usize,
@@ -22,11 +23,16 @@ pub fn board_name_char(c: char) -> bool {
 
 impl TextFieldState {
     /// Start editing `text` (cut to `max`, unwanted characters dropped),
-    /// all of it selected, as a click into a field selects it.
+    /// the caret after it: a click changes a name, it doesn't replace it.
     pub fn new(text: &str, max: usize, allowed: fn(char) -> bool) -> Self {
         let text: Vec<char> = text.chars().filter(|c| allowed(*c)).take(max).collect();
         let caret = text.len();
-        TextFieldState { text, caret, all: true, max, allowed }
+        TextFieldState { start: text.clone(), text, caret, all: false, max, allowed }
+    }
+
+    /// Whether the text differs from what the edit started with.
+    pub fn changed(&self) -> bool {
+        self.text != self.start
     }
 
     /// The text.
@@ -147,9 +153,15 @@ mod tests {
     }
 
     #[test]
-    fn typing_replaces_the_selection() {
+    fn typing_adds_to_the_name_and_replaces_only_a_selection() {
+        let mut f = field("Account 1");
+        assert!(!f.all_selected() && !f.changed());
+        f.backspace();
+        f.insert("3");
+        assert_eq!(f.text(), "Account 3");
+        assert!(f.changed());
         let mut f = field("Personal");
-        assert!(f.all_selected());
+        f.select_all();
         f.insert("W");
         f.insert("ork");
         assert_eq!(f.text(), "Work");
@@ -199,9 +211,11 @@ mod tests {
     #[test]
     fn arrows_leave_the_selection_at_its_ends() {
         let mut f = field("Dev");
+        f.select_all();
         f.left();
         assert_eq!((f.caret(), f.all_selected()), (0, false));
         let mut f = field("Dev");
+        f.select_all();
         f.right();
         assert_eq!((f.caret(), f.all_selected()), (3, false));
     }

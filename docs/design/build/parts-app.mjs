@@ -340,6 +340,12 @@ export function appParts(prim) {
       F('Right', { flex: 'row', items: 'center', gap: 'S12' },
         I('App/Text field', {}, { name: 'Label field', exposed: true }),
         I('App/Toggle', { State: 'Off' }, { name: 'Show', exposed: true }))))));
+  add('App/Account toggle', 'One account in "Show on the board" on the Display page: its provider mark, name and a switch. The last one on and, with four on, the others are disabled.',
+    CSet('App/Account toggle', {}, ...['Claude', 'Codex'].map((pr) => Comp(`Provider=${pr}`, { w: 746, flex: 'row', items: 'center', justify: 'between', px: 'S20', py: 'S12' },
+      F('Left', { flex: 'row', items: 'center', gap: 'S12' },
+        I('App/Provider mark', { Provider: pr }, { name: 'Mark' }),
+        T('App/Row label', 'A.Text/Primary', 'Work', { prop: ['Name', 'Work'], name: 'Name' })),
+      I('App/Toggle', { State: 'On' }, { name: 'Show', exposed: true })))));
   add('App/Also show', 'The "Always show" block of the Menu bar page: put the App/Menu bar pick rows (and App/Divider between them) in the Accounts slot.',
     Comp('App/Also show', { w: 746, flex: 'col' }, F('Accounts', { w: 'fill', flex: 'col' })),
     { slot: 'Accounts' });

@@ -20,7 +20,7 @@ impl TrayState {
         match self {
             TrayState::Connected => "Connected",
             TrayState::Stale => "Usage out of date",
-            TrayState::Searching => "Looking for device",
+            TrayState::Searching => "Board is off or out of reach",
             TrayState::AuthError => "Signed out",
             TrayState::Attention => "Claude needs you",
         }

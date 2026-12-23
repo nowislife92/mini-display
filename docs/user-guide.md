@@ -579,6 +579,8 @@ seconds and preserves comments and unknown keys when saving.
 | `onboarding_done` | unset | `true` after setup is finished or skipped. |
 | `account_labels` | unset | The account cards' names, comma-separated `Name: folder` pairs, e.g. `Personal: ~/.claude, Codex: ~/.codex`. Keyed by folder, so adding or removing an account never moves a name; an account without one shows its folder's name. At most 12 characters show. |
 | `account_order` | unset | The accounts' order on the board and in the app, comma-separated folders. Folders not listed follow in their usual order. Only the order changes; which account the board follows doesn't. Set by dragging rows on the Accounts page. |
+| `board_accounts` | unset | `menu` shows the menu bar's accounts on the board (never Copilot). Unset shows all but `board_hidden`, at most four. |
+| `board_hidden` | empty | Folders kept off the board, separated by commas. Their warnings stay on the Mac. |
 | `orca_chats` | `on` | Board v2: Orca chats waiting on you on the board, the Overview and the menu bar. Needs the Orca app's CLI. |
 | `desk_status` | `on` | Board v2: the Desk Status pill and switcher. |
 | `desk_url` | `http://localhost:4777` | Where the Desk Status page answers: `GET /state`, `POST /set` with `state=here|phone|away`. |
@@ -669,6 +671,10 @@ device address to try first.
 
 ## Connection help
 
+- **Board is off or out of reach:** Mini Display keeps checking in the
+  background. On the Mac, **Try again** next to a saved Wi-Fi network
+  starts a check immediately. **Connecting…** appears for up to ten seconds
+  after a manual retry, or while a responding board finishes connecting.
 - **No tray icon on Linux:** check that your desktop has a StatusNotifierItem
   host. GNOME needs the AppIndicator extension. Set `CLAWDMETER_NO_TRAY=1`
   to use a window instead.

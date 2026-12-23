@@ -56,41 +56,26 @@ fn number(row: &AccountRowSnap, used: bool) -> String {
     }
 }
 
-/// Use the same provider fallback for the status bar and Settings, even
-/// before the daemon can identify the active folder of each kind.
+pub(crate) fn in_use(snap: &StatusSnapshot) -> mini_display_core::board_accounts::InUse {
+    mini_display_core::board_accounts::in_use(
+        snap.accounts.iter().map(|r| (Path::new(&r.folder), r.provider, r.in_use)),
+        snap.menu_account.as_deref().map(Path::new),
+    )
+}
+
+fn selected<'a>(cfg: &Settings, snap: &'a StatusSnapshot, automatic_only: bool) -> Vec<&'a AccountRowSnap> {
+    cfg.menu_selection(&in_use(snap), automatic_only)
+        .into_iter()
+        .filter_map(|d| snap.accounts.iter().find(|r| Path::new(&r.folder) == d))
+        .collect()
+}
+
 pub(crate) fn automatic<'a>(cfg: &Settings, snap: &'a StatusSnapshot) -> Vec<&'a AccountRowSnap> {
-    let mut visible = Vec::new();
-    let rows = &snap.accounts;
-    if cfg.menu_in_use {
-        for kind in [Provider::Claude, Provider::Codex] {
-            let mut eligible = rows.iter().filter(|r| r.provider == kind);
-            if let Some(row) = eligible
-                .clone()
-                .find(|r| r.in_use)
-                .or_else(|| eligible.clone().find(|r| Some(&r.folder) == snap.menu_account.as_ref()))
-                .or_else(|| eligible.next())
-            {
-                visible.push(row);
-            }
-        }
-    }
-    visible
+    selected(cfg, snap, true)
 }
 
 pub(crate) fn items(cfg: &Settings, snap: &StatusSnapshot, now: i64) -> Vec<Item> {
-    let mut visible = automatic(cfg, snap);
-    let rows = &snap.accounts;
-    for (path, provider) in cfg.mac_accounts(true) {
-        let pinned = if provider == Provider::Copilot { cfg.copilot_menu } else { cfg.menu_also.contains(path) };
-        if !pinned {
-            continue;
-        }
-        if let Some(row) = rows.iter().find(|r| Path::new(&r.folder) == path) {
-            if !visible.iter().any(|v| v.folder == row.folder) {
-                visible.push(row);
-            }
-        }
-    }
+    let visible = selected(cfg, snap, false);
     // The oldest waiting chat with a known provider owns the single dot.
     // A provider maps to its in-use account, never an arbitrary pinned one.
     // Entries are already in visual order, left to right.

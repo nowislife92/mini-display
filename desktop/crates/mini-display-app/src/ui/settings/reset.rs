@@ -30,7 +30,7 @@ impl SettingsView {
         let (title,body)=match self.reset_sheet.as_ref().unwrap(){
             Sheet::Confirm(_)=>("Reset the board to factory settings?","This erases its Wi-Fi network, pairing, brightness, sounds, buttons and display settings. The board restarts and waits to pair again. Your accounts and usage history on this Mac stay."),
             Sheet::Pending(..)=>("Resetting…","If the board asks, tap its screen to confirm within 30 seconds."),
-            Sheet::Done=>("Board reset. It's ready to pair again.","If Mini Display is still listed in System Settings → Bluetooth, remove it there first."),
+            Sheet::Done=>("Board reset. It’s ready to pair again.","If Mini Display is still listed in System Settings → Bluetooth, remove it there first."),
             Sheet::Failed=>("Reset wasn’t confirmed","Check your connection and try again.")
         };
         let mut actions = div().flex().justify_end().gap(px(12.)).items_center();

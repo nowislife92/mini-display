@@ -843,6 +843,10 @@ pub struct Settings {
     /// Whether the device shows every account as a card (`all`, sent as the
     /// account list to firmware that takes it) or one at a time (`one`).
     pub device_layout: DeviceLayout,
+    /// Follow the menu bar instead of the saved checkmarks.
+    pub board_menu: bool,
+    /// Unchecked folders in Choose mode.
+    pub board_hidden: Vec<PathBuf>,
     /// The accounts' order on the device and in the app (`account_order`,
     /// folders). Presentation only: picking the shown account doesn't read
     /// it. Folders not listed follow in their usual order.
@@ -1311,6 +1315,8 @@ impl Settings {
             },
             account_labels: folder_labels(cfg.get("account_labels"), paths),
             menu_labels: folder_labels(cfg.get("menu_labels"), paths),
+            board_menu: cfg.get("board_accounts") == Some("menu"),
+            board_hidden: parse_dir_list(cfg.get("board_hidden").unwrap_or(""), paths),
             device_layout: cfg.get("device_layout").map(DeviceLayout::parse).unwrap_or_default(),
             account_order: parse_dir_list(cfg.get("account_order").unwrap_or(""), paths),
             night_clock: on_off(cfg.get("night_clock"), true),
@@ -1579,10 +1585,18 @@ impl Settings {
                 },
             );
         }
+        if current.board_menu != self.board_menu {
+            if self.board_menu {
+                cfg.set("board_accounts", "menu");
+            } else {
+                cfg.remove("board_accounts");
+            }
+        }
         if current.device_layout != self.device_layout {
             cfg.set("device_layout", self.device_layout.as_config());
         }
         for (key, dirs, old) in [
+            ("board_hidden", &self.board_hidden, &current.board_hidden),
             ("account_order", &self.account_order, &current.account_order),
             ("warnings_off", &self.warnings_off, &current.warnings_off),
             ("menu_order", &self.menu_order, &current.menu_order),

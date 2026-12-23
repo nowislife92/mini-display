@@ -77,10 +77,17 @@ const boardBody = () => [
 ];
 const boardWin = (whole) => win('Board', 'Board', whole, ...boardBody());
 
-const display = (whole) => win('Display', 'Display', whole, head('Text', 'Display', 'How the screen on your board looks'),
+const onBoard = (pr, name, on = true) => I('App/Account toggle', { Provider: pr, Name: name, Show: { State: on ? 'On' : 'Off' } }, { name, w: 'fill' });
+const boardAccounts = (menu) => K(I('App/Group', { 'Section label': { Label: 'Accounts' } }, { name: 'Accounts group', w: 'fill' }),
+  card('Accounts', srow('Segmented', 'Show on the board', menu ? 'Changes when your menu bar does' : null, seg2('Same as menu bar', 'Choose', menu ? 1 : 2)),
+    ...(menu ? [srow('Button', 'Menu bar', 'Choose which accounts it shows', { Label: 'Menu bar settings…', Kind: 'Secondary' })]
+      : [onBoard('Claude', 'Work'), onBoard('Claude', 'Side project'), onBoard('Claude', 'Client', false), onBoard('Codex', 'Codex')])),
+  F('Accounts note', { flex: 'col', py: 'S8' }, T('App/Help', 'A.Text/Dim', "Accounts that aren't on the board warn you on this Mac only.", { name: 'Note' })));
+const display = (whole, menu) => win(menu ? 'Display, same as menu bar' : 'Display', 'Display', whole, head('Text', 'Display', 'How the screen on your board looks'),
+  boardAccounts(menu),
   grp('Look', card('Look', srow('Segmented', 'Appearance', 'Separate from this Mac\'s', seg2('Dark', 'Light')), srow('Segmented', 'Big number', 'On each account\'s tile', seg2('% left', '% used', 2)),
     srow('Segmented', 'Clock', null, seg3('Auto', '12-hour', '24-hour', 2)))),
-  grp('Brightness', card('Brightness', srow('Segmented', 'Adjust', 'Follows your Mac. Day and Night apply when its screen is unavailable.', seg3('Follow my Mac', 'Sunrise and sunset', 'Manual')),
+  grp('Brightness', card('Brightness', srow('Segmented', 'Adjust', 'Follows your Mac. Day and Night apply when its screen is unavailable.', seg3('Match Mac', 'Sunrise and sunset', 'Manual')),
     srow('Steps', 'Day', null, null, null, { 'Lit:width': 158 }), srow('Steps', 'Night', null, null, null, { 'Lit:width': 32 }))),
   grp('Weather', card('Weather', srow('Toggle', 'Show weather', 'The board checks Open-Meteo over Wi-Fi every 15 minutes.', tog()))));
 
@@ -139,7 +146,7 @@ export async function macScreens(ctx) {
   await g('Waiting', [['Waiting', waiting(false)], ['Waiting, none', waiting(true)]]);
   await g('Usage', [['Usage', usage(false, false), usage(false, true)], ['Usage offline', usage(true, false), usage(true, true)], ['Account detail', detail(false), detail(true)]]);
   await g('Accounts', [['Accounts', accounts(false)]]);
-  await g('Board', [['Board', boardWin(false), boardWin(true)], ['Change network sheet', sheet()], ['Display', display(false), display(true)], ['Clawd & buttons', clawd(false), clawd(true)]]);
+  await g('Board', [['Board', boardWin(false), boardWin(true)], ['Change network sheet', sheet()], ['Display', display(false), display(true)], ['Display, same as menu bar', display(false, true)], ['Clawd & buttons', clawd(false), clawd(true)]]);
   await g('Alerts and Mac', [['Notifications & sounds', notifs(false), notifs(true)], ['Menu bar', menubarPage(false)], ['Desk & Orca', deskPage(false)], ['General', general(false)]]);
   await g('Menu bar and notifications', [['Menu bar items', menuBarItems()], ['Menu bar panel', menu()], ['Notifications', notes()]]);
   await ctx.post();

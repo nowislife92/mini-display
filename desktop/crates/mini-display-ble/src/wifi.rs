@@ -202,24 +202,44 @@ struct Profile {
     ip: IpAddr,
     key: [u8; 32],
 }
-impl Profile {
-    fn browse(&self) -> Option<IpAddr> {
-        let mdns = ServiceDaemon::new().ok()?;
-        let result = (|| {
-            let rx = mdns.browse(SERVICE).ok()?;
-            let start = Instant::now();
-            while let Ok(ev) = rx.recv_timeout(Duration::from_secs(3).checked_sub(start.elapsed())?) {
-                if let ServiceEvent::ServiceResolved(s) = ev {
-                    if s.get_port() == PORT && s.get_property_val_str("id") == Some(self.id.as_str()) {
-                        return s.get_addresses().iter().find(|a| a.is_ipv4()).copied();
-                    }
-                }
+// Keep one browse alive between dials. A board returning during the long
+// backoff should wake the writer, not wait for the next scheduled attempt.
+type Adverts = mdns_sd::Receiver<ServiceEvent>;
+struct Bonjour {
+    daemon: ServiceDaemon,
+    events: Adverts,
+}
+
+impl Bonjour {
+    fn start() -> Option<Self> {
+        let daemon = ServiceDaemon::new().inspect_err(|e| log::debug!("Wi-Fi: Bonjour unavailable: {e}")).ok()?;
+        match daemon.browse(SERVICE) {
+            Ok(events) => Some(Self { daemon, events }),
+            Err(e) => {
+                log::debug!("Wi-Fi: Bonjour browse failed: {e}");
+                let _ = daemon.shutdown();
+                None
             }
-            None
-        })();
-        let _ = mdns.shutdown();
-        result
+        }
     }
+}
+
+impl Drop for Bonjour {
+    fn drop(&mut self) {
+        let _ = self.daemon.shutdown();
+    }
+}
+
+fn advertised_ip(events: impl Iterator<Item = ServiceEvent>, id: &str) -> Option<IpAddr> {
+    events
+        .filter_map(|ev| {
+            let ServiceEvent::ServiceResolved(s) = ev else { return None };
+            if s.get_port() != PORT || s.get_property_val_str("id") != Some(id) {
+                return None;
+            }
+            s.get_addresses().iter().find(|a| a.is_ipv4()).copied()
+        })
+        .last()
 }
 
 struct Session {
@@ -301,14 +321,11 @@ struct Socket {
     session: Session,
 }
 impl Socket {
-    fn connect(profile: &Profile, ip: IpAddr) -> Result<Self> {
-        Self::connect_at(profile, SocketAddr::new(ip, PORT))
-    }
-    fn connect_at(profile: &Profile, addr: SocketAddr) -> Result<Self> {
+    fn connect_at(profile: &Profile, addr: SocketAddr, handshake: impl FnOnce()) -> Result<Self> {
         let dialed = Instant::now();
         let stream = TcpStream::connect_timeout(&addr, DIAL_TIMEOUT)
             .map_err(|e| log::debug!("Wi-Fi: TCP connection failed ({:?})", e.kind()))?;
-        log::info!("Wi-Fi: TCP connected in {} ms", dialed.elapsed().as_millis());
+        log::debug!("Wi-Fi: TCP connected in {} ms", dialed.elapsed().as_millis());
         // The protocol exchanges small, independent frames.
         stream.set_nodelay(true).map_err(|_| ())?;
         stream.set_read_timeout(Some(TIMEOUT)).map_err(|_| ())?;
@@ -316,20 +333,21 @@ impl Socket {
         let config =
             tungstenite::protocol::WebSocketConfig::default().max_frame_size(Some(516)).max_message_size(Some(516));
         let (mut ws, _) = tungstenite::client::client_with_config(format!("ws://{addr}/"), stream, Some(config))
-            .map_err(|_| log::warn!("Wi-Fi: WebSocket upgrade failed"))?;
+            .map_err(|_| log::debug!("Wi-Fi: WebSocket upgrade failed"))?;
         let mac = random::<16>()?;
         ws.send(Message::binary(mac.to_vec())).map_err(|_| ())?;
-        let Message::Binary(board) = ws.read().map_err(|_| log::warn!("Wi-Fi: missing board challenge"))? else {
+        let Message::Binary(board) = ws.read().map_err(|_| log::debug!("Wi-Fi: missing board challenge"))? else {
             return Err(());
         };
         let session = Session::derive(&profile.key, &mac, &board)?;
+        handshake();
         let mut sock = Self { ws, session, version: None, flash: None };
         sock.send(br#"{"hello":1}"#)?;
         if sock.receive().ok().flatten().as_deref() != Some(br#"{"ready":1}"#) {
             log::warn!("Wi-Fi: auth failed (no verified ready reply)");
             return Err(());
         }
-        log::info!("Wi-Fi: encrypted owner session authenticated");
+        log::debug!("Wi-Fi: encrypted owner session authenticated");
         // ready comes from the HTTP thread. Only the main loop can
         // acknowledge a heartbeat. Keep BLE live until both succeed.
         sock.send(BEAT)?;
@@ -339,18 +357,18 @@ impl Socket {
             return Err(());
         }
         if let Some((ms, reason, vbus)) = boot_sample(&reply) {
-            log::info!("Wi-Fi: board uptime {ms} ms, reset reason {reason}, VBUS {vbus:?}");
+            log::debug!("Wi-Fi: board uptime {ms} ms, reset reason {reason}, VBUS {vbus:?}");
         }
         if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&reply) {
             if let (Some(free), Some(largest)) = (v["mem"][0].as_u64(), v["mem"][1].as_u64()) {
-                log::info!("Wi-Fi connected: internal free {free}, largest {largest}");
+                log::debug!("Wi-Fi connected: internal free {free}, largest {largest}");
             }
         }
         sock.flash = serde_json::from_slice(&reply).ok();
         sock.version = serde_json::from_slice::<serde_json::Value>(&reply)
             .ok()
             .and_then(|v| v["ver"].as_str().filter(|x| x.starts_with("mini-")).map(str::to_owned));
-        log::info!("Wi-Fi: board acknowledged first heartbeat");
+        log::debug!("Wi-Fi: board acknowledged first heartbeat");
         sock.ws.get_mut().set_read_timeout(Some(Duration::from_millis(65))).map_err(|_| ())?;
         Ok(sock)
     }
@@ -374,55 +392,53 @@ enum Write {
     Update(update::Upload),
 }
 enum State {
+    Handshake(bool),
     Flash(Flash),
     Ready(IpAddr, Instant, Option<String>),
     Ack(Instant),
     Signal(i32),
     Event(DeviceEvent),
 }
-fn run(profile: Profile, queue: Receiver<Write>, tx: SyncSender<State>, transition: &Notify) -> Result<()> {
+fn run(
+    profile: Profile,
+    queue: Receiver<Write>,
+    tx: SyncSender<State>,
+    transition: &Notify,
+    adverts: Option<Adverts>,
+) -> Result<()> {
     let epoch = Instant::now();
-    log::info!("Wi-Fi: starting saved address and Bonjour search together");
-    let (answer, lookup) = mpsc::sync_channel(1);
-    let discovery = profile.clone();
-    std::thread::spawn(move || {
-        let _ = answer.send(discovery.browse());
-    });
     let mut ip = profile.ip;
-    // A reboot can leave the last IP briefly unreachable while the radio
-    // rejoins. Keep trying it while Bonjour searches for a different IP.
-    let mut sock = loop {
+    loop {
         if !matches!(queue.try_recv(), Err(mpsc::TryRecvError::Empty)) {
             return Err(());
         }
-        if let Ok(s) = Socket::connect(&profile, ip) {
-            break s;
-        }
-        if epoch.elapsed() >= Duration::from_secs(3) {
-            // A stale-address connect can run through the discovery deadline.
-            // Give a different address returned during that call one attempt.
-            if let Ok(Some(resolved)) = lookup.try_recv() {
-                if resolved != ip {
-                    ip = resolved;
-                    continue;
-                }
+        let mut answered = false;
+        let result = Socket::connect_at(&profile, SocketAddr::new(ip, PORT), || {
+            answered = true;
+            let _ = tx.send(State::Handshake(true));
+        });
+        if let Ok(mut sock) = result {
+            log::debug!("Wi-Fi: authenticated and acknowledged at {} ms", epoch.elapsed().as_millis());
+            tx.send(State::Ready(ip, Instant::now(), sock.version.take())).map_err(|_| ())?;
+            if let Some(f) = sock.flash.take() {
+                tx.send(State::Flash(f)).map_err(|_| ())?;
             }
+            transition.notify_one();
+            return serve_socket(sock, queue, tx);
+        }
+        if answered {
+            tx.send(State::Handshake(false)).map_err(|_| ())?;
+        }
+        // An advert during the last dial earns another attempt, even at the
+        // same IP: a rebooted board may just have started listening there.
+        if let Some(new) = adverts.as_ref().and_then(|rx| advertised_ip(rx.try_iter(), &profile.id)) {
+            ip = new;
+        } else if epoch.elapsed() >= Duration::from_secs(3) {
             return Err(());
+        } else {
+            std::thread::sleep(DIAL_PAUSE);
         }
-        let pause = DIAL_PAUSE;
-        match lookup.recv_timeout(pause) {
-            Ok(Some(new_ip)) => ip = new_ip,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            _ => std::thread::sleep(pause),
-        }
-    };
-    log::info!("Wi-Fi: authenticated and acknowledged at {} ms", epoch.elapsed().as_millis());
-    tx.send(State::Ready(ip, Instant::now(), sock.version.take())).map_err(|_| ())?;
-    if let Some(f) = sock.flash.take() {
-        tx.send(State::Flash(f)).map_err(|_| ())?;
     }
-    transition.notify_one();
-    serve_socket(sock, queue, tx)
 }
 
 fn serve_socket(mut sock: Socket, queue: Receiver<Write>, tx: SyncSender<State>) -> Result<()> {
@@ -507,13 +523,18 @@ struct Worker {
     acknowledged: Option<Instant>,
 }
 impl Worker {
-    fn start(profile: Profile, transition: Arc<Notify>) -> Option<Self> {
+    fn start(profile: Profile, transition: Arc<Notify>, bonjour: &mut Option<Bonjour>) -> Option<Self> {
+        // If discovery is unavailable, retry it on the dial schedule, not every tick.
+        if bonjour.as_ref().is_none_or(|b| b.events.is_disconnected()) {
+            *bonjour = Bonjour::start();
+        }
+        let adverts = bonjour.as_ref().map(|b| b.events.clone());
         let (tx, events) = mpsc::sync_channel(32);
         let (queue, rx) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("display-wifi".into())
             .spawn(move || {
-                if run(profile, rx, tx, &transition).is_err() {
+                if run(profile, rx, tx, &transition, adverts).is_err() {
                     log::debug!("Wi-Fi: session unavailable");
                 }
                 // The event sender has dropped. The daemon can now observe the
@@ -535,6 +556,10 @@ pub struct Lan {
     profile: Option<Profile>,
     transition: Arc<Notify>,
     worker: Option<Worker>,
+    bonjour: Option<Bonjour>,
+    handshaking: bool,
+    searching_since: Option<i64>,
+    last_dial: Option<i64>,
     // Standby searches can wait while another transport is carrying data.
     standby: bool,
     last_tick: i64,
@@ -554,6 +579,10 @@ impl Lan {
             profile,
             transition: Arc::new(Notify::new()),
             worker: None,
+            bonjour: None,
+            handshaking: false,
+            searching_since: None,
+            last_dial: None,
             standby: false,
             last_tick: 0,
             settled: false,
@@ -578,12 +607,26 @@ impl Lan {
     pub fn signal(&self) -> Option<i32> {
         self.network().and(self.signal)
     }
-    /// A handshake is in progress. A profile alone is not connectivity.
-    pub fn connecting(&self) -> bool {
-        self.worker.is_some() && self.network().is_none()
+    /// The peer returned a board challenge. A dial or an advert alone is silent.
+    pub fn handshaking(&self) -> bool {
+        self.handshaking
+    }
+
+    /// Last background attempt, for the daemon's single outage report.
+    pub fn last_dial(&self) -> Option<i64> {
+        self.last_dial
+    }
+
+    /// At least one dial ended without an authenticated receipt.
+    pub fn search_failed(&self) -> bool {
+        self.searching_since.is_some() && self.retry > 0
     }
     /// Retry after a route change or resume. Discard pre-sleep receipts.
     pub fn restart(&mut self) {
+        self.bonjour = None;
+        self.handshaking = false;
+        self.searching_since = None;
+        self.last_dial = None;
         self.worker = None;
         self.signal = None;
         self.settled = false;
@@ -603,7 +646,7 @@ impl Lan {
     /// Match the board's BLE identity before discarding its LAN key.
     pub fn forget_board(&mut self, id: &str) -> io::Result<()> {
         if self.profile.as_ref().is_some_and(|p| p.id == id) {
-            self.worker = None;
+            self.restart();
             self.pending = None;
             self.profile = None;
             self.persist()?;
@@ -633,18 +676,20 @@ impl Lan {
 
     fn lost_session(&mut self, now: i64, was_live: bool) {
         self.worker = None;
+        self.handshaking = false;
         self.signal = None;
         self.settled = false;
         let immediate = was_live && !self.retried;
         self.retried |= was_live;
-        self.retry = now
-            + if immediate {
-                0
-            } else if self.standby {
-                60
-            } else {
-                1
-            };
+        self.retry = if immediate {
+            now
+        } else if self.standby {
+            now + 60
+        } else if self.searching_since.is_some_and(|at| now - at >= 60) {
+            (self.last_dial.unwrap_or(now) + 30).max(now + 1)
+        } else {
+            now + 1
+        };
     }
 
     /// Write once. Failure drops this socket and lets the next tick use BLE.
@@ -809,6 +854,16 @@ impl Lan {
             self.reply("Could not save the board link")
         }
     }
+    fn target(&self, now: i64, hint: Option<IpAddr>) -> Option<Profile> {
+        if now < self.retry && hint.is_none() {
+            return None;
+        }
+        // The saved address changes only after an authenticated Ready.
+        let mut target = self.profile.clone()?;
+        target.ip = hint.unwrap_or(target.ip);
+        Some(target)
+    }
+
     /// Poll without blocking the daemon. Suspend Wi-Fi during OTA.
     pub fn tick(&mut self, now: i64, paused: bool, standby: bool) -> Vec<DeviceEvent> {
         self.tick_with(now, paused, standby, Worker::start)
@@ -818,7 +873,7 @@ impl Lan {
         now: i64,
         paused: bool,
         standby: bool,
-        start: impl FnOnce(Profile, Arc<Notify>) -> Option<Worker>,
+        start: impl FnOnce(Profile, Arc<Notify>, &mut Option<Bonjour>) -> Option<Worker>,
     ) -> Vec<DeviceEvent> {
         self.last_tick = now;
         if self.standby && !standby && self.worker.is_none() {
@@ -838,6 +893,7 @@ impl Lan {
         if let Some(w) = self.worker.as_mut() {
             loop {
                 match w.events.try_recv() {
+                    Ok(State::Handshake(on)) => self.handshaking = on,
                     Ok(State::Flash(f)) => w.flash = Some(f),
                     Ok(State::Signal(v)) => self.signal = Some(v),
                     Ok(State::Ack(at)) => {
@@ -845,6 +901,9 @@ impl Lan {
                         w.acknowledged = Some(at);
                     }
                     Ok(State::Ready(ip, at, ver)) => {
+                        self.handshaking = false;
+                        self.bonjour = None;
+                        self.searching_since = None;
                         self.settled = false;
                         w.version = ver;
                         w.acknowledged = Some(at);
@@ -865,10 +924,17 @@ impl Lan {
         }
         // Drain the old worker first. On a confirmed loss the one immediate
         // recovery attempt must run alongside any fallback handshake.
-        if self.worker.is_none() && now >= self.retry {
-            self.worker = start(self.profile.as_ref().unwrap().clone(), self.transitions());
-            if self.worker.is_none() {
-                self.retry = now + if standby { 60 } else { 2 };
+        if self.worker.is_none() {
+            let p = self.profile.as_ref().unwrap();
+            // While a worker is dialing, it consumes the same stream instead.
+            let hint = self.bonjour.as_ref().and_then(|b| advertised_ip(b.events.try_iter(), &p.id));
+            if let Some(target) = self.target(now, hint) {
+                self.searching_since.get_or_insert(now);
+                self.last_dial = Some(now);
+                self.worker = start(target, self.transitions(), &mut self.bonjour);
+                if self.worker.is_none() {
+                    self.lost_session(now, false);
+                }
             }
         }
         if changed {
@@ -959,10 +1025,71 @@ mod tests {
         assert!(lan.settled());
         assert_eq!(lan.network(), Some("Studio"));
     }
-    fn mock_worker(_: Profile, _: Arc<Notify>) -> Option<Worker> {
+    fn mock_worker(_: Profile, _: Arc<Notify>, _: &mut Option<Bonjour>) -> Option<Worker> {
         let (queue, _) = mpsc::sync_channel(1);
         let (_, events) = mpsc::sync_channel(1);
         Some(Worker { queue, events, flash: None, version: None, acknowledged: None })
+    }
+
+    #[test]
+    fn away_dials_slow_down_without_showing_progress_and_a_retry_bypasses_the_wait() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-quiet-wifi"));
+        lan.profile =
+            Some(Profile { ssid: "Test".into(), ip: "192.0.2.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
+        let mut starts = vec![];
+        for now in 100..=225 {
+            lan.tick_with(now, false, false, |p, n, b| {
+                starts.push(now);
+                mock_worker(p, n, b)
+            });
+            assert!(!lan.handshaking());
+            assert_eq!(lan.search_failed(), now > 100);
+        }
+        assert_eq!(starts[0..3], [100, 102, 104]);
+        assert_eq!(&starts[starts.len() - 3..], &[160, 190, 220]);
+        lan.retry_unavailable();
+        lan.tick_with(226, false, false, mock_worker);
+        assert_eq!(lan.last_dial(), Some(226));
+        assert!(!lan.handshaking());
+    }
+
+    #[test]
+    fn only_an_advert_for_the_paired_board_bypasses_backoff_and_never_changes_the_profile() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-advert-test"));
+        lan.profile =
+            Some(Profile { ssid: "Test".into(), ip: "192.0.2.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
+        lan.retry = 190;
+        let advert = |id: &str, port| {
+            let txt = [("id", id)];
+            ServiceEvent::ServiceResolved(
+                mdns_sd::ServiceInfo::new(SERVICE, "Test", "test.local.", "192.0.2.7", port, &txt[..]).unwrap(),
+            )
+        };
+        let wrong = advertised_ip([advert("B", PORT), advert("A", PORT + 1)].into_iter(), "A");
+        assert!(lan.target(162, wrong).is_none());
+        let hint = advertised_ip([advert("A", PORT)].into_iter(), "A");
+        assert_eq!(lan.target(162, hint).unwrap().ip.to_string(), "192.0.2.7");
+        assert_eq!(lan.target(190, None).unwrap().ip.to_string(), "192.0.2.1");
+        assert!(!lan.handshaking());
+        assert!(lan.network().is_none());
+    }
+
+    #[test]
+    fn a_board_challenge_is_visible_only_until_the_attempt_ends() {
+        let mut lan = Lan::new(&std::env::temp_dir().join("mini-quiet-challenge"));
+        lan.profile =
+            Some(Profile { ssid: "Test".into(), ip: "192.0.2.1".parse().unwrap(), id: "A".into(), key: [0; 32] });
+        let (queue, _rx) = mpsc::sync_channel(1);
+        let (tx, events) = mpsc::sync_channel(1);
+        lan.worker = Some(Worker { queue, events, flash: None, version: None, acknowledged: None });
+        assert!(!lan.handshaking());
+        tx.send(State::Handshake(true)).unwrap();
+        lan.tick_with(100, false, false, mock_worker);
+        assert!(lan.handshaking());
+        assert!(lan.network().is_none());
+        drop(tx);
+        lan.tick_with(101, false, false, mock_worker);
+        assert!(!lan.handshaking());
     }
 
     #[test]
@@ -974,11 +1101,11 @@ mod tests {
         let (tx, events) = mpsc::sync_channel(1);
         lan.worker = Some(Worker { queue, events, flash: None, version: None, acknowledged: Some(Instant::now()) });
         // A healthy connection suppresses all work. A lost one earns one immediate try.
-        lan.tick_with(99, false, true, |_, _| panic!("healthy session must not be restarted"));
+        lan.tick_with(99, false, true, |_, _, _| panic!("healthy session must not be restarted"));
         assert!(lan.network().is_some());
         drop(tx);
         lan.tick_with(100, false, true, mock_worker);
-        assert!(lan.connecting(), "reconnect must start before a standby BLE write can block the daemon");
+        assert!(lan.worker.is_some(), "reconnect must start before a standby BLE write can block the daemon");
         assert!(lan.network().is_none());
     }
 
@@ -1046,7 +1173,7 @@ mod tests {
         assert!(lan.worker.is_some());
         lan.worker.as_mut().unwrap().acknowledged = None;
         lan.retry_unavailable();
-        assert!(lan.connecting(), "never abort a handshake in progress");
+        assert!(lan.worker.is_some(), "never abort a handshake in progress");
         lan.worker.as_mut().unwrap().acknowledged = Some(Instant::now() - Duration::from_secs(2));
         lan.retry_unavailable();
         assert!(lan.worker.as_ref().unwrap().live(), "a 2 s old reply is still live");
@@ -1155,7 +1282,9 @@ mod tests {
             assert_eq!(session.open(ws.read().unwrap(), *b"MAC1").unwrap(), br#"{"ma":[]}"#);
             ws.send(session.seal(br#"{"next":true}"#, *b"BRD1").unwrap()).unwrap();
         });
-        let mut sock = Socket::connect_at(&profile, addr).unwrap();
+        let mut answered = false;
+        let mut sock = Socket::connect_at(&profile, addr, || answered = true).unwrap();
+        assert!(answered);
         sock.send(br#"{"ma":[]}"#).unwrap();
         sock.ws.get_mut().set_read_timeout(Some(TIMEOUT)).unwrap();
         assert_eq!(device_event(TX_UUID, &sock.receive().unwrap().unwrap()), Some(DeviceEvent::NextAccount));
@@ -1192,7 +1321,7 @@ mod tests {
             assert!(matches!(events.recv_timeout(TIMEOUT), Ok(State::Ack(_))));
             drop(queue);
         });
-        let sock = Socket::connect_at(&profile, addr).unwrap();
+        let sock = Socket::connect_at(&profile, addr, || {}).unwrap();
         let _ = serve_socket(sock, writes, states);
         board.join().unwrap();
     }
@@ -1229,7 +1358,7 @@ mod tests {
             private_file(&root, REQUEST, br#"{"wifi":{"scan":22}}"#).unwrap();
             lan.retry_unavailable();
             assert!(lan.setup_frame(1, true, id).is_some());
-            lan.tick_with(2, false, true, |_, _| panic!("a scan must not restart Wi-Fi"));
+            lan.tick_with(2, false, true, |_, _, _| panic!("a scan must not restart Wi-Fi"));
             assert_eq!(lan.network(), Some("Live"));
             lan.answer_from(&serde_json::json!({"scan":22,"done":true,"ok":true}), id.is_some());
             assert!(lan.pending.is_none());

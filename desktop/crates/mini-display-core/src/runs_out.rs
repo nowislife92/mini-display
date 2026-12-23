@@ -3,9 +3,10 @@
 //! be by now (the red tick) and, from the week's use so far, when it would
 //! run out. Both from the weekly window alone: `rate = used / elapsed`,
 //! `out in = (100 - used) / rate`, and "on pace" when that lands after the
-//! reset.
+//! reset. An extra reset inside the window starts both over: see [`Restart`].
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 use crate::usage::Window;
 
@@ -74,9 +75,96 @@ pub fn metrics(used: u32, reset: Option<i64>, now: i64, duration: i64) -> Window
     result
 }
 
+/// The least drop that can be a reset, in points.
+const RESTART_DROP: u32 = 5;
+/// It lands here, unless it dropped by [`FAR_DROP`] (used again since). Less
+/// than either is the provider correcting itself.
+const FRESH: u32 = 5;
+const FAR_DROP: u32 = 20;
+/// An alert can't be taken back: it waits for a reading this much later.
+const CONFIRM_SECS: i64 = 5 * 60;
+/// Usage back where it was this soon was a wrong reading, not a reset.
+const GLITCH_SECS: i64 = 30 * 60;
+
+/// Watches one window for an extra reset: usage goes back to (nearly) zero
+/// while the reset time stays. The provider says nothing about it, and an
+/// average over the whole window would count the days before it as slow use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restart {
+    end: i64,
+    last: Option<(i64, u32)>,
+    found: Option<Found>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Found {
+    since: i64,
+    seen: i64,
+    before: u32,
+    /// The one before it, should this turn out wrong.
+    earlier: Option<Box<Found>>,
+}
+
+impl Restart {
+    /// One real reading, oldest first. A replay or an older one is ignored.
+    pub fn observe(&mut self, at: i64, used: u32, end: Option<i64>) {
+        let Some(end) = end.filter(|&end| end > at) else { return };
+        // Reset times wobble by a few seconds. A new one is a new window.
+        if end.abs_diff(self.end) >= 120 {
+            *self = Self { end, ..Default::default() };
+        }
+        self.end = end;
+        let Some((before_at, before)) = self.last.filter(|&(t, _)| at > t) else {
+            if self.last.is_none() {
+                self.last = Some((at, used));
+            }
+            return;
+        };
+        // Back up again: that takes back each recent drop from about here.
+        let disproved = |f: &Found| at - f.seen <= GLITCH_SECS && used + RESTART_DROP > f.before;
+        if self.found.as_ref().is_some_and(disproved) {
+            while let Some(f) = self.found.take_if(|f| disproved(f)) {
+                self.found = f.earlier.map(|f| *f);
+            }
+        } else if used + RESTART_DROP <= before && (used <= FRESH || used + FAR_DROP <= before) {
+            let earlier = self.found.take().map(Box::new);
+            self.found = Some(Found {
+                // Already used again: it happened some time since the last reading.
+                since: if used <= 1 { at } else { before_at },
+                seen: at,
+                before,
+                earlier,
+            });
+        }
+        self.last = Some((at, used));
+    }
+
+    /// When the latest extra reset happened in this window.
+    pub fn since(&self) -> Option<i64> {
+        self.found.as_ref().map(|f| f.since)
+    }
+
+    /// The same, once a later reading agreed.
+    pub fn confirmed(&self) -> Option<i64> {
+        self.found.as_ref().filter(|f| self.last.is_some_and(|(at, _)| at - f.seen >= CONFIRM_SECS)).map(|f| f.since)
+    }
+
+    /// [`Restart::since`] for another limit, while it ends with this window.
+    pub fn since_for(&self, end: Option<i64>) -> Option<i64> {
+        self.since().filter(|_| end.is_some_and(|e| e.abs_diff(self.end) < 120))
+    }
+}
+
+/// [`metrics`] of a window with an extra reset at `since`: what was left of
+/// it then is the window that counts.
+pub fn metrics_since(used: u32, reset: Option<i64>, now: i64, duration: i64, since: Option<i64>) -> WindowMetrics {
+    let shorter = reset.zip(since).map(|(end, at)| end.saturating_sub(at)).filter(|l| (1..duration).contains(l));
+    metrics(used, reset, now, shorter.unwrap_or(duration))
+}
+
 /// Weekly metrics for the account list and the desktop snapshot.
-pub fn weekly(w: &Window, now: i64) -> WindowMetrics {
-    metrics(w.pct, w.resets_at.map(|t| t.timestamp()), now, WEEK_SECS)
+pub fn weekly(w: &Window, now: i64, since: Option<i64>) -> WindowMetrics {
+    metrics_since(w.pct, w.resets_at.map(|t| t.timestamp()), now, WEEK_SECS, since)
 }
 
 /// Wording uses the same rounded tick as the meter, including the ±1 deadband.
@@ -110,8 +198,8 @@ impl Pace {
     }
 }
 /// Session (18,000 s), weekly or scoped pace, after 3% of the window.
-pub fn pace(w: &Window, now: i64, seconds: i64) -> Option<Pace> {
-    let m = metrics(w.pct, w.resets_at.map(|at| at.timestamp()), now, seconds);
+pub fn pace(w: &Window, now: i64, seconds: i64, since: Option<i64>) -> Option<Pace> {
+    let m = metrics_since(w.pct, w.resets_at.map(|at| at.timestamp()), now, seconds, since);
     let out = m.forecast.filter(|f| *f != RunsOut::LimitReached)?;
     let delta = f64::from(w.pct) - f64::from(m.expected?);
     let stage = [1., 6., 12.].into_iter().filter(|n| delta.abs() > *n).count() as i8 * if delta < 0. { -1 } else { 1 };
@@ -119,7 +207,7 @@ pub fn pace(w: &Window, now: i64, seconds: i64) -> Option<Pace> {
 }
 /// The weekly projection, if the window is known and old enough.
 pub fn runs_out(week: &Window, now: DateTime<Utc>) -> Option<RunsOut> {
-    weekly(week, now.timestamp()).forecast
+    weekly(week, now.timestamp(), None).forecast
 }
 
 /// The app's words for it: "limit reached", "on pace", "out in 12h",
@@ -185,10 +273,62 @@ mod tests {
     }
 
     #[test]
+    fn an_extra_reset_forecasts_from_there() {
+        const H: i64 = 3600;
+        let (end, reset) = (WEEK_SECS, WEEK_SECS - 44 * H);
+        let mut r = Restart::default();
+        for (at, used) in [(H, 5), (90 * H, 90), (reset - 720, 99), (reset, 1), (reset + 720, 2), (reset + 8 * H, 52)] {
+            r.observe(at, used, Some(end + at % 2));
+        }
+        assert_eq!(r.since(), Some(reset));
+        let now = reset + 8 * H;
+        assert_eq!(metrics(52, Some(end), now, WEEK_SECS).forecast, Some(RunsOut::OnPace), "the whole week's average");
+        let m = metrics_since(52, Some(end), now, WEEK_SECS, r.since());
+        assert_eq!((m.expected, m.per_hour), (Some(18), Some(6.5)));
+        assert!(matches!(m.forecast, Some(RunsOut::In(s)) if (7 * H..8 * H).contains(&s)), "{m:?}");
+        assert_eq!(metrics_since(1, Some(end), reset + H, WEEK_SECS, r.since()).forecast, None, "too early");
+        assert_eq!(metrics_since(0, Some(end), now, WEEK_SECS, r.since()).forecast, Some(RunsOut::OnPace));
+        assert_eq!(r.since_for(Some(end + 5)), Some(reset));
+        assert_eq!(r.since_for(Some(end + 9000)), None, "a limit with its own week");
+        r.observe(end + 60, 3, Some(end + WEEK_SECS));
+        assert_eq!(r.since(), None, "the next window");
+    }
+
+    #[test]
+    fn a_correction_or_a_wrong_reading_is_no_reset() {
+        let read = |series: &[(i64, u32)]| {
+            let mut r = Restart::default();
+            series.iter().for_each(|&(at, used)| r.observe(at, used, Some(WEEK_SECS)));
+            r
+        };
+        assert_eq!(read(&[(10, 40), (20, 37), (30, 38)]).since(), None);
+        assert_eq!(read(&[(10, 100), (70, 95), (130, 95), (999, 95)]).since(), None, "a correction");
+        assert_eq!(read(&[(10, 40), (20, 0), (80, 40)]).since(), None);
+        assert_eq!(read(&[(10, 40), (20, 0), (9000, 40)]).since(), Some(20), "used up again, hours later");
+        assert_eq!(read(&[(10, 90), (9000, 30)]).since(), Some(10), "reset while the Mac slept");
+        assert_eq!(
+            read(&[(10, 90), (100, 0), (9000, 50), (9100, 0), (9200, 50)]).since(),
+            Some(100),
+            "the real one stays"
+        );
+        assert_eq!(read(&[(1, 99), (300, 100), (600, 20), (900, 0), (1200, 100)]).since(), None, "both drops");
+        let nested = read(&[(10, 100), (9000, 30), (9060, 0), (9120, 30)]);
+        assert_eq!((nested.since(), nested.confirmed()), (Some(10), None), "two minutes after it was first seen");
+        let mut r = read(&[(10, 90), (100, 0)]);
+        assert_eq!((r.since(), r.confirmed()), (Some(100), None));
+        r.observe(100, 0, Some(WEEK_SECS));
+        assert_eq!(r.confirmed(), None, "a replay confirms nothing");
+        r.observe(400, 0, Some(WEEK_SECS));
+        assert_eq!(r.confirmed(), Some(100));
+        r.observe(500, 0, None);
+        assert_eq!(r.since(), Some(100));
+    }
+
+    #[test]
     fn expected_mid_window() {
-        assert_eq!(weekly(&week(10, WEEK_SECS / 2), now().timestamp()).expected, Some(50));
-        assert_eq!(weekly(&week(10, WEEK_SECS), now().timestamp()).expected, Some(0));
-        assert_eq!(weekly(&week(10, 1), now().timestamp()).expected, Some(100));
+        assert_eq!(weekly(&week(10, WEEK_SECS / 2), now().timestamp(), None).expected, Some(50));
+        assert_eq!(weekly(&week(10, WEEK_SECS), now().timestamp(), None).expected, Some(0));
+        assert_eq!(weekly(&week(10, 1), now().timestamp(), None).expected, Some(100));
     }
 
     #[test]
@@ -230,8 +370,8 @@ mod tests {
     #[test]
     fn unknown_without_reset_time() {
         let w = Window { pct: 50, resets_at: None };
-        assert_eq!(weekly(&w, now().timestamp()).expected, None);
+        assert_eq!(weekly(&w, now().timestamp(), None).expected, None);
         assert_eq!(runs_out(&w, now()), None);
-        assert_eq!(weekly(&week(50, -10), now().timestamp()).expected, None, "a reset in the past");
+        assert_eq!(weekly(&week(50, -10), now().timestamp(), None).expected, None, "a reset in the past");
     }
 }

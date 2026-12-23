@@ -23,6 +23,15 @@ const BACK = { name: 'Side project', pct: '0%', left: 0, tick: 0, run: 'Lasts', 
 const STALE = { ...CODEX, state: 'Stale', l2: 'Stale' };
 const grid = (list) => K(I('Board/Tile grid', {}, { name: 'Tiles' }), ...list.map(tile));
 const home = (name, list, desk) => frame(name, { items: 'center', gap: 'S4' }, hdr(desk), grid(list));
+// Two and three accounts: full-width rows.
+const wide = (n) => (d) => {
+  const W = 416;
+  const st = d.state || 'Normal';
+  return I('Board/Wide tile', { Accounts: String(n), State: st, Outlook: d.run || (st === 'Limit' ? 'Lasts' : 'Runs Out'), Name: d.name, Percent: d.pct, 'Line 1': d.l1, 'Line 2': d.l2, 'In use': !!d.use },
+    { name: d.name, overrides: st === 'Limit' ? {} : { 'Fill:width': Math.round(W * (d.left / 100)), 'Lead:width': Math.round(W * d.tick / 100) } });
+};
+const homeWide = (name, list) => frame(name, { items: 'center', gap: 'S4' }, hdr(),
+  K(I(list.length === 2 ? 'Board/Two tiles' : 'Board/Three tiles', {}, { name: 'Tiles' }), ...list.map(wide(list.length))));
 const DARK = "=designMode('Board','Dark')";
 const chatRow = (i, who, title, ini, div) => I('Board/Chat row', { Initial: ini, Who: who, 'Title text': title, Divider: div }, { name: 'Chat ' + i });
 const stage = (name, st) => frame(name, {}, I('Board/Boot', { Stage: st }, { name: 'Boot' }));
@@ -45,6 +54,8 @@ export async function boardScreens(ctx) {
   await g('Home', [
     ['Home', home('Home', [WORK, SIDE, CLIENT, CODEX])],
     ['Home, one account', frame('Home, one account', {}, hdr('Away'), I('Board/Detail', {}, { name: 'Detail' }))],
+    ['Home, two accounts', homeWide('Home, two accounts', [WORK, CODEX])],
+    ['Home, three accounts', homeWide('Home, three accounts', [WARN, SIDE, CODEX])],
     ['Home, warning', home('Home, warning', [WARN, SIDE, CLIENT, CODEX])],
     ['Home, stale account', home('Home, stale account', [WORK, SIDE, CLIENT, STALE]), 'NOTE:A stale reading keeps its last percentage and bar. The percentage and the lines turn Dim and "Stale" takes the place of the run-out line; the tile no longer fades.'],
     ['Account detail', frame('Account detail', {}, hdr('Away'), I('Board/Detail', {}, { name: 'Detail' }))],

@@ -38,6 +38,8 @@ fn dir(name: &str) -> PathBuf {
 }
 fn row(folder: PathBuf, codex: bool) -> AccountRow {
     AccountRow {
+        since: None,
+        restarts: Default::default(),
         folder,
         label: "A".into(),
         pct: None,

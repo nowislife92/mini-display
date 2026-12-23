@@ -50,8 +50,12 @@ impl AppView {
         cx.observe_keystrokes(|v, event, window, cx| {
             let key = &event.keystroke;
             let mods = key.modifiers;
-            if key.key == "[" && mods.platform && !mods.control && !mods.alt && !mods.shift {
-                v.back(window, cx);
+            if mods.platform && !mods.control && !mods.alt && !mods.shift {
+                match key.key.as_str() {
+                    "[" => v.back(window, cx),
+                    "h" => cx.hide(),
+                    _ => {}
+                }
             }
         })
         .detach();
@@ -63,13 +67,9 @@ impl AppView {
                 if let Some(page) = pages.last() {
                     window.blur();
                     v.go(*page, cx);
-                    if !window.is_window_active() {
-                        log::debug!(
-                            "asked to show {}: raising the window (a Wayland compositor may refuse, \
-                             and then a minimized window stays minimized)",
-                            page.as_str()
-                        );
-                    }
+                    // The nonactivating status panel lives in a separate process.
+                    // Ordering this window alone can leave its app in the background.
+                    cx.activate(true);
                     window.activate_window();
                 }
                 let dark = Theme::for_appearance(window.appearance()).dark;

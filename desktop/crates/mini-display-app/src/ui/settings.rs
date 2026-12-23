@@ -299,7 +299,7 @@ impl SettingsView {
             }
             Err(e) => {
                 self.config_error = Some(format!(
-                    "Couldn't read {}: {e}",
+                    "Couldn’t read {}: {e}",
                     tilde(&self.paths.config_file.display().to_string(), &self.paths.home)
                 ))
             }
@@ -312,7 +312,7 @@ impl SettingsView {
                 dir: d.clone(),
                 status: match &self.hook_exe {
                     Some(exe) => hooks::dir_status(d, exe),
-                    None => HookStatus::Unreadable("Couldn't locate the Mini Display executable.".into()),
+                    None => HookStatus::Unreadable("Couldn’t locate the Mini Display executable.".into()),
                 },
             })
             .collect();
@@ -411,7 +411,7 @@ impl SettingsView {
     /// The binary to set the hooks (`hooks`) or the login entry up with,
     /// or why not.
     fn launchable(&self, hooks: bool) -> Result<PathBuf, String> {
-        let missing = || "Couldn't locate the Mini Display executable.".to_owned();
+        let missing = || "Couldn’t locate the Mini Display executable.".to_owned();
         let exe = self.launch_exe.clone().ok_or_else(missing)?;
         if let Some(u) = mini_display_core::launch::unstable(&exe) {
             return Err(format!("Mini Display is running from {}. {}", u.location_noun(), u.advice()));
@@ -472,7 +472,7 @@ impl SettingsView {
                     1 => " 1 other file was already saved.".into(),
                     n => format!(" {n} other files were already saved."),
                 };
-                self.hook_msg = Some((Tone::Bad, format!("Couldn't write {what}. {e}{saved}")));
+                self.hook_msg = Some((Tone::Bad, format!("Couldn’t write {what}. {e}{saved}")));
                 self.reload();
                 return;
             }
@@ -499,9 +499,9 @@ impl SettingsView {
         let written =
             std::fs::create_dir_all(&self.paths.state_dir).and_then(|_| std::fs::write(&path, body.to_string()));
         self.test_alert = Some(match written {
-            Ok(()) if self.snap.is_none() => Err("Mini Display isn't running.".into()),
+            Ok(()) if self.snap.is_none() => Err("Mini Display isn’t running.".into()),
             Ok(()) => Ok(()),
-            Err(e) => Err(format!("Couldn't send it. {}", errors::io_message(&e))),
+            Err(e) => Err(format!("Couldn’t send it. {}", errors::io_message(&e))),
         });
         self.test_alert_seq += 1;
         let seq = self.test_alert_seq;
@@ -575,6 +575,7 @@ impl SettingsView {
         let caret = editing.as_ref().map(|f| f.caret());
         let all = editing.as_ref().is_some_and(TextFieldState::all_selected);
         let selection = t.selected;
+        let text_shown = text.clone();
         let mut body = div().flex().items_center().min_w_0().overflow_hidden();
         match caret {
             Some(c) if !all => {
@@ -586,15 +587,16 @@ impl SettingsView {
             None => body = body.child(text),
         }
         let dir_click = dir.clone();
+        // Start from the name on show, also when it's the automatic one.
+        let current = text_shown;
         let begin = move |v: &mut SettingsView| {
             if v.name_edit.as_ref().is_none_or(|(d, m, _)| *d != dir_click || *m != field) {
                 v.commit_name();
-                let current = saved.as_deref().unwrap_or("");
                 v.name_edit = Some((
                     dir_click.clone(),
                     field,
                     TextFieldState::new(
-                        current,
+                        &current,
                         limit,
                         if field >= 3 { |c| !c.is_control() && c != '#' } else { board_name_char },
                     ),
@@ -638,8 +640,15 @@ impl SettingsView {
                     } else {
                         String::new()
                     }))
-                    .on_click(cx.listener(move |v, _, window, cx| {
+                    .on_click(cx.listener(move |v, ev: &gpui::ClickEvent, window, cx| {
                         click(v);
+                        if let Some((_, _, f)) = v.name_edit.as_mut() {
+                            match ev.click_count() {
+                                1 if f.all_selected() => f.end(),
+                                1 => {}
+                                _ => f.select_all(),
+                            }
+                        }
                         window.focus(&focus_click);
                         cx.notify();
                     }))
@@ -710,7 +719,7 @@ impl SettingsView {
     }
 
     fn commit_name(&mut self) {
-        let Some((dir, field, f)) = self.name_edit.take() else { return };
+        let Some((dir, field, f)) = self.name_edit.take().filter(|(_, _, f)| f.changed()) else { return };
         let name = f.text().trim().to_owned();
         if field == 3 {
             if name != self.settings.desk_url {
@@ -1028,7 +1037,7 @@ impl SettingsView {
         let app_mode = mini::line(
             t,
             "Appearance",
-            "How Mini Display looks on this Mac.",
+            "How Mini Display looks on this Mac",
             segmented(
                 t,
                 "mac-appearance",
@@ -1058,7 +1067,7 @@ impl SettingsView {
                         Err(why) => Err(why),
                     };
                     if let Err(why) = r {
-                        v.notice = Some((Tone::Bad, format!("Couldn't change Start at login. {why}")));
+                        v.notice = Some((Tone::Bad, format!("Couldn’t change Open at login. {why}")));
                     }
                     v.reload();
                     cx.notify();
@@ -1080,19 +1089,19 @@ impl SettingsView {
         if let (Some(old), Some(exe)) = (self.autostart_stale.clone(), self.launch_exe.clone()) {
             let text = match old {
                 Some(o) if mini_display_core::launch::unstable(&o).is_some() => format!(
-                    "Start at login opens {}, {}.",
+                    "Open at login opens {}, {}.",
                     tilde(&o.display().to_string(), &self.paths.home),
                     mini_display_core::launch::unstable(&o).map_or("", |u| u.location())
                 ),
                 Some(o) if !o.exists() => format!(
-                    "Start at login opens {}, which no longer exists.",
+                    "Open at login opens {}, which no longer exists.",
                     tilde(&o.display().to_string(), &self.paths.home)
                 ),
                 Some(o) => format!(
-                    "Start at login opens another copy of Mini Display: {}.",
+                    "Open at login opens another copy of Mini Display: {}.",
                     tilde(&o.display().to_string(), &self.paths.home)
                 ),
-                None => "Start at login can't be read.".into(),
+                None => "Open at login can’t be read.".into(),
             };
             let me = cx.entity().downgrade();
             let home = self.paths.home.clone();
@@ -1107,7 +1116,7 @@ impl SettingsView {
                                 Err(why) => Err(why),
                             };
                             if let Err(why) = r {
-                                v.notice = Some((Tone::Bad, format!("Couldn't change Start at login. {why}")));
+                                v.notice = Some((Tone::Bad, format!("Couldn’t change Open at login. {why}")));
                             }
                             v.reload();
                             cx.notify();
@@ -1135,7 +1144,7 @@ impl SettingsView {
                     ),
                 ))
                 .child({
-                    let row = mini::row_label(t, "Activity log", "").id("show-log").mx(px(-14.)).px(px(14.));
+                    let row = mini::row_label(t, "Activity log", if log.exists() { "" } else { "Nothing recorded yet" }).id("show-log").mx(px(-14.)).px(px(14.));
                     if log.exists() {
                         row.on_click(cx.listener(move |v, _, w, cx| {
                             v.review = Some(review::Sheet::activity(log.clone()));
@@ -1157,7 +1166,7 @@ impl SettingsView {
                 .child(line(
                     t,
                     "Quit Mini Display",
-                    "Stops updates. The board keeps its last reading.",
+                    "Stops sending usage to the board",
                     button(t, "quit", "Quit", ButtonKind::Normal, self.snap.is_some(), move |_, w, _| {
                         command(&p, AppCommand::Quit);
                         w.remove_window()
@@ -1473,6 +1482,85 @@ mod tests {
     }
 
     #[gpui::test]
+    fn clicking_a_name_keeps_it(cx: &mut TestAppContext) {
+        let paths = home("names");
+        write_settings(&paths, |s, _| {
+            s.config_dirs = ["/work-account", "/side"].map(PathBuf::from).to_vec();
+            s.codex_dirs.clear();
+            s.account_labels = vec![("/side".into(), "Side".into())];
+            s.menu_labels.clear();
+        })
+        .unwrap();
+        let labels = || {
+            let s = Settings::load(&paths).unwrap();
+            (s.mac_labels, s.account_labels, s.menu_labels)
+        };
+        let before = labels();
+        let open = |cx: &mut TestAppContext, page| {
+            let p = paths.clone();
+            let window = cx.add_window(move |_, cx| SettingsView::with_usb(p, page, false, cx));
+            let cx = VisualTestContext::from_window(window.into(), cx);
+            cx.simulate_resize(gpui::size(px(1100.), px(2400.)));
+            cx.run_until_parked();
+            cx
+        };
+        // Only looking saves nothing, not even an automatic name cut to fit.
+        for page in [Page::detail("/work-account"), Page::detail("/side"), Page::MenuBar] {
+            let mut cx = open(cx, page);
+            for name in ["name-0", "name-1"] {
+                click(&mut cx, name);
+                cx.simulate_keystrokes("enter");
+            }
+            assert!(labels() == before, "{page:?}");
+        }
+        let mut side = open(cx, Page::detail("/side"));
+        click(&mut side, "name-1");
+        side.simulate_keystrokes("space 2 enter");
+        assert_eq!(labels().0, [(PathBuf::from("/side"), "Side 2".to_owned())]);
+        let b = side.debug_bounds("name-1").unwrap().center();
+        for click_count in [1, 2] {
+            side.simulate_event(gpui::MouseDownEvent { position: b, click_count, ..Default::default() });
+            side.simulate_event(gpui::MouseUpEvent { position: b, click_count, ..Default::default() });
+        }
+        side.simulate_keystrokes("o k enter");
+        assert_eq!(labels().0, [(PathBuf::from("/side"), "ok".to_owned())], "a double click selects it");
+        let mut menu = open(cx, Page::MenuBar);
+        click(&mut menu, "name-0");
+        menu.simulate_keystrokes("x enter");
+        let (_, short) = labels().2.pop().expect("a menu label");
+        assert!(short.len() > 1 && short.ends_with('x'), "the initials stay: {short}");
+    }
+
+    #[gpui::test]
+    fn board_accounts_can_be_chosen_down_to_one(cx: &mut TestAppContext) {
+        let paths = home("board-accounts");
+        write_settings(&paths, |s, _| {
+            s.config_dirs = ["/a", "/b", "/c", "/d", "/e"].map(PathBuf::from).to_vec();
+            s.codex_dirs.clear();
+        })
+        .unwrap();
+        let p = paths.clone();
+        let (_, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Display, false, cx));
+        cx.simulate_resize(gpui::size(px(1100.), px(2400.)));
+        cx.run_until_parked();
+        let hidden = || Settings::load(&paths).unwrap().board_hidden;
+        assert!(hidden().is_empty());
+        click(cx, "board-account-1");
+        assert_eq!(hidden(), [PathBuf::from("/b"), "/e".into()], "the fifth was off already");
+        click(cx, "board-account-4");
+        assert_eq!(hidden(), [PathBuf::from("/b")]);
+        for i in [0, 2, 3, 4] {
+            click(cx, Box::leak(format!("board-account-{i}").into_boxed_str()));
+        }
+        assert_eq!(hidden().len(), 4, "the last one stays on");
+        click(cx, "board-accounts-0");
+        let s = Settings::load(&paths).unwrap();
+        assert!(s.board_menu && s.board_hidden.len() == 4);
+        click(cx, "board-accounts-1");
+        assert!(!Settings::load(&paths).unwrap().board_menu);
+    }
+
+    #[gpui::test]
     fn account_add_button_stays_in_view_at_minimum_width(cx: &mut TestAppContext) {
         let p = home("narrow-profile");
         let (_, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Accounts, false, cx));
@@ -1585,7 +1673,7 @@ mod tests {
         assert!(paths.attention_file().exists());
         // No app-status.json: the app isn't running to pick it up.
         view.read_with(cx, |v, _| {
-            assert_eq!(v.test_alert, Some(Err("Mini Display isn't running.".into())));
+            assert_eq!(v.test_alert, Some(Err("Mini Display isn’t running.".into())));
             assert!(v.hook_msg.is_none(), "no banner");
         });
         cx.executor().advance_clock(TEST_ALERT_FAILED);

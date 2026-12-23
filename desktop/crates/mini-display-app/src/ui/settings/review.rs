@@ -12,7 +12,7 @@ pub(super) struct Sheet {
 
 fn additions(before: &str, after: &str) -> Result<String, String> {
     let parse = |s: &str| {
-        serde_json::from_str::<serde_json::Value>(s).map_err(|_| "Couldn't read the live updates settings.".to_string())
+        serde_json::from_str::<serde_json::Value>(s).map_err(|_| "Couldn’t read the live updates settings.".to_string())
     };
     let with = parse(before)?;
     let without = parse(after)?;
@@ -146,7 +146,7 @@ impl SettingsView {
             div().text_color(t.text).child(sheet.text.clone()).into_any_element()
         };
         let content=mini::panel(t).p(px(22.)).gap(px(13.)).w(px(620.)).child(div().font_weight(FontWeight(650.)).text_size(px(17.)).child(sheet.title.clone()))
-            .child(div().text_size(px(13.)).text_color(t.dim).child(if sheet.hooks{"Mini Display adds a small hook to this account's Claude settings so the board hears about prompts and replies the moment they happen."}else{"The last 500 lines. Review before sharing."}))
+            .child(div().text_size(px(13.)).text_color(t.dim).child(if sheet.hooks{"Mini Display adds a small hook to this account’s Claude settings so the board hears about prompts and replies the moment they happen."}else{"The last 500 lines. Review before sharing."}))
             .child(div().id("review-lines").h((view.height-px(260.)).min(px(360.))).overflow_scroll().p(px(12.)).rounded(px(8.)).bg(t.bg).font_family(FONT_MONO).text_size(px(12.)).line_height(px(18.)).child(lines))
             .child(div().truncate().text_color(t.dim).text_size(px(12.)).child(display_path(&sheet.path.display().to_string(),&self.paths.home))).child(actions);
         self.review_sheet(content, t, w, cx)

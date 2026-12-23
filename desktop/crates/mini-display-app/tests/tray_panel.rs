@@ -93,5 +93,23 @@ fn main() {
         });
     }
     assert_eq!(mac_menu::take_actions(), [Action::Profile(Page::detail("/test"))]);
-    println!("Tray panel passed closed, first draw, stable control identity and rebound click checks.");
+
+    // A hidden launch still receives status item clicks. AppKit can give a
+    // suppressed panel keyboard focus, so check visibility, not just focus.
+    // Keep this test's window transparent and dismiss it in the same turn.
+    app.hide(None);
+    assert!(app.isHidden());
+    let button = item.button(mtm).unwrap();
+    // SAFETY: the button targets our live MDStatusPanel on the main thread.
+    unsafe {
+        let _: () = msg_send![&*target, setAlphaValue: 0.0_f64];
+        button.performClick(None);
+        let visible: bool = msg_send![&*target, isVisible];
+        assert!(visible, "a hidden launch suppressed the menu panel");
+        assert!(app.isHidden(), "opening a menu must not unhide the app");
+        button.performClick(None);
+        let visible: bool = msg_send![&*target, isVisible];
+        assert!(!visible, "the second click must dismiss the panel");
+    }
+    println!("Tray panel passed first draw, control reuse, rebound click and hidden launch checks.");
 }

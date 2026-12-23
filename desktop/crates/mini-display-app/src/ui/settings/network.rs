@@ -62,10 +62,10 @@ fn field_value(s: &str) -> TextFieldState {
 fn message(code: &str, name: &str) -> String {
     match code {
         "auth" => "Wrong password".into(),
-        "notfound" => format!("The board can't see {name}. It needs 2.4 GHz and to be in range."),
-        "server" => "Joined, but the board couldn't start its link.".into(),
+        "notfound" => format!("The board can’t see {name}. It needs 2.4 GHz and to be in range."),
+        "server" => "Joined, but the board couldn’t start its link.".into(),
         "timeout" => "The board didn’t finish joining. Check the signal and try again.".into(),
-        "storage" => "The board couldn't save this network. Try again.".into(),
+        "storage" => "The board couldn’t save this network. Try again.".into(),
         "scan" => "The board couldn’t scan. Try again or type the network name.".into(),
         "link" | "setup" => "Check the USB cable or Bluetooth connection and try again.".into(),
         _ if code.contains("Bluetooth") => "Connect your board by USB or Bluetooth and try again.".into(),
@@ -213,7 +213,7 @@ impl SettingsView {
                     .mt(px(8.))
                     .text_size(px(13.))
                     .text_color(t.dim)
-                    .child("The board uses your network's 2.4 GHz band. Most home Wi-Fi has one."),
+                    .child("The board uses your network’s 2.4 GHz band. Most home Wi-Fi has one."),
             );
         if !s.picked {
             let mut list = div().id("nearby").flex().flex_col().overflow_y_scroll().max_h(px(208.)).mt(px(16.));

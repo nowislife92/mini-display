@@ -3,6 +3,20 @@
 //! (`error|warn|info|debug|trace`, default `info`).
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+// btleplug 0.13.5 drains the CoreBluetooth disconnect future with Err when
+// cancelling an unanswered connect. disconnect() still returns Ok. Keep the
+// cancellation (otherwise a stale connect can linger) and report it once.
+static DISCONNECT_REPORTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn bluetooth_connected() {
+    DISCONNECT_REPORTED.store(false, Ordering::Relaxed);
+}
+
+fn cancelled_connect(r: &Record) -> bool {
+    r.target() == "btleplug::corebluetooth::peripheral" && r.args().as_str() == Some("Shouldn't get anything but Ok!")
+}
 
 struct Stderr {
     level: LevelFilter,
@@ -18,13 +32,21 @@ impl Log for Stderr {
         if !self.enabled(r.metadata()) {
             return;
         }
+        let cancelled = cancelled_connect(r);
+        if cancelled && DISCONNECT_REPORTED.swap(true, Ordering::Relaxed) {
+            return;
+        }
         let t = chrono::Local::now().format("%H:%M:%S");
         let lvl = match r.level() {
             Level::Error => "error: ",
             Level::Warn => "warning: ",
             _ => "",
         };
-        let line = format!("[{t}] {lvl}{}", r.args());
+        let line = if cancelled {
+            format!("[{t}] Bluetooth: CoreBluetooth ended the pending connection")
+        } else {
+            format!("[{t}] {lvl}{}", r.args())
+        };
         eprintln!("{line}");
         if let Some(f) = &self.file {
             if let Ok(mut f) = f.lock() {
@@ -65,4 +87,32 @@ fn install(file: Option<std::fs::File>) {
     if log::set_logger(logger).is_ok() {
         log::set_max_level(level);
     }
+}
+
+#[test]
+fn only_the_known_corebluetooth_disconnect_is_coalesced_until_reconnection() {
+    let path = std::env::temp_dir().join(format!("mini-disconnect-{}.log", std::process::id()));
+    let logger = Stderr {
+        level: LevelFilter::Info,
+        file: Some(std::sync::Mutex::new(std::fs::File::create_new(&path).unwrap())),
+    };
+    let cancellation = Record::builder()
+        .level(Level::Error)
+        .target("btleplug::corebluetooth::peripheral")
+        .args(format_args!("Shouldn't get anything but Ok!"))
+        .build();
+    bluetooth_connected();
+    logger.log(&cancellation);
+    logger.log(&cancellation);
+    logger.log(&cancellation.to_builder().target("another::peripheral").build());
+    logger.log(&cancellation.to_builder().args(format_args!("different error")).build());
+    bluetooth_connected();
+    logger.log(&cancellation);
+    bluetooth_connected();
+    drop(logger);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(text.matches("ended the pending connection").count(), 2);
+    assert_eq!(text.matches("error: Shouldn't get anything but Ok!").count(), 1);
+    assert!(text.contains("error: different error"));
 }
