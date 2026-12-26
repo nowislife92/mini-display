@@ -5,6 +5,7 @@
 
 mod event_loop;
 mod shortcut;
+mod watchdog;
 
 pub mod header;
 
@@ -36,13 +37,7 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 /// Does this desktop show tray icons? (Always true off Linux.)
 /// `MINI_DISPLAY_NO_TRAY=1` forces the window fallback.
 pub fn tray_supported() -> bool {
-    if std::env::var_os("MINI_DISPLAY_NO_TRAY").is_some_and(|v| v != "0") {
-        return false;
-    }
-
-    {
-        true
-    }
+    std::env::var_os("MINI_DISPLAY_NO_TRAY").is_none_or(|v| v == "0")
 }
 
 /// Launch the window process (`clawdmeter --window <page>`). If one is
@@ -85,6 +80,7 @@ impl Items {
     fn update(&self, snap: &StatusSnapshot, settings: &Settings, pressed: bool, now: i64) {
         let refresh = refresh_state(snap, pressed, now);
         let mut h = header::Header::new(snap, refresh, now, settings.menu_used);
+        h.mute(settings, now);
         h.focus_on(menubar::items(settings, snap, now).last().map(|x| x.page));
         self.header.borrow_mut().update(&h);
     }
@@ -328,6 +324,14 @@ impl TrayApp {
                 Action::Open => AppCommand::Open(Page::Overview.as_str().into()),
                 Action::Settings => AppCommand::Open(Page::Settings.as_str().into()),
                 Action::Quit => AppCommand::Quit,
+                Action::Mute(choice) => {
+                    let until = choice.until(chrono::Local::now());
+                    match crate::ui::settings::write_settings(&self.paths, |s, _| s.mute_until = until) {
+                        Ok(()) => self.settings.mute_until = until,
+                        Err(e) => log::warn!("couldn't save the mute: {e}"),
+                    }
+                    AppCommand::SettingsChanged
+                }
                 Action::Desk(word) => AppCommand::SetDesk(word.into()),
             };
             if !self.handle(cmd) {
@@ -391,6 +395,7 @@ impl TrayApp {
                         now,
                         self.settings.menu_used,
                     );
+                    h.mute(&self.settings, now);
                     h.focus_on(Some(entry.page));
                     menu.borrow_mut().update(&h);
                 }
@@ -490,6 +495,8 @@ impl TrayApp {
     }
 
     fn shutdown(mut self) {
+        // The watchdog must not bring back an app that is slow to quit.
+        QUIT.store(true, Ordering::SeqCst);
         // First: nothing below may keep the computer awake a moment longer.
         self.keep_awake.shutdown();
         if let Some(d) = self.daemon.take() {
@@ -562,6 +569,12 @@ fn run_locked(paths: Paths, _lock: Option<ipc::ProcessLock>) -> i32 {
     if !stale.is_empty() {
         log::debug!("dropped {} command(s) from a previous run", stale.len());
     }
+    // Chat titles, project names and usage are nobody else's business.
+    if let Err(e) = std::fs::create_dir_all(&paths.state_dir)
+        .and_then(|()| std::fs::set_permissions(&paths.state_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)))
+    {
+        log::warn!("couldn't make the state folder private: {e}");
+    }
     install_signal_handler();
     let use_tray = tray_supported();
     if !use_tray {
@@ -604,6 +617,9 @@ fn run_locked(paths: Paths, _lock: Option<ipc::ProcessLock>) -> i32 {
         app.open(Page::Accounts);
     } else if !use_tray {
         app.open(Page::Overview);
+    }
+    if let Some(d) = &app.daemon {
+        watchdog::start(d.status.clone());
     }
     let app = std::rc::Rc::new(std::cell::RefCell::new(Some(app)));
     let tick_app = app.clone();

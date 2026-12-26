@@ -37,6 +37,7 @@ void v2_chime(unsigned event);
 
 void v2_block_input(bool on);
 void v2_preview(const char* mode);
+void usb_reattach();  // main.cpp: let go of USB for half a second, like a pulled cable.
 void v2_forget();  // Drop the previous owner’s snapshot and clock state.
 
 void v2_press_point(int x,int y);

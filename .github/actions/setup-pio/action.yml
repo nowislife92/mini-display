@@ -18,9 +18,9 @@ runs:
 
     - name: Install PlatformIO Core + esptool
       shell: bash
-      # Pinned to what the pioarduino 55.03.38 platform is developed against;
+      # Pinned to what the pioarduino 61.04.00 platform is developed against;
       # bump together with the platform URL in firmware/platformio.ini.
-      run: python -m pip install --disable-pip-version-check platformio==6.1.19 esptool==5.2.0
+      run: python -m pip install --disable-pip-version-check platformio==6.2.0 esptool==5.6.0
 
     - name: Cache PlatformIO packages
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

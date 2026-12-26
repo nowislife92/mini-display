@@ -325,6 +325,7 @@ pub struct Engine {
     mac_brightness: Option<u8>,
     device_mini: bool,
     supports_limit_alert: bool,
+    supports_bell: bool,
     mini_sent: Vec<u8>,
     mini_at: i64,
     mini_events: std::collections::VecDeque<crate::warnings::Event>,
@@ -399,6 +400,16 @@ fn codex_signed_out(e: &UsageError) -> bool {
     e.is_auth() || matches!(e, UsageError::TokenExpired | UsageError::TokenRejected)
 }
 
+/// `mini-2.10.5` as numbers. `None` for any other kind of version.
+pub fn board_version(v: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = v.strip_prefix("mini-")?.split('.').map(|n| n.parse().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+/// The longest one round of polls takes with the Mac awake: other accounts
+/// may each wait a minute for the Keychain.
+const ALERT_HANDOVER_SECS: i64 = 180;
+
 fn utc(now: i64) -> DateTime<Utc> {
     Utc.timestamp_opt(now, 0).single().unwrap_or_default()
 }
@@ -438,6 +449,7 @@ impl Engine {
             mac_brightness: None,
             device_mini: false,
             supports_limit_alert: false,
+            supports_bell: false,
             mini_sent: Vec::new(),
             mini_at: 0,
             mini_events: Default::default(),
@@ -656,8 +668,9 @@ impl Engine {
     }
 
     /// The device says the user dismissed the alert there (or it timed out).
-    pub fn on_device_dismissed(&mut self) {
-        self.attention.dismissed();
+    /// Returns the alert it ended, if it was up there.
+    pub fn on_device_dismissed(&mut self) -> Option<Alert> {
+        self.attention.dismissed()
     }
 
     /// A deliberate Mac refresh requests one fresh reading from each
@@ -944,6 +957,7 @@ impl Engine {
                 }
                 Source::Probe => ProbePlan::Probe {
                     usage_fallback: self.accounts.get(d).is_none_or(|a| a.backoff.remaining(now).is_none()),
+                    until: self.accounts.get(d).map_or(now, |a| probe::probe_until(a, now)),
                 },
                 Source::Usage => ProbePlan::Usage,
                 Source::NotStarted(r) => ProbePlan::Known(r),
@@ -986,7 +1000,9 @@ impl Engine {
         // week or spend: verified for no 5-hour limit, or a first reading
         // that couldn't tell). The jump is neither a rise nor a reset.
         let mut rekinded: Vec<PathBuf> = Vec::new();
+        let handed = now;
         for (dir, r) in results {
+            let now = r.at.map_or(handed, |at| at.min(handed));
             let st = self.accounts.entry(dir.clone()).or_default();
             // Results without a `begin_poll` (`--once`) count as attempted now.
             if !in_flight.contains(&dir) {
@@ -1026,7 +1042,12 @@ impl Engine {
                                 _ => self.settings.board_warning,
                             }
                         {
-                            self.mini_events.push_back(ev.clone());
+                            // The board shows only fresh alerts. Waiting for
+                            // the other accounts is no reason to miss one, a
+                            // sleep is.
+                            if handed - now <= ALERT_HANDOVER_SECS {
+                                self.mini_events.push_back(crate::warnings::Event { at: handed, ..ev.clone() });
+                            }
                         }
                         if self.settings.desktop_chime {
                             self.mac_sounds.push_back(which);
@@ -1043,7 +1064,7 @@ impl Engine {
                     self.notices.pop_front();
                 }
             }
-            st.record_polled(now, r);
+            st.record_read(now, handed, r);
             let rekind = kind.is_some_and(|k| st.last.as_ref().is_some_and(|l| l.meter_kind() != k));
             if rekind {
                 rekinded.push(dir.clone());
@@ -1252,6 +1273,11 @@ impl Engine {
         self.active.as_ref().and_then(|a| self.accounts.get(a))
     }
 
+    /// A usage frame can be made: some account answered, or all are signed out.
+    pub fn can_send_usage(&self) -> bool {
+        self.logged_out || self.active_reading().is_some()
+    }
+
     fn active_reading(&self) -> Option<&UsageReading> {
         self.active_state().and_then(|a| a.last.as_ref())
     }
@@ -1278,13 +1304,16 @@ impl Engine {
         }
         self.device_mini = enabled;
     }
-    /// Alert type three was added in mini-2.9.4. Older boards reject the frame.
-    pub fn set_limit_alert_supported(&mut self, version: Option<&str>) {
-        self.supports_limit_alert = version.and_then(|v| v.strip_prefix("mini-")).is_some_and(|v| {
-            let mut parts = v.split('.');
-            let mut number = || parts.next()?.parse::<u32>().ok();
-            matches!((number(),number(),number()),(Some(a),Some(b),Some(c)) if (a,b,c)>=(2,9,4))
-        });
+    /// Older boards reject a frame they don't know: alert type three was
+    /// added in mini-2.9.4, the Bell sound in mini-2.9.9.
+    pub fn set_board_version(&mut self, version: Option<&str>) {
+        let version = version.and_then(board_version);
+        self.supports_limit_alert = version >= Some((2, 9, 4));
+        self.supports_bell = version >= Some((2, 9, 9));
+    }
+    /// The number the connected board plays for `pick`.
+    pub fn board_sound(&self, pick: u8) -> u8 {
+        crate::config::sound_for_board(pick, self.supports_bell)
     }
     /// Gating for a sound preview requested by the user.
     pub fn sound_allowed(&self, now: i64, offset: i64) -> bool {
@@ -1310,8 +1339,9 @@ impl Engine {
         let today = utc(now).with_timezone(&chrono::Local).date_naive();
         let mut rows = Vec::new();
         let mut alert = None;
+        // A poll can end during a tick, a moment after its `now`.
         self.mini_events
-            .retain(|e| (0..=30).contains(&(now - e.at)) && (self.supports_limit_alert || sound_event(e) != Some(3)));
+            .retain(|e| (-5..=30).contains(&(now - e.at)) && (self.supports_limit_alert || sound_event(e) != Some(3)));
         for (i, (dir, _)) in self.board_accounts().into_iter().enumerate() {
             let name = account_list::label(&self.label_for(dir));
             let reset = self
@@ -1358,13 +1388,23 @@ impl Engine {
             ]
         });
         let (sounds, extra) = s.board_sounds();
-        let frame = json!({"md":{
+        let [sounds, extra] = [sounds, extra].map(|set| set.map(|pick| self.board_sound(pick)));
+        let mut frame = json!({"md":{
             "sounds": sounds, "extra": extra, "wx":wx, "knock": self.settings.knock,
             "vol": s.board_volume, "sens": self.settings.knock_sensitivity, "clock": self.settings.offline_clock,
             "used": self.settings.percent_used, "rows": rows
-        }})
-        .to_string()
-        .into_bytes();
+        }});
+        // Minutes left, counted down by the board too. Absent: not muted.
+        if let Some(until) = s.muted(now) {
+            frame["md"]["mute"] = ((until - now).min(24 * 3600) as u64).div_ceil(60).into();
+            // The board's countdown ends after a day without the Mac, and at
+            // its next start. A mute without an end is kept as no sounds.
+            if until == crate::config::MUTE_ON {
+                frame["md"]["sounds"] = json!([0, 0, 0]);
+                frame["md"]["extra"] = json!([0, 0, 0]);
+            }
+        }
+        let frame = frame.to_string().into_bytes();
         debug_assert!(frame.len() <= 500);
         if self.mini_sent != frame || now - self.mini_at >= 60 {
             Some(Outgoing::Mini(frame, None))
@@ -1529,12 +1569,13 @@ impl Engine {
         }
     }
 
-    /// The quiet hours are running now (no ding).
+    /// Muted, or the quiet hours are running now (no ding).
     fn quiet_now(&self, now: i64, utc_offset_secs: i64) -> bool {
-        self.quiet_hours().is_some_and(|q| {
-            let (begins_in, ends_in) = quiet_countdown(q, utc(now), utc_offset_secs);
-            ends_in < begins_in
-        })
+        self.settings.muted(now).is_some()
+            || self.quiet_hours().is_some_and(|q| {
+                let (begins_in, ends_in) = quiet_countdown(q, utc(now), utc_offset_secs);
+                ends_in < begins_in
+            })
     }
 
     /// An Orca poll's answer (`Failed` changes nothing).
@@ -2268,7 +2309,8 @@ mod tests {
             folder: "/h/p".into(),
             lane: "week".into(),
             notice: crate::warnings::Notice::Back,
-            at: T0,
+            // Its poll ended during the tick that began at T0 + 1.
+            at: T0 + 2,
         });
         // The reset started on a whole minute. Send its updated countdown before the alert.
         let updated = e.mini_write(T0 + 1).unwrap();
@@ -2281,7 +2323,7 @@ mod tests {
         for (version, supported) in
             [(Some("mini-2.9.3"), false), (Some("mini-2.9.4"), true), (None, false), (Some("mini-2.10.0"), true)]
         {
-            e.set_limit_alert_supported(version);
+            e.set_board_version(version);
             e.mini_events.push_back(crate::warnings::Event {
                 folder: "/h/p".into(),
                 lane: "week".into(),
@@ -2293,6 +2335,16 @@ mod tests {
             if let Some(w) = write {
                 e.mark_outgoing(T0 + 4, &w);
             }
+        }
+        // The number an older board doesn't know never reaches it.
+        let mut with_bell = e.settings().clone();
+        (with_bell.sounds[0], with_bell.other_sounds[1]) = (9, 9);
+        e.update_settings(with_bell);
+        for (version, sound) in [("mini-2.9.8", 5), ("mini-2.9.9", 9), ("mini-3.0.0", 9)] {
+            e.set_board_version(Some(version));
+            let Some(Outgoing::Mini(frame, None)) = e.mini_write(T0 + 80) else { panic!("{version}") };
+            let v: serde_json::Value = serde_json::from_slice(&frame).unwrap();
+            assert_eq!((v["md"]["sounds"][0].as_u64(), v["md"]["extra"][1].as_u64()), (Some(sound), Some(sound)));
         }
         e.set_device_mini(false);
         assert!(e.mini_write(T0 + 90).is_none());
@@ -3002,11 +3054,11 @@ mod tests {
                                                                    // Known window: the probe, on the working cadence after a prompt.
         let mine = |ts| HookEvent { account: Some(a.clone()), ..ev(ts, "UserPromptSubmit") };
         e.on_hook_event(&mine(T0 + 200), T0 + 200);
-        assert_eq!(plans(&mut e, T0 + 200), vec![ProbePlan::Probe { usage_fallback: true }]);
+        assert_eq!(plans(&mut e, T0 + 200), vec![ProbePlan::Probe { usage_fallback: true, until: T0 + 3300 }]);
         // A probe miss with /usage backing off: the probe still runs, alone.
         e.on_poll_results(T0 + 200, vec![(a.clone(), no_lines())]);
         e.on_hook_event(&mine(T0 + 400), T0 + 400);
-        assert_eq!(plans(&mut e, T0 + 400), vec![ProbePlan::Probe { usage_fallback: false }]);
+        assert_eq!(plans(&mut e, T0 + 400), vec![ProbePlan::Probe { usage_fallback: false, until: T0 + 3300 }]);
         e.on_poll_results(T0 + 400, vec![(a.clone(), Ok(reading(20)))]);
         // Inside the margin before the reset: /usage, which can't start one.
         assert_eq!(plans(&mut e, T0 + 3400), vec![ProbePlan::Usage]);
@@ -3026,9 +3078,17 @@ mod tests {
         assert!(e.begin_poll(T0 + 3700).is_none());
         assert_eq!(plans(&mut e, T0 + 3600 + 720), vec![ProbePlan::Usage]);
         e.on_poll_results(T0 + 4320, vec![(a.clone(), Ok(usage_reading(0)))]);
+        // A reply that ends now may answer a message from before the reset.
+        for kind in ["Stop", "PreToolUse"] {
+            e.on_hook_event(&HookEvent { account: Some(a.clone()), ..ev(T0 + 4400, kind) }, T0 + 4400);
+            assert!(!plans(&mut e, T0 + 4400).iter().any(|p| matches!(p, ProbePlan::Probe { .. })), "{kind}");
+        }
         // The user's own prompt starts a window: the probe, at once.
         e.on_hook_event(&mine(T0 + 4500), T0 + 4500);
-        assert_eq!(plans(&mut e, T0 + 4500), vec![ProbePlan::Probe { usage_fallback: true }]);
+        assert_eq!(
+            plans(&mut e, T0 + 4500),
+            vec![ProbePlan::Probe { usage_fallback: true, until: T0 + 4500 + 5 * 3600 - 300 }]
+        );
     }
 
     // A probe answering (or missing) during a 429 block leaves it in place:
@@ -3041,7 +3101,7 @@ mod tests {
         e.on_poll_results(T0, vec![(a.clone(), Err(UsageError::Throttled { retry_after_secs: Some(3600) }))]);
         let probe = |result: Result<UsageReading, UsageError>| {
             let run = if result.is_ok() { probe::ProbeRun::Answered } else { probe::ProbeRun::Missed };
-            probe::Polled { result, idle: false, probe: run, idle_miss: None }
+            probe::Polled { result, idle: false, probe: run, idle_miss: None, at: None }
         };
         let paused = |e: &Engine, now| {
             let errors = e.status(now).errors;
@@ -3439,7 +3499,7 @@ mod tests {
         let a = PathBuf::from("/h/.claude");
         let probed = |result: Result<UsageReading, UsageError>| {
             let run = if result.is_ok() { probe::ProbeRun::Answered } else { probe::ProbeRun::Missed };
-            probe::Polled { result, idle: false, probe: run, idle_miss: None }
+            probe::Polled { result, idle: false, probe: run, idle_miss: None, at: None }
         };
         let work = |e: &Engine, now| e.status(now).claude_work_at;
         let mut e = Engine::new(settings(""));
@@ -4279,6 +4339,37 @@ mod tests {
     }
 
     #[test]
+    fn mute_silences_the_mac_and_the_board_until_it_ends() {
+        let config = |mute: &str| settings(&format!("alert_chime = on\ndesktop_chime = on\n{mute}"));
+        let mut e = Engine::new(config(&format!("mute_until = {}\n", T0 + 3600)));
+        e.set_device_v2(true);
+        e.set_device_mini(true);
+        let mute = |e: &mut Engine, now| {
+            let all: Vec<_> = std::iter::from_fn(|| out(e, now)).take(20).collect();
+            let frame = all.iter().find_map(|o| match o {
+                Outgoing::Mini(f, None) => serde_json::from_slice::<serde_json::Value>(f).ok(),
+                _ => None,
+            });
+            frame.expect("a settings frame")["md"].get("mute").cloned()
+        };
+        assert_eq!(mute(&mut e, T0), Some(60.into()));
+        assert!(!e.sound_allowed(T0, 0));
+        assert_eq!(mute(&mut e, T0 + 3599), Some(1.into()));
+        assert_eq!(mute(&mut e, T0 + 3600), None, "over: the board hears it");
+        assert!(e.sound_allowed(T0 + 3600, 0));
+        e.update_settings(config("mute_until = on\n"));
+        // Without an end it must also outlast the board's own countdown.
+        let Some(Outgoing::Mini(frame, None)) = e.mini_write(T0 + 3601) else { panic!() };
+        let frame: serde_json::Value = serde_json::from_slice(&frame).unwrap();
+        assert_eq!(frame["md"]["sounds"], serde_json::json!([0, 0, 0]));
+        assert_eq!(frame["md"]["extra"], serde_json::json!([0, 0, 0]));
+        assert_eq!(mute(&mut e, T0 + 3601), Some(1440.into()));
+        e.update_settings(config(""));
+        assert_eq!(mute(&mut e, T0 + 3602), None);
+        assert!(e.sound_allowed(T0 + 3602, 0));
+    }
+
+    #[test]
     fn manual_night_holds_until_transition() {
         let mut e = Engine::new(settings(""));
         e.set_locked(false);
@@ -4459,7 +4550,7 @@ mod tests {
         e.set_home(PathBuf::from("/h"));
         e.set_device_multi(true);
         e.set_device_mini(true);
-        e.set_limit_alert_supported(Some("mini-2.9.8"));
+        e.set_board_version(Some("mini-2.9.8"));
         let poll = |e: &mut Engine, at, a, b| {
             let read = [("/h/a", a), ("/h/b", b)].map(|(d, p)| (PathBuf::from(d), Ok(weekly(p, 0))));
             e.on_poll_results(at, read.to_vec());
@@ -4476,7 +4567,8 @@ mod tests {
     #[test]
     fn a_reading_worked_out_from_the_last_one_confirms_no_reset() {
         let mut a = AccountState::default();
-        let polled = |pct, probe| probe::Polled { result: Ok(weekly(pct, 0)), idle: false, probe, idle_miss: None };
+        let polled =
+            |pct, probe| probe::Polled { result: Ok(weekly(pct, 0)), idle: false, probe, idle_miss: None, at: None };
         a.record_polled(T0, polled(100, probe::ProbeRun::Answered));
         a.record_polled(T0 + 600, polled(1, probe::ProbeRun::Answered));
         a.record_polled(T0 + 1200, polled(1, probe::ProbeRun::NotRun));

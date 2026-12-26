@@ -127,7 +127,7 @@ impl SettingsView {
                 .items_center()
                 .justify_between()
                 .gap(px(12.))
-                .child(title(t, "Accounts", "Accounts you follow on this Mac").w_0().flex_grow().min_w_0())
+                .child(title(t, "Accounts", "Accounts you follow on this Mac").w_0().flex_grow(1.).min_w_0())
                 .child(button(
                     t,
                     "add-dir",
@@ -136,7 +136,7 @@ impl SettingsView {
                     true,
                     cx.listener(|v, _, window, cx| {
                         v.adding = Some(add::Sheet::default());
-                        window.focus(&v.reset_focus);
+                        window.focus(&v.reset_focus, cx);
                         cx.notify()
                     }),
                 )),
@@ -347,7 +347,7 @@ impl SettingsView {
                 ButtonKind::Normal,
                 readable,
                 cx.listener(move |v, _, w, cx| {
-                    w.focus(&v.reset_focus);
+                    w.focus(&v.reset_focus, cx);
                     v.plan_hooks(
                         if installed { HookAction::Remove } else { HookAction::Install },
                         vec![folder.clone()],
@@ -397,7 +397,7 @@ impl SettingsView {
                                     match review::Sheet::hooks(&show, &review_name) {
                                         Ok(sheet) => {
                                             v.review = Some(sheet);
-                                            w.focus(&v.reset_focus);
+                                            w.focus(&v.reset_focus, cx);
                                         }
                                         Err(e) => v.hook_msg = Some((Tone::Bad, e)),
                                     }

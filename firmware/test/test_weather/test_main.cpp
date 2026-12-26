@@ -73,14 +73,17 @@ void test_148_pm_board_time_and_dst() {
 void test_busy_notice_waits_and_relays_once() {
     WeatherDelivery d;
     d.begin(WeatherNotice::Rain, UINT32_MAX - 100);
-    TEST_ASSERT_TRUE(d.relay());
+    TEST_ASSERT_FALSE(d.relayed);
+    d.relayed = true;
     d.finish(false, 8000);
-    TEST_ASSERT_FALSE(d.relay());
     TEST_ASSERT_TRUE(d.notice == WeatherNotice::Rain);
     d.finish(true, 9000);
     TEST_ASSERT_TRUE(d.notice == WeatherNotice::None);
     d.begin(WeatherNotice::Freeze, 10000);
-    TEST_ASSERT_TRUE(d.relay());
+    TEST_ASSERT_FALSE(d.relayed || d.shown);
+    // On the panel, but the Mac is still reconnecting.
+    d.finish(true, 11000);
+    TEST_ASSERT_TRUE(d.notice == WeatherNotice::Freeze && d.shown);
     d.finish(false, 40000);
     TEST_ASSERT_TRUE(d.notice == WeatherNotice::None);
 }

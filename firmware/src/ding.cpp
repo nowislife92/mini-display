@@ -113,6 +113,8 @@ float ding_value_style(uint32_t n, uint32_t rate, DingStyle style) {
         return 0.39f * pitched(t - 0.0f, 523.25f, 0.01f, 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rate) +
                0.39f * pitched(t - 0.06f, 659.3f, 0.01f, 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rate) +
                0.39f * pitched(t - 0.12f, 784.0f, 0.01f, 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rate);
+    case 9:
+        return 0.76f * pitched(t - 0.0f, 1318.5f, 0.005f, 1.0f / 6.0f, 0.0f, 0.35f, 0.0f, 0.0f, 0.0f, rate);
     default:
         return style == DING_SOFT ? ding_value_soft(n, rate) : ding_value(n, rate);
     }

@@ -14,6 +14,10 @@ const char* wifi_take();
 bool wifi_send(const char* json);
 uint32_t wifi_owner();
 bool wifi_busy();
+// The network or its key was last set over Bluetooth, where anyone in range
+// may have paired: the next update over Wi-Fi needs a tap on the board.
+bool wifi_needs_tap();
+bool wifi_set_needs_tap(bool on);
 bool wifi_send_to(uint32_t peer, const char* json);
 bool ble_provision_allowed();
 #else
@@ -40,6 +44,8 @@ inline const char* wifi_take() {
 }
 inline uint32_t wifi_owner() { return 0; }
 inline bool wifi_busy() { return false; }
+inline bool wifi_needs_tap() { return false; }
+inline bool wifi_set_needs_tap(bool) { return true; }
 inline bool wifi_send_to(uint32_t, const char*) { return false; }
 inline bool wifi_send(const char*) {
     return false;

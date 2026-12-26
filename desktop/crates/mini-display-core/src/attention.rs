@@ -274,11 +274,13 @@ impl AttentionState {
     }
 
     /// The device ended the alert itself: forget it without sending a clear.
-    pub fn dismissed(&mut self) {
-        if !self.alert_unsent {
-            self.alert = None;
-            self.clear_unsent = false;
+    /// Returns it; a newer one the device hasn't seen yet stays.
+    pub fn dismissed(&mut self) -> Option<Alert> {
+        if self.alert_unsent {
+            return None;
         }
+        self.clear_unsent = false;
+        self.alert.take()
     }
 
     /// Something attention-related is waiting to be sent.

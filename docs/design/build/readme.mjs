@@ -30,7 +30,7 @@ Every screen is drawn once, in Light. To see it in Dark, select its section or f
 ## Rebuild and check
 
 \`\`\`
-node docs/design/build/build.mjs      # builds Mini_Display.fig from nothing (OpenPencil CLI 0.18.0)
+node docs/design/build/build.mjs      # builds Mini_Display.fig from nothing (OpenPencil CLI 0.19.0)
 node docs/design/build/check.mjs      # the zero check
 node docs/design/build/export.mjs     # every screen in Light and Dark, to docs/design/exports (git-ignored)
 # MD_FIG=/tmp/x.fig builds, checks and exports a copy elsewhere (MD_EXPORTS=<dir> for the PNGs)

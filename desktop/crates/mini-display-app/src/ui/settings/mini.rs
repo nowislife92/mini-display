@@ -2,7 +2,7 @@ use super::super::overview::usage;
 use super::super::widgets::{menu_button, menu_row, popover_menu, Rows};
 use super::*;
 use crate::tray::menubar;
-use gpui::{Corner, Div, FontWeight};
+use gpui::{Anchor, Div, FontWeight};
 use mini_display_core::account_list;
 fn other_app_connected(home: &Path, id: Option<&str>) -> bool {
     let path = home.join(".config/clawdmeter/app-status.json");
@@ -186,7 +186,7 @@ impl SettingsView {
             true,
             cx.listener(move |v, _, w, cx| {
                 v.picker = Some(id);
-                w.focus(&v.picker_focus);
+                w.focus(&v.picker_focus, cx);
                 cx.notify()
             }),
         ));
@@ -203,7 +203,7 @@ impl SettingsView {
                         t.dim,
                         cx.listener(move |v, _, w, cx| {
                             v.picker = None;
-                            w.blur();
+                            w.blur(cx);
                             change(v, i);
                             cx.notify()
                         }),
@@ -217,7 +217,7 @@ impl SettingsView {
                 &format!("{id}-list"),
                 &self.picker_focus,
                 window.viewport_size(),
-                Corner::TopRight,
+                Anchor::TopRight,
                 rows,
                 move |_, cx| {
                     let _ = me.update(cx, |v, cx| {
@@ -616,7 +616,7 @@ impl SettingsView {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |v, _, w, cx| {
-                            w.focus(&v.volume_focus);
+                            w.focus(&v.volume_focus, cx);
                             v.volume_drag = Some(value);
                             cx.notify();
                         }),
@@ -653,6 +653,11 @@ impl SettingsView {
             }),
         ));
         let connected = self.snap.as_ref().and_then(|snap| snap.connected_over()).is_some();
+        if let Some(until) = s.muted(mini_display_core::unix_now()) {
+            let end = crate::mute::end_text(until);
+            let note = if end.is_empty() { "Until you turn sounds back on".into() } else { format!("Until {end}") };
+            sounds = sounds.child(line(t, "Muted", note, Self::flip(t, "mute", true, cx, |s, _| s.mute_until = None)));
+        }
         sounds = sounds.child(line(
             t,
             "Volume",
@@ -731,7 +736,7 @@ impl SettingsView {
             let pick = self.pick_action(
                 t,
                 id,
-                &["None", "Strike", "Rise", "Fall", "Pluck", "Glass", "Double tap", "Knock", "Chord"],
+                &["None", "Strike", "Rise", "Fall", "Pluck", "Glass", "Double tap", "Knock", "Chord", "Bell"],
                 current as usize,
                 window,
                 cx,
@@ -1225,7 +1230,7 @@ impl SettingsView {
                 ButtonKind::Normal,
                 !installing && !self.wifi_pending && (unavailable && !trying_wifi || can_setup),
                 cx.listener(move |v, _, w, cx| {
-                    w.focus(&v.reset_focus);
+                    w.focus(&v.reset_focus, cx);
                     if unavailable && !can_setup {
                         let _ = ipc::send_command(&v.paths, &AppCommand::RetryWifi);
                     } else {
@@ -1422,7 +1427,7 @@ impl SettingsView {
                 cx.listener(move |v, _, w, cx| {
                     if let Some(id) = reset_id.clone() {
                         v.reset_sheet = Some(reset::Sheet::Confirm(id));
-                        w.focus(&v.reset_focus);
+                        w.focus(&v.reset_focus, cx);
                         cx.notify()
                     }
                 }),

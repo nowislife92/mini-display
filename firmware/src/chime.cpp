@@ -44,7 +44,7 @@ static int applied_codec = -1;  // owned by the Arduino loop, like Wire
 static float    sample_vol = 1.0f;      // volume applied to the samples (no codec only)
 // Publish only complete clips. The worker receives the newest selection,
 // including a mute while another clip is playing, at the next chunk boundary.
-static int16_t* clips[DING_CHORD + 1] = {};
+static int16_t* clips[DING_LAST + 1] = {};
 static TaskHandle_t player;
 static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
 static ChimeQueue queue;
@@ -89,7 +89,7 @@ static int16_t* chunk;  // copied into the I2S driver’s DMA ring
 
 static void render_task(void*) {
     const uint32_t rate = cfg.sample_rate, frames = ding_frames(rate);
-    uint32_t cursor[DING_CHORD + 1] = {};
+    uint32_t cursor[DING_LAST + 1] = {};
     uint32_t chunks = 0;
     for (;;) {
         portENTER_CRITICAL(&state_lock);
@@ -104,7 +104,8 @@ static void render_task(void*) {
         if (pcm) {
             auto& n = cursor[i];
             const uint32_t end = n + CHUNK_FRAMES < frames ? n + CHUNK_FRAMES : frames;
-            for (; n < end; ++n) pcm[n] = ding_sample_style(n, rate, DING_GAIN, style);
+            const float gain = DING_GAIN * ding_headroom(style);
+            for (; n < end; ++n) pcm[n] = ding_sample_style(n, rate, gain, style);
             if (++chunks % 4 == 0) vTaskDelay(1);
             if (n < frames) continue;
         } else {

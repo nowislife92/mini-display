@@ -23,7 +23,8 @@ struct Preferences {
         memcpy(&saved, data, size);
         return size;
     }
-    void remove(const char*) { saved = {}; }
+    void remove(const char*) { if (writable) saved = {}; }
+    bool isKey(const char* key) { return !strcmp(key, "network") && saved.ssid[0]; }
     void end() {}
 };
 static bool stop_ok;
@@ -35,6 +36,10 @@ static std::atomic<bool> lost_ip;
 static const int WIFI_SCAN_RUNNING = -1, WIFI_SCAN_FAILED = -2, WIFI_AUTH_OPEN = 0;
 static uint32_t current_ip() { return ip; }
 static bool ble_provision_allowed() { return true; }
+static bool needs_tap;
+static bool wifi_set_needs_tap(bool on) { if (!writable) return false; needs_tap = on; return true; }
+static void purge_removed() {}
+static void drop_strangers(uint32_t) {}
 static bool saving, owner_live, bonjour_running;
 static uint32_t joined_ms;
 static bool wifi_online() { return owner_live; }
@@ -93,6 +98,7 @@ static const char* request = R"({"wifi":{"ssid":"new","tz":"UTC0","key":"0000000
 void setUp() {
     usb_connected=true;
     usb_answer.clear();
+    needs_tap=false;
     saving=owner_live=false;
     bonjour_running=true;
     joined_ms=0;
@@ -303,6 +309,27 @@ static void radio_awake_while_joining_and_serving() {
     wifi_forget();
     TEST_ASSERT_FALSE(bonjour_running);
 }
+static void a_network_set_over_bluetooth_needs_a_tap_to_update() {
+    TEST_ASSERT_TRUE(wifi_provision(request));
+    TEST_ASSERT_FALSE(needs_tap);
+    connected = true;
+    wifi_tick();
+    TEST_ASSERT_EQUAL_STRING("new", saved.ssid);
+    TEST_ASSERT_TRUE(needs_tap);
+    // The same network and key again changes nothing.
+    needs_tap = false;
+    TEST_ASSERT_TRUE(wifi_provision(request));
+    connected = true;
+    wifi_tick();
+    TEST_ASSERT_FALSE(needs_tap);
+    // Over USB, which can flash the board anyway, it is trusted.
+    needs_tap = true;
+    TEST_ASSERT_TRUE(wifi_provision(R"({"wifi":{"id":"aa:bb:cc:dd:ee:ff","ssid":"other","tz":"UTC0","key":"0000000000000000000000000000000000000000000000000000000000000000"}})",true));
+    connected = true;
+    wifi_tick();
+    TEST_ASSERT_EQUAL_STRING("other", saved.ssid);
+    TEST_ASSERT_FALSE(needs_tap);
+}
 static void usb_requires_this_board_and_returns_to_sender() {
     TEST_ASSERT_FALSE(wifi_provision(request, true));
     TEST_ASSERT_FALSE(wifi_provision(R"({"wifi":{"scan":42,"id":"11:22:33:44:55:66"}})", true));
@@ -315,6 +342,14 @@ static void usb_requires_this_board_and_returns_to_sender() {
     TEST_ASSERT_TRUE(answer.empty());
     TEST_ASSERT_NOT_NULL(strstr(usb_answer.c_str(),"\"ok\":true"));
     TEST_ASSERT_EQUAL_STRING("new", saved.ssid);
+    TEST_ASSERT_FALSE(needs_tap);
+    // Not forgotten while it is still saved.
+    writable = false;
+    TEST_ASSERT_TRUE(wifi_provision(R"({"wifi":{"forget":true,"id":"aa:bb:cc:dd:ee:ff"}})", true));
+    TEST_ASSERT_NULL(strstr(usb_answer.c_str(),"forgotten"));
+    TEST_ASSERT_NOT_NULL(strstr(usb_answer.c_str(),"storage"));
+    TEST_ASSERT_EQUAL_STRING("new", cfg.ssid);
+    writable = true;
     TEST_ASSERT_TRUE(wifi_provision(R"({"wifi":{"forget":true,"id":"aa:bb:cc:dd:ee:ff"}})", true));
     TEST_ASSERT_NOT_NULL(strstr(usb_answer.c_str(),"forgotten"));
     TEST_ASSERT_TRUE(answer.empty());
@@ -348,6 +383,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(restarts_and_lost_bonds_do_not_replace_the_network);
     RUN_TEST(completed_change_writes_once);
+    RUN_TEST(a_network_set_over_bluetooth_needs_a_tap_to_update);
     RUN_TEST(usb_requires_this_board_and_returns_to_sender);
     RUN_TEST(cable_scan_is_paged_and_does_not_fill_event_queue);
     RUN_TEST(radio_awake_while_joining_and_serving);

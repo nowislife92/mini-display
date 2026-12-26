@@ -155,8 +155,17 @@ once from one script; the sim's controller mode behind it is
 9. **S3 needs OPI PSRAM**: `board_build.arduino.memory_type = qio_opi`.
    Without it `MALLOC_CAP_SPIRAM` returns NULL and the screen stays black.
 10. **pioarduino platform, pinned** (`pioarduino/platform-espressif32`
-    55.03.38-1): GFX Library for Arduino needs Arduino Core 3.x
-    (`esp32-hal-periman.h`), which stock `espressif32` doesn't ship.
+    61.04.00, Arduino 4 on ESP-IDF 6.1): GFX Library for Arduino needs
+    Arduino Core 3 or later (`esp32-hal-periman.h`), which stock
+    `espressif32` doesn't ship. Crypto goes through PSA (`mini_crypto.h`).
+    A WebSocket handler runs for frames only, never for the handshake.
+    Its USB driver can lose a receive interrupt (always for a packet that
+    arrives before `Serial.begin()`), and the board is then deaf on USB until a
+    bus reset. `usb_keep_listening()` in `main.cpp` clears that; a build with
+    `-DMINI_TEST_USB_JAM` boots jammed to test it. After a Mac
+    restart the port can instead be listed and dead both ways, for esptool too,
+    and a reboot doesn't help. Then the app sends `{"md":{"usb":1}}` over Wi-Fi
+    and `usb_reattach()` lets go of D+ for half a second, like a pulled cable.
 11. **Fonts need an LVGL 9 patch** after `lv_font_conv`, or they compile and
     render invisible (`regenerating-firmware-assets` skill).
 12. **LVGL RGB565A8 is planar**: `w*h` RGB565 pixels, then `w*h` alpha bytes

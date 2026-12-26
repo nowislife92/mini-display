@@ -120,6 +120,14 @@ impl V2Runner {
     pub async fn tick(&mut self, engine: &mut Engine, now: i64, utc_offset_secs: i64) {
         let settings = engine.settings().clone();
         let woke = self.last_tick > 0 && now - self.last_tick > WAKE_GAP;
+        if now < self.last_tick {
+            // The clock was set back. The lock above all must be read now.
+            log::info!("the computer's clock went back: reading everything again");
+            (self.lock_at, self.orca_at, self.desk_at) = (0, 0, 0);
+            (self.repos_at, self.account_at) = (None, None);
+            self.icon_failed.clear();
+            engine.resend_night();
+        }
         self.last_tick = now;
         if woke {
             log::info!("the computer woke: night clock and chats again");
@@ -460,6 +468,16 @@ mod tests {
         assert_eq!(choose_phone_while(vec!["200 busy"]).await, 0, "an answer it can't read");
         assert_eq!(choose_phone_while(vec!["503", "503", "503", "200 here"]).await, 0, "back after an outage");
         assert_eq!(choose_phone_while(vec!["200 here"]).await, 1, "still Here: it goes, once");
+    }
+
+    #[tokio::test]
+    async fn a_clock_set_back_reads_the_lock_at_once() {
+        let mut e = engine_with("desk_status = off\n");
+        let mut r = V2Runner::default();
+        r.tick(&mut e, 10_000, 0).await;
+        assert_eq!(r.lock_at, 10_000);
+        r.tick(&mut e, 6_400, 0).await;
+        assert_eq!(r.lock_at, 6_400);
     }
 
     #[tokio::test]

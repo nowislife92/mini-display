@@ -511,9 +511,9 @@ The owner chose the product version: the four streamlined pages (§8), whose Usa
 - **An account is back:** default 2 · Rise.
 - **Running out:** default 3 · Fall.
 
-Each picker lists all eight sounds plus **None**. The Mac chime uses the same picks. The ▶ plays the sound on the Mac, and on the board when it's connected.
+Each picker lists all nine sounds plus **None**. The Mac chime uses the same picks. The ▶ plays the sound on the Mac, and on the board when it's connected.
 
-**The eight sounds**, described only by note and envelope:
+**The nine sounds**, described only by note and envelope:
 
 | # | Name | Notes | Envelope |
 | --- | --- | --- | --- |
@@ -525,15 +525,16 @@ Each picker lists all eight sounds plus **None**. The Mac chime uses the same pi
 | 6 | Double tap | C6 1046.5 twice, 140 ms apart | 2 ms attack, 0.05 s decay |
 | 7 | Knock | A4 440 | 1 ms attack, 8 ms fast and 0.06 s slow decay, partials 2/3/4.2 |
 | 8 | Chord | C5, E5, G5 rolled 60 ms apart | 10 ms attack, 0.35 s ring |
+| 9 | Bell | E6 1318.5 (added 2026-12-23) | 5 ms attack, 0.167 s ring, 2nd partial 0.35, level 0.76 |
 
 **Reference renders:** the WAVs in `sounds/` (44.1 kHz) and the preview page `sounds/index.html`. Their parameters are in the table above.
 
 **Firmware:**
-- Extend `ding.h`'s `DingStyle` to the eight sounds, keeping golden-frame tests for each, shared with the app as today.
+- Extend `ding.h`'s `DingStyle` to the nine sounds, keeping golden-frame tests for each, shared with the app as today.
 - Render at the board's own rate. The glass partials stay under Nyquist at 11025 Hz (4.86 kHz).
 
 **Settings:**
-- A new payload key carries the three picks (0 = None, 1–8). Add it on both sides, with `keys_match_firmware_parser` passing.
+- A new payload key carries the three picks (0 = None, 1–9). Add it on both sides, with `keys_match_firmware_parser` passing.
 - The board keeps the picks in NVS.
 
 **Quiet hours** still silence every sound. Night mode stays silent, as today.

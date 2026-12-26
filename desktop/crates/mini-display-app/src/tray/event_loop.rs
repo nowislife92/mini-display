@@ -1,13 +1,19 @@
 //! Drive AppKit on its main thread. User actions wake the tray immediately.
 //! The periodic tick picks up daemon snapshots and cross-process commands.
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 pub(super) type Tick = Box<dyn FnMut() -> bool>;
 pub(super) type OnQuit = Box<dyn FnOnce()>;
 
 static QUEUED: AtomicBool = AtomicBool::new(false);
+/// Turns of the main thread, for the watchdog.
+static TURNS: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn turns() -> u64 {
+    TURNS.load(Ordering::Relaxed)
+}
 
 unsafe extern "C" {
     fn md_listen_commands(wake: extern "C" fn()) -> i32;
@@ -28,6 +34,7 @@ thread_local! {
 }
 
 fn step() {
+    TURNS.fetch_add(1, Ordering::Relaxed);
     let quit = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let keep_going = match s.as_mut() {

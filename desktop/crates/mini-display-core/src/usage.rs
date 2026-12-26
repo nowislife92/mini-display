@@ -370,6 +370,9 @@ pub enum UsageError {
     TokenRejected,
     /// The usage endpoint couldn't be reached.
     Offline(String),
+    /// macOS is asking the person about the Keychain and nobody has answered.
+    /// Says nothing about the sign-in, so nothing else is tried meanwhile.
+    KeychainWaiting,
 }
 
 impl std::fmt::Display for UsageError {
@@ -389,6 +392,7 @@ impl std::fmt::Display for UsageError {
             UsageError::TokenExpired => write!(f, "OAuth token expired; waiting for Claude Code to refresh it"),
             UsageError::TokenRejected => write!(f, "usage endpoint refused the OAuth token"),
             UsageError::Offline(e) => write!(f, "usage endpoint unreachable: {e}"),
+            UsageError::KeychainWaiting => write!(f, "the Keychain is waiting for an answer"),
         }
     }
 }
@@ -454,6 +458,7 @@ impl UsageError {
                 | UsageError::RateLimited { .. }
                 | UsageError::Throttled { .. }
                 | UsageError::Offline(_)
+                | UsageError::KeychainWaiting
         )
     }
 
@@ -512,6 +517,9 @@ impl UsageError {
                     .into()
             }
             UsageError::Offline(_) => format!("Couldn’t reach Claude. {again}"),
+            UsageError::KeychainWaiting => {
+                "Waiting for the Keychain. Answer the macOS question or unlock your login keychain.".into()
+            }
         }
     }
 }
@@ -600,6 +608,10 @@ pub fn parse_usage_text(text: &str, now: DateTime<Utc>) -> Result<UsageReading, 
         let Some((label, body)) = rest.split_once(':') else { continue };
         let Some(window) = parse_window(body, now) else {
             log::warn!("/usage line stopped matching: {line:?}");
+            // Without its line the session would read as not started, 0 %.
+            if label.trim().eq_ignore_ascii_case("session") {
+                return Err(UsageError::BadOutput(format!("/usage: {}", snippet(line))));
+            }
             continue;
         };
         let label = label.trim();
@@ -1071,7 +1083,8 @@ fn read_tail(path: &Path, max: u64) -> std::io::Result<String> {
 pub fn rate_limit_from_debug_text(text: &str, now: DateTime<Utc>) -> Option<i64> {
     let left_at = |line: &str, secs: i64| -> Option<i64> {
         let ts = DateTime::parse_from_rfc3339(line.split_whitespace().next()?).ok()?;
-        Some((ts.with_timezone(&Utc) + ChronoDuration::seconds(secs) - now).num_seconds())
+        let end = ts.with_timezone(&Utc).checked_add_signed(ChronoDuration::try_seconds(secs)?)?;
+        Some((end - now).num_seconds())
     };
     let remembered = text.lines().rev().find_map(|line| {
         if !(line.contains("fetchUtilization") && line.contains("429")) {
@@ -1136,6 +1149,12 @@ impl AccountState {
     /// off, and its answer doesn't end a pause that's still running. An
     /// endpoint miss next to a probe's reading backs off all the same.
     pub fn record_polled(&mut self, now: i64, polled: crate::probe::Polled) {
+        self.record_read(now, now, polled);
+    }
+
+    /// `now`: when the numbers were read. `missed`: when a miss after them
+    /// (`idle_miss`) was known, at the latest.
+    pub fn record_read(&mut self, now: i64, missed: i64, polled: crate::probe::Polled) {
         match polled.probe {
             crate::probe::ProbeRun::Missed => self.probe_misses = self.probe_misses.saturating_add(1),
             crate::probe::ProbeRun::Answered => self.probe_misses = 0,
@@ -1166,7 +1185,7 @@ impl AccountState {
         // (a 429 is kept and saved, a refused token waits on the ladder),
         // without making the fresh reading a miss.
         if let Some(e) = polled.idle_miss {
-            self.back_off(now, &e);
+            self.back_off(missed, &e);
             self.last_error = Some(e);
         }
     }

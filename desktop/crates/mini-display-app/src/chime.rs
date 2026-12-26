@@ -130,6 +130,7 @@ fn sound(n: u32, rate: u32, style: u8) -> f32 {
                 + 0.39 * pitched(t - 0.06, 659.3, 0.01, 0.35, 0.0, 0.0, 0.0, 0.0, 0.0, rate)
                 + 0.39 * pitched(t - 0.12, 784.0, 0.01, 0.35, 0.0, 0.0, 0.0, 0.0, 0.0, rate)
         }
+        9 => 0.76 * pitched(t - 0.0, 1318.5, 0.005, 1.0 / 6.0, 0.0, 0.35, 0.0, 0.0, 0.0, rate),
         _ => 0.0,
     }
 }
@@ -187,7 +188,7 @@ pub fn play() {
 }
 /// Play an event sound by its wire number. None is silent.
 pub fn play_style(style: u8) {
-    if !(1..=8).contains(&style) {
+    if !(1..=mini_display_core::config::SOUND_LAST).contains(&style) {
         return;
     }
     let spawned =

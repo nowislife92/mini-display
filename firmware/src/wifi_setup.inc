@@ -115,6 +115,19 @@ static void rollback_setup(const char* error) {
     setup_reply(msg);
 }
 
+// False while the saved network is still there: the next start would join it.
+static bool erase_network() {
+    Preferences pref;
+    if (!pref.begin("mini", false)) return false;
+    if (pref.isKey("network")) pref.remove("network");
+    const bool gone = !pref.isKey("network");
+    if (gone) {
+        if (pref.isKey("ap")) pref.remove("ap");
+        hint={};
+    }
+    pref.end();
+    return gone;
+}
 void wifi_forget() {
     stop_scan();
     reset_attempts();
@@ -125,12 +138,8 @@ void wifi_forget() {
     previous = {};
     waiting = false;
     clock_set = false;
-    Preferences pref;
-    if (pref.begin("mini", false)) {
-        pref.remove("network");
-        pref.remove("ap"); hint={};
-        pref.end();
-    }
+    erase_network();
+    purge_removed();
     ui_v2_joining(nullptr);
 }
 bool wifi_provision(const char* json, bool usb) {
@@ -142,6 +151,8 @@ bool wifi_provision(const char* json, bool usb) {
     if (waiting || scanning) return false;
     setup_usb = usb;
     if (w["forget"] | false) {
+        // Both sides keep the network if it can't be erased.
+        if (!erase_network()) return setup_reply("{\"wifi\":{\"ok\":false,\"err\":\"storage\"}}");
         wifi_forget();
         return setup_reply("{\"wifi\":{\"ok\":true,\"forgotten\":true}}");
     }
@@ -190,6 +201,7 @@ bool wifi_provision(const char* json, bool usb) {
 }
 void wifi_tick() {
     scan_tick();
+    drop_strangers(5000);
     if (!cfg.ssid[0]) return;
     const bool disconnected = lost_ip.exchange(false);
     const uint32_t ip = WiFi.isConnected() ? current_ip() : 0;
@@ -244,8 +256,12 @@ void wifi_tick() {
     }
     if (waiting) {
         Preferences pref;
-        const bool opened = pref.begin("mini", false);
         const bool changed = memcmp(&previous, &cfg, sizeof(cfg)) != 0;
+        if (changed && !setup_usb && !wifi_set_needs_tap(true)) {
+            rollback_setup("storage");
+            return;
+        }
+        const bool opened = pref.begin("mini", false);
         const bool saved = !changed || (opened && pref.putBytes("network", &cfg, sizeof(cfg)) == sizeof(cfg));
         if (opened) pref.end();
         if (!saved) {
@@ -266,6 +282,7 @@ void wifi_tick() {
             rollback_setup("link");
             return;
         }
+        if (changed && setup_usb) wifi_set_needs_tap(false);
         previous = {};
         remember_ap();
         waiting = false;

@@ -45,8 +45,8 @@ export function appParts(prim) {
     CSet('App/Button', {}, btn('Primary', 'A.Action/Primary', undefined, 'A.Action/On primary'), btn('Secondary', 'A.Action/Secondary', 'A.Line/Control', 'A.Text/Body'),
       btn('Quiet', undefined, undefined, 'A.Text/Dim'), btn('Danger', 'A.Action/Secondary', 'A.Line/Control', 'A.State/Bad')));
 
-  add('App/Icon button', 'A small quiet icon button.', CSet('App/Icon button', {},
-    ...[['Refresh', 'refresh-cw'], ['Settings', 'settings'], ['Power', 'power'], ['More', 'ellipsis'], ['Play', 'play'], ['Back', 'chevron-left']].map(([n, ic]) =>
+  add('App/Icon button', 'A small quiet icon button.', CSet('App/Icon button', { w: 456 },
+    ...[['Sound', 'volume-2'], ['Muted', 'volume-x'], ['Refresh', 'refresh-cw'], ['Settings', 'settings'], ['Power', 'power'], ['More', 'ellipsis'], ['Play', 'play'], ['Back', 'chevron-left']].map(([n, ic]) =>
       Comp(`Icon=${n}`, { w: 30, h: 30, flex: 'row', items: 'center', justify: 'center' }, Ico(ic, 16, 'A.Text/Dim')))));
 
   add('App/Select', 'A pop-up menu showing its current choice.', Comp('App/Select', { flex: 'row', items: 'center', gap: 'S8', h: 30, pl: 'S12', pr: 'S8', rounded: 'R8', bg: 'A.Surface/Selected', stroke: 'A.Line/Control', strokeWidth: 1 },
@@ -350,7 +350,7 @@ export function appParts(prim) {
     Comp('App/Also show', { w: 746, flex: 'col' }, F('Accounts', { w: 'fill', flex: 'col' })),
     { slot: 'Accounts' });
 
-  add('App/Menu panel', 'The menu bar panel, 340 wide: the menu bar on top, then the panel with the waiting chat, one row per account, the desk status and the footer. Put the account rows in the Accounts slot.',
+  add('App/Menu panel', 'The menu bar panel, 340 wide: the menu bar on top, then the panel with the waiting chat, one row per account, the desk status and the footer. The speaker mutes all sounds for a while (1 hour, until 8 AM, or until turned back on); while muted it shows Muted. Put the account rows in the Accounts slot.',
     Comp('App/Menu panel', { w: 340, flex: 'col', gap: 'S8', bg: 'A.Surface/Page' },
       I('App/Menu bar', {}, { name: 'Menu bar' }),
       F('Panel', { w: 'fill', flex: 'col', gap: 'S8', p: 'S12', rounded: 'R12', bg: 'A.Surface/Card', stroke: 'A.Line/Control', strokeWidth: 1 },
@@ -362,10 +362,10 @@ export function appParts(prim) {
           I('App/Menu chat', { Who: 'Docs · a question', Title: 'Choose a guide title', Initial: 'DO', Age: '5 min' }, { name: 'Chat 2', w: 'fill' }),
           I('App/Menu chat', { Who: 'Orbit / app · approval', Title: 'Review sign-in flow', Initial: 'OR', Age: '1 min' }, { name: 'Chat 3', w: 'fill' })),
         F('Accounts', { w: 'fill', flex: 'col' }),
-        F('Desk', { w: 'fill', flex: 'row', justify: 'center' }, I('App/Segmented', { Options: '3', Selected: '3', 'Option 1': 'Here', 'Option 2': 'Phone', 'Option 3': 'Away' }, { name: 'Desk status' })),
         I('App/Divider', {}, { name: 'Divider', w: 'fill' }),
-        F('Footer', { w: 'fill', flex: 'row', items: 'center', justify: 'between' }, I('App/Button', { Kind: 'Quiet', Label: 'Open Mini Display' }, { name: 'Open' }), T('App/Help', 'A.Text/Dim', 'Updated just now', { name: 'Updated' }),
-          F('Tools', { flex: 'row' }, I('App/Icon button', { Icon: 'Refresh' }, { name: 'Refresh' }), I('App/Icon button', { Icon: 'Settings' }, { name: 'Settings' }), I('App/Icon button', { Icon: 'Power' }, { name: 'Quit' }))))),
+        F('Desk', { w: 'fill', flex: 'row', items: 'center', justify: 'between' }, I('App/Segmented', { Options: '3', Selected: '3', 'Option 1': 'Here', 'Option 2': 'Phone', 'Option 3': 'Away' }, { name: 'Desk status' }),
+          F('Tools', { flex: 'row' }, I('App/Icon button', { Icon: 'Sound' }, { name: 'Mute' }), I('App/Icon button', { Icon: 'Refresh' }, { name: 'Refresh' }), I('App/Icon button', { Icon: 'Settings' }, { name: 'Settings' }), I('App/Icon button', { Icon: 'Power' }, { name: 'Quit' }))),
+        F('Footer', { w: 'fill', flex: 'row', items: 'center', justify: 'between', px: 'S4' }, T('App/Row label', 'A.Text/Primary', 'Open Mini Display', { name: 'Open' }), T('App/Help', 'A.Text/Dim', 'Updated just now', { name: 'Updated' })))),
     { slot: 'Accounts' });
 
   // ---- Usage (the built Usage page) ----

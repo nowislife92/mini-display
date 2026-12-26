@@ -85,6 +85,9 @@ pub struct Header {
     pub rows: Vec<Row>,
     /// Provider named when a refresh is paused.
     pub provider: Provider,
+    /// When the sounds come back, while muted: "11:45 PM", or empty for
+    /// when someone turns them on.
+    pub muted: Option<String>,
 }
 
 impl Header {
@@ -103,6 +106,21 @@ impl Header {
             chats,
             rows: s.accounts.iter().map(|a| row(s, a, now, menu_used)).collect(),
             provider: super::provider(s),
+            muted: None,
+        }
+    }
+
+    /// Show the mute that is on at `now`, if any.
+    pub fn mute(&mut self, settings: &mini_display_core::config::Settings, now: i64) {
+        self.muted = settings.muted(now).map(crate::mute::end_text);
+    }
+
+    /// The speaker button's tooltip.
+    pub fn mute_tip(&self) -> String {
+        match self.muted.as_deref() {
+            None => "Mute sounds…".into(),
+            Some("") => "Muted · Click to turn sounds back on".into(),
+            Some(end) => format!("Muted until {end} · Click to turn sounds back on"),
         }
     }
 

@@ -1,11 +1,12 @@
 //! Atomic delivery outbox. Reaching a threshold and handing its banner to
 //! Notification Center are separate events. Neither waits for the board.
-use mini_display_core::{warnings::Warnings, Engine};
+use mini_display_core::{attention::ALERT_TTL, warnings::Warnings, Engine};
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSArray, NSData, NSString};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::{collections::VecDeque, path::PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::{collections::VecDeque, path::PathBuf, time::SystemTime};
 use tokio::task::JoinHandle;
 
 unsafe extern "C" {
@@ -85,14 +86,50 @@ pub(crate) struct Delivery {
     seen: HashSet<String>,
     active: Option<HashSet<String>>,
     after: i64,
+    question: Option<Question>,
 }
+struct Question {
+    session: String,
+    raised: SystemTime,
+}
+/// Goes up when the current question ends.
+static QUESTIONS: AtomicU64 = AtomicU64::new(0);
 impl Delivery {
     pub(crate) fn load(file: PathBuf, engine: &mut Engine) -> Self {
         let saved = std::fs::read(&file).unwrap_or_default();
         let (warnings, queue) = serde_json::from_slice::<(Warnings, Pending)>(&saved)
             .unwrap_or_else(|_| (serde_json::from_slice(&saved).unwrap_or_default(), Pending::new()));
         engine.warnings = warnings;
-        Self { file, saved, queue, task: None, seen: Default::default(), active: None, after: 0 }
+        Self { file, saved, queue, task: None, seen: Default::default(), active: None, after: 0, question: None }
+    }
+    /// A chat asks. A newer question takes the place of the one before.
+    pub(crate) fn ask(&mut self, session: String, raised: SystemTime, body: &str, now: i64) {
+        self.withdraw_question();
+        self.question = Some(Question { session, raised });
+        self.direct("question", "An agent needs you", body, now);
+        if let Some(b) = self.queue.back_mut() {
+            b.id = format!("question-{now}-{}", QUESTIONS.load(Ordering::Acquire));
+        }
+    }
+    /// `clears`: the chats that went on, and when.
+    pub(crate) fn answered(&mut self, clears: &HashMap<String, SystemTime>) {
+        let done = |q: &Question| !q.session.is_empty() && clears.get(&q.session).is_some_and(|t| *t > q.raised);
+        if self.question.as_ref().is_some_and(done) {
+            self.withdraw_question();
+        }
+    }
+    pub(crate) fn dismissed(&mut self, session: &str, raised: SystemTime) {
+        if self.question.as_ref().is_some_and(|q| q.session == session && q.raised == raised) {
+            self.withdraw_question();
+        }
+    }
+    /// Answered, dismissed, replaced or run out: a banner that still waits,
+    /// even behind the permission dialog, would be old news. The link to the
+    /// board has no say in this.
+    fn withdraw_question(&mut self) {
+        QUESTIONS.fetch_add(1, Ordering::AcqRel);
+        self.question = None;
+        self.queue.retain(|b| !b.id.starts_with("question-"));
     }
     pub(crate) fn direct(&mut self, kind: &str, title: &str, body: &str, now: i64) {
         let id = format!("{kind}-{now}");
@@ -158,6 +195,12 @@ impl Delivery {
                     body,
                 });
             }
+        }
+        let ran_out = |q: &Question| q.raised.elapsed().is_ok_and(|t| t >= ALERT_TTL);
+        if self.question.as_ref().is_some_and(ran_out)
+            || self.question.is_none() && self.queue.iter().any(|b| b.id.starts_with("question-"))
+        {
+            self.withdraw_question();
         }
         let cfg = engine.settings();
         let chats = engine.waiting_episodes();
@@ -227,15 +270,16 @@ impl Delivery {
             }
         }
         if let Some(b) = self.queue.front().cloned() {
+            let question = b.id.starts_with("question-").then(|| QUESTIONS.load(Ordering::Acquire));
             self.task = Some(tokio::task::spawn_blocking(move || {
-                let ok = notify(&b);
+                let ok = notify(&b, question);
                 (b.id, ok)
             }));
         }
     }
 }
 
-fn notify(b: &Banner) -> bool {
+fn notify(b: &Banner, question: Option<u64>) -> bool {
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_foundation::{NSError, NSString};
@@ -267,6 +311,9 @@ fn notify(b: &Banner) -> bool {
         content.setBody(&NSString::from_str(&b.body));
         // Authorization may have been open when the user hid or answered.
         if b.episode.is_some() && !unsafe { md_chat_active(&*NSString::from_str(&b.id)) } {
+            return true;
+        }
+        if question.is_some_and(|q| q != QUESTIONS.load(Ordering::Acquire)) {
             return true;
         }
         let mut file = std::ptr::null_mut();
@@ -322,6 +369,7 @@ mod tests {
         );
         cfg.notify_chats = true;
         cfg.orca_chats = true;
+        cfg.notify_questions = true;
         let mut e = Engine::new(cfg);
         let mut d = Delivery::load(path.clone(), &mut e);
         d.after = 1000;
@@ -341,7 +389,30 @@ mod tests {
         assert_eq!(d.queue[0].thread, "A");
         e.on_orca(Snapshot::Ok(vec![]), 3, 0);
         d.tick(&mut e, 3).await;
-        assert!(d.queue.is_empty() && d.active.unwrap().is_empty());
+        assert!(d.queue.is_empty() && d.active.as_ref().unwrap().is_empty());
+        // A question answered before its banner went out, whether it still
+        // waits here or behind the permission dialog.
+        let t = SystemTime::now();
+        d.ask("a".into(), t, "Question for you", 4);
+        let shown = QUESTIONS.load(Ordering::Acquire);
+        // Another route to the board changes nothing for the Mac.
+        e.on_connected();
+        d.tick(&mut e, 4).await;
+        assert_eq!((d.queue.len(), QUESTIONS.load(Ordering::Acquire)), (1, shown));
+        // A second chat asks in the same second: only its own banner is left.
+        let first = d.queue[0].id.clone();
+        d.ask("b".into(), t, "Question for you", 4);
+        assert_eq!(d.queue.len(), 1);
+        assert!(d.queue[0].id != first && QUESTIONS.load(Ordering::Acquire) != shown);
+        let later = t + std::time::Duration::from_secs(1);
+        d.answered(&HashMap::from([("a".into(), later)]));
+        d.dismissed("a", t);
+        assert_eq!(d.queue.len(), 1, "someone else's answer");
+        d.answered(&HashMap::from([("b".into(), later)]));
+        assert!(d.queue.is_empty());
+        d.ask("c".into(), t - ALERT_TTL, "Question for you", 5);
+        d.tick(&mut e, 5).await;
+        assert!(d.queue.is_empty(), "ran out");
         let _ = std::fs::remove_file(path);
     }
 

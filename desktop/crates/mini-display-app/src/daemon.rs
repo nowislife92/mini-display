@@ -173,6 +173,22 @@ impl FirmwareUpdate {
     }
 }
 
+/// An account, its provider and when its week resets.
+type HistoryKey = (PathBuf, mini_display_core::usage::Provider, Option<i64>);
+
+/// Must the cost history be read again before its next turn? The reported
+/// reset time wanders by seconds between polls, which moves no total.
+fn histories_moved(old: &[HistoryKey], new: &[HistoryKey]) -> bool {
+    old.len() != new.len()
+        || old.iter().zip(new).any(|(a, b)| {
+            (&a.0, a.1) != (&b.0, b.1)
+                || match (a.2, b.2) {
+                    (Some(a), Some(b)) => a.abs_diff(b) >= 120,
+                    (a, b) => a != b,
+                }
+        })
+}
+
 /// Versions match, with or without a leading `v`.
 fn same_version(a: &str, b: &str) -> bool {
     a.trim_start_matches(['v', 'V']) == b.trim_start_matches(['v', 'V'])
@@ -525,6 +541,8 @@ pub fn spawn(paths: Paths) -> DaemonHandle {
         .spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
             rt.block_on(run(paths, cmd_rx, st_tx));
+            // A poll or a permission prompt can hold Quit for minutes.
+            rt.shutdown_timeout(std::time::Duration::from_secs(2));
         })
         .expect("spawn daemon thread");
     DaemonHandle { commands: cmd_tx, status: st_rx, thread: Some(thread) }
@@ -606,7 +624,8 @@ fn read_accounts<T: Send, U: Send>(requests: Vec<T>, read: impl Fn(T) -> U + Syn
 fn poll_all(claude: Option<PathBuf>, plan: PollPlan, home: PathBuf, cwd: PathBuf) -> PollResults {
     let now = chrono::Utc::now();
     let read = |(d, p): (PathBuf, probe::Plan)| {
-        let r = probe::poll(claude.as_deref(), &d, &home, &cwd, &p, now);
+        let mut r = probe::poll(claude.as_deref(), &d, &home, &cwd, &p, now);
+        r.at.get_or_insert_with(unix_now);
         (d, r)
     };
     let requests = plan.accounts.into_iter().zip(plan.plans);
@@ -628,7 +647,8 @@ fn poll_codex(dirs: Vec<PathBuf>, mut caches: CreditCaches) -> CodexResults {
         })
         .collect();
     let results = read_accounts(requests, |(d, mut cache)| {
-        let result = codex::poll(&d, now, &mut cache);
+        let mut result = codex::poll(&d, now, &mut cache);
+        result.at.get_or_insert_with(unix_now);
         (d, result, cache)
     })
     .into_iter()
@@ -795,7 +815,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 if allowed && (!connected || (req.volume.is_none() && engine.settings().desktop_chime)) {
                     crate::chime::play_style(req.pick);
                 }
-                let frame = req.frame(allowed);
+                let frame = req.frame(allowed, engine.board_sound(req.pick));
                 let sent = if connected && (allowed || req.volume.is_some()) {
                     match active {
                         Route::Wifi => lan.write(&frame).await,
@@ -824,11 +844,13 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
 
         if now != last_tick {
             let next = network_route();
-            if next != route || now - last_tick > 5 {
+            // A clock set back counts as a wake: every due time is off.
+            let wake = now - last_tick > 5 || now < last_tick;
+            if next != route || wake {
                 engine.network_changed(now);
-                let wake = now - last_tick > 5;
                 feedback.trigger(now, if wake { Trigger::Wake } else { Trigger::Network }, &mut lan, &mut reconnect);
                 if wake {
+                    last_settings = 0;
                     cable.reset();
                     ble_answered = 0;
                     ping_due = 0;
@@ -995,10 +1017,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         let alert = inbox.take_alert(SystemTime::now());
         let clears = inbox.take_clears();
         if alert.is_some() || !clears.is_empty() {
-            let kind = alert.as_ref().map(|a| a.kind);
+            let question = alert.clone();
+            notifications.answered(&clears);
             if engine.on_attention(alert, &clears) && engine.settings().notify_questions {
-                if let Some(kind) = kind {
-                    notifications.direct("question", "An agent needs you", kind.device_text(), now);
+                if let Some(q) = question {
+                    notifications.ask(q.session, q.at, q.kind.device_text(), now);
                 }
             }
         }
@@ -1040,6 +1063,16 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 reconnect.retry_in(now, 0);
                 ble_answered = 0;
                 ping_due = now;
+            }
+            if active == Route::Wifi
+                && !paused
+                && request_reset.is_none()
+                && lan.version().and_then(|v| mini_display_core::engine::board_version(&v)) >= Some((2, 10, 5))
+                && cable.reattach_due(std::time::Instant::now())
+            {
+                log::info!("USB is plugged in but silent, asking the board to attach again");
+                let acknowledged = lan.write(br#"{"md":{"usb":1}}"#).await;
+                cable.reattach_asked(std::time::Instant::now(), acknowledged);
             }
             if active == Route::Usb && !cable.live() && !paused && request_reset.is_none() {
                 lan.retry_unavailable();
@@ -1110,7 +1143,9 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     }
                     DeviceEvent::Dismissed => {
                         log::info!("attention alert dismissed on the device");
-                        engine.on_device_dismissed();
+                        if let Some(q) = engine.on_device_dismissed() {
+                            notifications.dismissed(&q.session, q.at);
+                        }
                     }
                     DeviceEvent::NextAccount => next_device_account(&paths, &mut engine, &mut claude, now),
                     // A payload parsed on the board: what a restart into new
@@ -1277,7 +1312,6 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     link = Some(l);
                     device_events = Some(rx);
                     reconnect.connected();
-                    crate::logger::bluetooth_connected();
                     inbox.reset();
                     if device.is_some() {
                         ble_answered = now;
@@ -1432,13 +1466,13 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         }
         let accounts = engine.status(now).accounts;
         let keys: Vec<_> = accounts.iter().map(|r| (r.folder.clone(), r.provider, r.resets_at)).collect();
-        if (now >= next_scan || keys != scan_keys) && scan_job.is_none() {
+        if (now >= next_scan || histories_moved(&scan_keys, &keys)) && scan_job.is_none() {
             scan_keys = keys;
             next_scan = now + 900;
             let cache = paths.cache_dir.clone();
             let history = paths.state_dir.join("usage-history.json");
             scan_job = Some(tokio::task::spawn_blocking(move || {
-                mini_display_core::cost::scan_accounts(accounts, &cache, &history)
+                crate::background::run(move || mini_display_core::cost::scan_accounts(accounts, &cache, &history))
             }));
         }
         if now >= brightness_at {
@@ -1482,7 +1516,12 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             && update.is_none()
             && trial.is_none()
             && request_reset.is_none();
-        let provision = lan.setup_frame(now, can_provision, usb_id);
+        let provision = lan.setup_frame(
+            now,
+            can_provision,
+            usb_id,
+            device.as_ref().map(|d| d.id.as_str()).filter(|id| !id.is_empty()),
+        );
         let network = lan.network().map(str::to_owned);
         // A saved SSID or a single opening heartbeat must not displace
         // an already working cable or Bluetooth connection.
@@ -1526,7 +1565,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         } else {
             device.as_ref().map(|d| d.ver.clone())
         };
-        engine.set_limit_alert_supported(version.as_deref());
+        engine.set_board_version(version.as_deref());
         if let Some(pick) = engine.next_mac_sound(now, utc_offset) {
             crate::chime::play_style(pick);
         }
@@ -1572,6 +1611,14 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             } else {
                 lan.answer_from(&serde_json::json!({"err":"link"}), setup_usb);
             }
+        } else if let Some(guard) = trial
+            .as_mut()
+            .filter(|g| using_lan && update.is_none() && g.awaits_receipt(lan.flash()) && !engine.can_send_usage())
+        {
+            // No account has answered yet, and the board keeps new software
+            // only after a usage frame: "no data" is one too. Never during the
+            // transfer, which has the connection to itself.
+            guard.ack = lan.write(br#"{"ok":false}"#).await;
         } else if update.is_none() && active != Route::Offline && !(using_lan && lan.scanning(now)) {
             let host = HostClock { utc_offset_secs: utc_offset, ..host };
             if let Some(o) = engine.next_outgoing(now, host) {
@@ -1872,8 +1919,8 @@ pub fn once(paths: &Paths) -> i32 {
             Err(e) => println!("{} (Codex): {e}", d.display()),
         }
     }
-    engine.on_poll_results(now, results);
-    engine.on_codex_results(now, codex_results);
+    engine.on_poll_results(unix_now(), results);
+    engine.on_codex_results(unix_now(), codex_results);
     if let Err(e) = backoff::save_blocks(&paths.usage_blocks_file(), &engine.blocks(unix_now())) {
         eprintln!("couldn't save usage blocks: {e}");
     }
@@ -1934,6 +1981,18 @@ fn network_route() -> Option<std::net::IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wandering_reset_time_does_not_reread_the_cost_history() {
+        use mini_display_core::usage::Provider;
+        let key = |dir: &str, at| (PathBuf::from(dir), Provider::Claude, at);
+        let old = [key("/a", Some(1_000_000))];
+        assert!(!histories_moved(&old, &[key("/a", Some(1_000_059))]));
+        assert!(histories_moved(&old, &[key("/a", Some(1_604_800))]));
+        assert!(histories_moved(&old, &[key("/a", None)]));
+        assert!(histories_moved(&old, &[key("/b", Some(1_000_000))]));
+        assert!(histories_moved(&old, &[]));
+    }
 
     #[test]
     fn recovery_begins_all_four_profiles_together_and_keeps_their_order() {

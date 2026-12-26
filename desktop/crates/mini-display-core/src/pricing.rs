@@ -1,6 +1,6 @@
 // Derived from CodexBar (MIT, (c) 2026 Peter Steinberger), Vendored/CostUsage/CostUsagePricing.swift
 //! Bundled API list prices, USD per million tokens. No online price lookups.
-pub(crate) const PRICE_TABLE_VERSION: u32 = 1;
+pub(crate) const PRICE_TABLE_VERSION: u32 = 2;
 
 fn rates(name: &str, ts: i64, long: bool) -> Option<[f64; 4]> {
     let before = ts < 1_773_360_000;
@@ -8,8 +8,8 @@ fn rates(name: &str, ts: i64, long: bool) -> Option<[f64; 4]> {
     let (i, c, o, w, extended) = match name {
         "claude-fable-5-1" => (10., 0.25, 50., 12.5, false),
         "claude-fable-5-2" => (8., 0.2, 40., 10., false),
-        "claude-opus-5-5" => (4., 0.2, 20., 5., false),
-        "claude-sonnet-5-5" => (2., 0.1, 10., 2.5, false),
+        "claude-opus-5-5" | "claude-opus-5-6" => (4., 0.2, 20., 5., false),
+        "claude-sonnet-5-5" | "claude-sonnet-5-6" => (2., 0.1, 10., 2.5, false),
         "claude-haiku-5-5" if long => (0.5, 0.05, 2.5, 0.625, false),
         "claude-haiku-5-5" => (0.1, 0.01, 0.5, 0.125, false),
         "claude-fable-5" | "claude-mythos-5" => (10., 1., 50., 12.5, false),
@@ -101,6 +101,8 @@ mod tests {
         assert_eq!(price("claude-opus-4-6", 0, false, [1_000_000, 0, 0, 0, 0]), Some(10.));
         assert_eq!(price("claude-opus-4-6", 1_800_000_000, false, [0, 0, 0, 1_000_000, 1_000_000]), Some(10.));
         assert_eq!(price("gpt-6.3-astra", 0, true, [1_000_000, 500_000, 0, 0, 0]), Some(8.4));
+        assert_eq!(price("claude-opus-5-6", 0, false, [1_000_000; 5]), Some(32.2));
+        assert_eq!(price("claude-sonnet-5-6", 0, false, [1_000_000; 5]), Some(16.1));
         assert_eq!(price("unknown", 0, true, [1; 5]), None);
     }
 }

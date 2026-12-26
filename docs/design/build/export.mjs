@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openSession } from './session.mjs';
+import { openSession, openpencil } from './session.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIG = process.env.MD_FIG || path.resolve(HERE, '..', 'Mini_Display.fig');
 const OUTDIR = process.argv[2] || process.env.MD_EXPORTS || path.resolve(HERE, '..', 'exports');
@@ -18,7 +18,7 @@ const frames = await s.eval(`
   return out;`);
 const list = frames.filter((f) => f.name.includes(FILTER));
 const slug = (f) => (f.page.slice(0, 2) + '-' + f.name.replace(/ · Light$/, '')).replace(/[^A-Za-z0-9]+/g, '_');
-const exp = (file, f, mode) => execFileSync('openpencil', ['export', file, '--node', f.id, '-f', 'png', '-o', path.join(OUTDIR, `${slug(f)}-${mode}.png`)], { stdio: 'ignore' });
+const exp = (file, f, mode) => execFileSync(...openpencil('export', file, '--node', f.id, '-f', 'png', '-o', path.join(OUTDIR, `${slug(f)}-${mode}.png`)), { stdio: 'ignore' });
 fs.mkdirSync('/tmp/md-build', { recursive: true });
 const LIGHT = '/tmp/md-build/light-copy.fig', DARK = '/tmp/md-build/dark-copy.fig';
 await s.write(LIGHT);

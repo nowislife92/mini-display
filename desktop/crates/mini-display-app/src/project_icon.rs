@@ -16,7 +16,13 @@ pub struct ProjectIcon {
 
 /// Decode an Orca project icon and fit it to the shared square.
 pub fn icon_from_bytes(bytes: &[u8]) -> Result<ProjectIcon, String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    // A small download can unpack to a huge picture.
+    let mut reader =
+        image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    (limits.max_image_width, limits.max_image_height, limits.max_alloc) = (Some(4096), Some(4096), Some(64 << 20));
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?;
     let side = ICON_SIDE as u32;
     let fitted = img.resize(side, side, FilterType::Lanczos3);
     let (w, h) = fitted.dimensions();

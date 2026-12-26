@@ -77,6 +77,8 @@ boards` the cells.
 python3 tools/simgrid/simgrid.py serve            # opens http://127.0.0.1:8765/
 ```
 
+Stop the server with Ctrl-C as soon as the test ends.
+
 The sidebar has every action: play/pause and step the clock, usage presets
 and sliders, stale data, the 12-hour clock, the pace marker, activity, hook events, alerts,
 Clawd beats, liveliness, the BLE link, battery, serial commands, scenarios

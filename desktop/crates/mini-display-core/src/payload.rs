@@ -879,7 +879,8 @@ mod tests {
         };
         // Mini settings live under md, separate from the usage keys in doc.
         let md = std::fs::read_to_string(src_dir.join("board_v2_run.cpp")).unwrap();
-        for key in ["sounds", "extra", "vol", "preview", "rows", "wx", "knock", "sens", "used", "clock", "alert"] {
+        for key in ["sounds", "extra", "vol", "preview", "rows", "wx", "knock", "sens", "used", "clock", "alert", "usb"]
+        {
             assert!(md.contains(&format!("md[\"{key}\"]")), "missing Mini key {key}");
         }
         let mut fw = BTreeSet::new();

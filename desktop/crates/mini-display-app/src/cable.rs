@@ -37,18 +37,19 @@ fn identity(path: &str, info: &serde_json::Value, expected: Option<&str>) -> Opt
         uptime_ms: info["ms"].as_u64(),
     })
 }
-fn exchange(root: &Path, expected: Option<String>, board: Option<Board>, frame: Option<Vec<u8>>) -> (Reply, bool) {
-    let Ok(_guard) = crate::usb_install::lease(root) else { return (None, false) };
+fn exchange(root: &Path, expected: Option<String>, board: Option<Board>, frame: Option<Vec<u8>>) -> Probe {
+    let Ok(_guard) = crate::usb_install::lease(root) else { return Probe::default() };
     let timeout = Duration::from_millis(550);
     let id = expected.as_deref().or_else(|| board.as_ref().map(|b| b.id.as_str()));
-    let Some(port) = crate::usb_install::selected_port(id) else { return (None, false) };
+    let Some(port) = crate::usb_install::selected_port(id) else { return Probe::default() };
     let path = &port.path;
     if board.as_ref().is_some_and(|b| b.path != *path) {
-        return (None, false);
+        return Probe::default();
     }
     if let Err(err) = device::check_free(path) {
-        return (None, matches!(err, device::DeviceError::Busy { .. }));
+        return Probe { busy: matches!(err, device::DeviceError::Busy { .. }), ..Default::default() };
     }
+    let mut silent = false;
     let reply = request(path, id, board.as_ref(), frame.as_deref(), |cmd, key| {
         // Each query reopens the port. A hot-plug can reuse a path between
         // the info response and the write, including a Wi-Fi setup write.
@@ -56,9 +57,13 @@ fn exchange(root: &Path, expected: Option<String>, board: Option<Board>, frame: 
         if present.path != *path || present.serial_number != port.serial_number {
             return None;
         }
-        device::query_json(path, cmd, key, timeout).ok().flatten()
+        let answer = device::query_json(path, cmd, key, timeout);
+        // After a Mac restart macOS answers for the dead port with a device
+        // error. Busy, refused or unplugged are other cases.
+        silent = matches!(answer, Ok(None) | Err(device::DeviceError::Serial(_)));
+        answer.ok().flatten()
     });
-    (reply, false)
+    Probe { silent: silent && reply.is_none(), reply, busy: false }
 }
 fn request(
     path: &str,
@@ -127,13 +132,30 @@ pub(crate) struct Cable {
     root: PathBuf,
     board: Option<Board>,
     last: Option<Instant>,
-    probe: Option<JoinHandle<(Reply, bool)>>,
+    probe: Option<JoinHandle<Probe>>,
     busy: bool,
     attached: bool,
     next: Instant,
     events: Vec<DeviceEvent>,
     restarted: bool,
     epoch: Instant,
+    /// Since when every try on the free port went without an answer.
+    silent: Option<Instant>,
+    reattach_after: Option<Instant>,
+}
+/// How long a listed port may stay silent before the board is asked to attach
+/// again, and how long until it is asked once more.
+const SILENT: Duration = Duration::from_secs(45);
+const REATTACH_AGAIN: Duration = Duration::from_secs(1800);
+/// The request itself got lost. The board takes one a minute.
+const REATTACH_RETRY: Duration = Duration::from_secs(90);
+/// How one try on the port went.
+#[derive(Default)]
+struct Probe {
+    reply: Reply,
+    busy: bool,
+    /// The port was free, took the question and gave nothing back.
+    silent: bool,
 }
 impl Cable {
     pub fn new(root: &Path) -> Self {
@@ -148,7 +170,23 @@ impl Cable {
             events: vec![],
             restarted: false,
             epoch: Instant::now(),
+            silent: None,
+            reattach_after: None,
         }
+    }
+    /// After a Mac restart the port can be listed and dead both ways until the
+    /// board attaches again. True when it is time to ask for that over Wi-Fi:
+    /// only after real tries on a free port, the last of them just now, never
+    /// while an installer or another program has the port.
+    pub fn reattach_due(&self, now: Instant) -> bool {
+        self.attached
+            && self.probe.is_none()
+            && self.silent.is_some_and(|t| now.duration_since(t) >= SILENT)
+            && self.reattach_after.is_none_or(|t| now >= t)
+    }
+    pub fn reattach_asked(&mut self, now: Instant, acknowledged: bool) {
+        self.silent = None;
+        self.reattach_after = Some(now + if acknowledged { REATTACH_AGAIN } else { REATTACH_RETRY });
     }
     pub fn reset(&mut self) {
         if let Some(h) = self.probe.take() {
@@ -159,6 +197,7 @@ impl Cable {
         self.last = None;
         self.next = Instant::now();
         self.restarted = false;
+        self.silent = None;
         self.events.clear()
     }
     pub fn take_restart(&mut self) -> bool {
@@ -191,9 +230,11 @@ impl Cable {
     pub fn busy(&self) -> bool {
         self.busy
     }
-    fn completed(&mut self, (reply, busy): (Reply, bool)) -> bool {
-        let accepted = self.accept(reply);
-        self.busy = busy && !accepted;
+    fn completed(&mut self, p: Probe) -> bool {
+        let since = self.silent;
+        let accepted = self.accept(p.reply);
+        self.busy = p.busy && !accepted;
+        self.silent = (p.silent && !accepted).then(|| since.unwrap_or_else(Instant::now));
         accepted
     }
     fn accept(&mut self, r: Reply) -> bool {
@@ -253,6 +294,7 @@ impl Cable {
             if !self.attached {
                 self.next = Instant::now() + Duration::from_millis(800);
                 self.busy = false;
+                self.silent = None;
                 return std::mem::take(&mut self.events);
             }
             let (root, b) = (self.root.clone(), self.board.clone());
@@ -278,10 +320,40 @@ mod tests {
     #[test]
     fn a_busy_cable_is_neither_disconnected_nor_still_connecting() {
         let mut cable = Cable::new(&std::env::temp_dir());
-        assert!(!cable.completed((None, true)));
+        assert!(!cable.completed(Probe { busy: true, ..Default::default() }));
         assert!(cable.busy() && !cable.live());
-        cable.completed((None, false));
+        cable.completed(Probe::default());
         assert!(!cable.busy());
+    }
+    #[test]
+    fn only_real_silence_on_a_free_port_asks_for_a_new_attachment() {
+        let silent = || Probe { silent: true, ..Default::default() };
+        let mut cable = Cable::new(&std::env::temp_dir());
+        cable.attached = true;
+        let later = |s| Instant::now() + SILENT + Duration::from_secs(s);
+        // Kept from the port by an installer or its marker: no try, no silence.
+        cable.completed(Probe::default());
+        assert!(!cable.reattach_due(later(600)));
+        cable.completed(silent());
+        cable.completed(silent());
+        assert!(!cable.reattach_due(Instant::now()));
+        assert!(cable.reattach_due(later(0)));
+        cable.attached = false;
+        assert!(!cable.reattach_due(later(0)), "unplugged since");
+        cable.attached = true;
+        // Someone else's serial monitor starts the wait over.
+        cable.completed(Probe { busy: true, ..Default::default() });
+        assert!(!cable.reattach_due(later(0)));
+        // The request got lost: again after a short pause, else a long one.
+        let t = later(0);
+        for (acknowledged, wait) in [(false, REATTACH_RETRY), (true, REATTACH_AGAIN)] {
+            cable.completed(silent());
+            cable.reattach_asked(t, acknowledged);
+            assert!(!cable.reattach_due(t + wait));
+            cable.completed(silent());
+            assert!(!cable.reattach_due(t + wait - Duration::from_secs(1)));
+            assert!(cable.reattach_due(t + wait));
+        }
     }
     #[test]
     fn physical_reset_replies_only_to_poll_id_and_never_gets_a_settings_frame() {
@@ -369,20 +441,18 @@ mod tests {
     #[tokio::test]
     async fn pausing_for_reset_waits_for_the_reader_and_keeps_the_identity() {
         let mut c = Cable::new(Path::new("."));
-        c.probe = Some(tokio::task::spawn_blocking(|| {
-            (
-                Some((
-                    Board {
-                        path: "port".into(),
-                        id: "aa:bb:cc:dd:ee:ff".into(),
-                        version: "mini-2.9.2".into(),
-                        usb_wifi: false,
-                        uptime_ms: None,
-                    },
-                    None,
-                )),
-                false,
-            )
+        c.probe = Some(tokio::task::spawn_blocking(|| Probe {
+            reply: Some((
+                Board {
+                    path: "port".into(),
+                    id: "aa:bb:cc:dd:ee:ff".into(),
+                    version: "mini-2.9.2".into(),
+                    usb_wifi: false,
+                    uptime_ms: None,
+                },
+                None,
+            )),
+            ..Default::default()
         }));
         c.suspend().await;
         assert_eq!(c.id(), Some("aa:bb:cc:dd:ee:ff"));

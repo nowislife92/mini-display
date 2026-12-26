@@ -163,7 +163,7 @@ jobs:
             --add-dir ${{ env.THREAD_DIR }}
             --allowedTools "Agent,Task,Read,Edit,Write,Glob,Grep,Bash"
             --disallowedTools "WebFetch,WebSearch"
-            --append-system-prompt "Bash is unrestricted, so build and test what you change, following CLAUDE.md's Build and test but only for what the change touches (pio run -d firmware -e ENV for the affected boards, never every env): the desktop's apt packages are in .github/actions/linux-desktop-deps, run rustup toolchain install in desktop/, install PlatformIO with pip install platformio==6.1.19 (the version .github/actions/setup-pio pins), and the simulator needs libsdl2-dev. Stage only the files you changed, by name; never git add -A or commit -a. The Claude app has no workflows permission, so a push that changes .github/workflows is rejected."
+            --append-system-prompt "Bash is unrestricted, so build and test what you change, following CLAUDE.md's Build and test but only for what the change touches (pio run -d firmware -e ENV for the affected boards, never every env): the Mac app doesn't build here, so check only the mini-display-core and mini-display-flash crates after rustup toolchain install in desktop/, install PlatformIO with pip install platformio==6.2.0 (the version .github/actions/setup-pio pins), and the simulator needs libsdl2-dev. Stage only the files you changed, by name; never git add -A or commit -a. The Claude app has no workflows permission, so a push that changes .github/workflows is rejected."
 
       - name: Reply in the thread
         if: always() && steps.thread.outputs.reply_to != ''

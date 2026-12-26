@@ -34,7 +34,7 @@ Port progress:
 - [ ] desktop/crates/clawdmeter-app/assets/boards/<env>.svg (original art)
 - [ ] boards.rs entry + SVG registered in ui/mod.rs; cargo test -p clawdmeter-app boards passes
 - [ ] README "Experimental" row
-- [ ] DISPLAY_NAMES entry in tools/ci/make_manifest.py; python3 -m unittest discover -s tools/ci/tests passes
+- [ ] python3 -m unittest discover -s tools/ci/tests passes
 - [ ] UI checked at the panel's native size (verifying-firmware-ui skill)
 - [ ] PR body: buy link, photo or "no photo", exact hardware tested
 ```
@@ -76,8 +76,6 @@ Port progress:
   display name and buy link. A board moves to Stable once someone reports it
   working in the "Board support reports" discussion (env name, firmware
   version, a photo).
-- `tools/ci/make_manifest.py` `DISPLAY_NAMES`: without it the release ships the
-  board under its env name and prints a warning.
 - Buy links: Waveshare links carry `?aff_id=149786` (`&aff_id=149786` when the
   URL already has a query); other vendors use a plain product link to the
   maker's own store, or a marketplace listing (Amazon, AliExpress) when the

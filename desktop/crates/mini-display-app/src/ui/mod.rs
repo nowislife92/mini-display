@@ -15,8 +15,8 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, size, App, Application, AssetSource, Bounds, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowOptions,
+    div, prelude::*, px, size, App, AssetSource, Bounds, SharedString, TitlebarOptions, Window, WindowBounds,
+    WindowOptions,
 };
 use mini_display_core::{unix_now, Paths};
 
@@ -87,6 +87,7 @@ const ASSETS: &[(&str, &[u8])] = bundled![
         "check",
         "play",
         "volume-2",
+        "volume-x",
         "clawd",
         "menubar",
         "sun",
@@ -147,13 +148,13 @@ pub fn run(page: Option<Page>, paths: Paths) -> i32 {
 }
 
 fn keyboard_navigation(cx: &mut App) {
-    cx.observe_keystrokes(|event, w, _| {
+    cx.observe_keystrokes(|event, w, cx| {
         if event.keystroke.key == "tab" && event.action.is_none() {
             interaction::input(true, w);
             if event.keystroke.modifiers.shift {
-                w.focus_prev()
+                w.focus_prev(cx)
             } else {
-                w.focus_next()
+                w.focus_next(cx)
             }
         }
     })
@@ -176,10 +177,10 @@ pub fn open_with_size(
 ) {
     let width = width.unwrap_or(SIZE.0).max(MIN_SIZE.0);
     let height = height.unwrap_or(SIZE.1).max(MIN_SIZE.1);
-    Application::new().with_assets(Assets).run(move |cx: &mut App| {
+    gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
         // macOS keeps apps alive with no windows; this one is the window.
         keyboard_navigation(cx);
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
@@ -197,11 +198,18 @@ pub fn open_with_size(
             window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
             ..Default::default()
         };
-        if let Err(e) = cx.open_window(options, move |w, cx| cx.new(|cx| build(w, cx))) {
-            log::error!("couldn't open the window: {e}");
-            cx.quit();
-        }
-        cx.activate(true);
+        let window = cx.open_window(options, move |w, cx| cx.new(|cx| build(w, cx)));
+        cx.spawn(async move |cx| {
+            let opened = window.await;
+            cx.update(|cx| match opened {
+                Ok(_) => cx.activate(true),
+                Err(e) => {
+                    log::error!("couldn't open the window: {e}");
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
     });
 }
 

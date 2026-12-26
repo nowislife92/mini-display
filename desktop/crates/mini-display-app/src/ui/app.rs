@@ -65,7 +65,7 @@ impl AppView {
             let pages = ipc::take_window_commands(&p);
             let r = this.update_in(cx, |v, window, cx| {
                 if let Some(page) = pages.last() {
-                    window.blur();
+                    window.blur(cx);
                     v.go(*page, cx);
                     // The nonactivating status panel lives in a separate process.
                     // Ordering this window alone can leave its app in the background.
@@ -126,7 +126,7 @@ impl AppView {
             if self.settings.read(cx).sheet_open() || self.flasher.read(cx).flashing() {
                 return;
             }
-            window.blur();
+            window.blur(cx);
             self.go(parent, cx);
         }
     }
@@ -158,7 +158,7 @@ impl AppView {
             .when(enabled && page != self.page, |d| {
                 d.on_click(cx.listener(move |v, event: &gpui::ClickEvent, window, cx| {
                     if matches!(event, gpui::ClickEvent::Mouse(_)) {
-                        window.blur();
+                        window.blur(cx);
                     }
                     v.go(page, cx)
                 }))
@@ -430,6 +430,7 @@ mod tests {
             let focus = cx.debug_bounds("keyboard-target").unwrap();
             assert_eq!(focus.center(), cx.debug_bounds(page).unwrap().center(), "{page}");
         }
+        cx.simulate_keystrokes("enter");
         cx.simulate_event(gpui::KeyUpEvent { keystroke: gpui::Keystroke::parse("enter").unwrap() });
         view.read_with(cx, |v, _| assert_eq!(v.page(), Page::Accounts));
         assert!(super::super::interaction::keyboard_mode());

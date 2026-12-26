@@ -12,6 +12,7 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
@@ -438,9 +439,15 @@ impl HookPlan {
         if let Some(dir) = plan.path.parent() {
             fs::create_dir_all(dir)?;
         }
+        // The file may hold API keys: keep its mode, private when new.
+        let mode = fs::metadata(&plan.path).map_or(0o600, |m| m.permissions().mode() & 0o777);
         let bak = plan.path.with_extension("json.bak");
         if let (Some(b), false) = (&plan.before, bak.exists()) {
-            fs::write(&bak, b)?;
+            let tmp = write_new(&bak, b, mode)?;
+            // Never over a backup made in the meantime.
+            let made = fs::hard_link(&tmp, &bak);
+            let _ = fs::remove_file(&tmp);
+            made.or_else(|e| if e.kind() == io::ErrorKind::AlreadyExists { Ok(()) } else { Err(e) })?;
         }
         let after = &plan.after;
         // A settings.json symlinked from a dotfiles repo stays a symlink: the
@@ -449,10 +456,23 @@ impl HookPlan {
             Ok(m) if m.file_type().is_symlink() => fs::canonicalize(&self.path)?,
             _ => self.path.clone(),
         };
-        let tmp = target.with_extension("json.tmp");
-        fs::write(&tmp, after)?;
-        Ok(fs::rename(&tmp, &target)?)
+        let tmp = write_new(&target, after, mode)?;
+        Ok(fs::rename(&tmp, &target).inspect_err(|_| drop(fs::remove_file(&tmp)))?)
     }
+}
+
+/// Write a new file beside `path` under a name of its own and return it. A
+/// `settings.json.tmp` that someone else left there stays as it is.
+fn write_new(path: &Path, text: &str, mode: u32) -> io::Result<PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.mini-display-{}-{n}", std::process::id()));
+    let mut f = fs::File::options().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    io::Write::write_all(&mut f, text.as_bytes())
+        .and_then(|()| f.set_permissions(fs::Permissions::from_mode(mode)))
+        .inspect_err(|_| drop(fs::remove_file(&tmp)))?;
+    Ok(tmp)
 }
 
 fn read_opt(path: &Path) -> Result<Option<String>, HookError> {
@@ -732,10 +752,19 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("settings.json"), "{\"model\":\"opus\"}").unwrap();
+        let before_mode = 0o640;
+        fs::set_permissions(dir.join("settings.json"), fs::Permissions::from_mode(before_mode)).unwrap();
+        // Someone else's unfinished file.
+        fs::write(dir.join("settings.json.tmp"), "theirs").unwrap();
         let plan = plan_install(&dir, exe()).unwrap();
         assert!(plan.changes());
         plan.apply().unwrap();
+        assert_eq!(fs::read_to_string(dir.join("settings.json.tmp")).unwrap(), "theirs");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3, "nothing of ours is left over");
         assert_eq!(fs::read_to_string(dir.join("settings.json.bak")).unwrap(), "{\"model\":\"opus\"}");
+        for f in ["settings.json", "settings.json.bak"] {
+            assert_eq!(fs::metadata(dir.join(f)).unwrap().permissions().mode() & 0o777, before_mode, "{f}");
+        }
         assert_eq!(dir_status(&dir, exe()), HookStatus::Installed);
         assert!(!plan_install(&dir, exe()).unwrap().changes());
         plan_uninstall(&dir).unwrap().apply().unwrap();

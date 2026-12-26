@@ -29,7 +29,7 @@ OPTIONS:
     wifi-setup SSID POSIX_TZ    Send Wi-Fi setup via the tray app (password on stdin)
     wifi-forget       Remove Wi-Fi from the board and Mac
     wifi-update IMAGE.bin mini-X.Y.Z   Install a local build on the paired Wi-Fi board
-    preview-sound N   Preview sound 1–8 on the Mac and connected board
+    preview-sound N   Preview sound 1–9 on the Mac and connected board
     --once            Poll /usage for every account once, print the payload, exit (no BLE)
     --ports           List attached Espressif USB ports
     --info PORT       Ask the firmware on PORT for its env/version
@@ -104,10 +104,14 @@ fn main() {
                 1
             }
         },
-        "preview-sound" => match args.get(1).and_then(|s| s.parse::<u8>().ok()).filter(|n| (1..=8).contains(n)) {
+        "preview-sound" => match args
+            .get(1)
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|n| (1..=mini_display_core::config::SOUND_LAST).contains(n))
+        {
             Some(n) if mini_display_app::preview::play(&paths.state_dir, n, None).is_ok() => 0,
             _ => {
-                eprintln!("Choose a sound from 1 through 8 with the tray app running");
+                eprintln!("Choose a sound from 1 through 9 with the tray app running");
                 2
             }
         },

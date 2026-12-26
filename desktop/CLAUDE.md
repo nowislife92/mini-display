@@ -1,6 +1,6 @@
 # Desktop app
 
-Rust workspace, edition 2021. MSRV 1.88 for the library crates, 1.90 for
+Rust workspace, edition 2021. MSRV 1.88 for the library crates, 1.92 for
 `mini-display-app`. Run everything from `desktop/`.
 
 ## Commands
@@ -9,11 +9,10 @@ Rust workspace, edition 2021. MSRV 1.88 for the library crates, 1.90 for
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo clippy -p mini-display-app --target x86_64-pc-windows-gnu -- -D warnings   # Windows cfg check from Linux
 cargo run -p mini-display-app -- --once     # sanity: real usage (idle source) → payload, no BLE
 ```
 
-Linux build deps: `.github/actions/linux-desktop-deps/action.yml`.
+The app builds only on a Mac; the core and flash crates also test on Linux.
 
 **Tests must never run a real `systemctl`, `launchctl` or `reg`** against the
 developer's machine: use the injectable `autostart::disable_legacy_with`.
@@ -129,8 +128,8 @@ for a full desktop and firmware rebuild before the next board session.
   pushes one without the app, for hardware testing. After BEGIN the board answers
   CONFIRM and waits for a tap or press (`UpdateProgress::Confirming`,
   status `confirming`, the Flash step says "Allow the update on the board").
-- `mini-display-flash`: downloads the release `manifest.json`, matches boards by
-  chip + flash size, writes with espflash. `device::app_image` cuts the app
+- `mini-display-flash`: talks to the board over USB and writes the app's
+  bundled image with espflash. `device::app_image` cuts the app
   partition out of a merged image (what a Bluetooth update sends).
 - `mini-display-app` builds the `mini-display` binary. Each menu bar item owns
   an AppKit panel. `tray/header.rs` builds the data, `tray/mac_menu.rs`
@@ -146,6 +145,10 @@ for a full desktop and firmware rebuild before the next board session.
   has account rows. Choose Open Mini Display and verify Usage comes to the
   front and accepts keys. Repeat with Codex. A tray visibility check alone
   cannot verify that the window process became active.
+  A click while the panel is still opening never closes it (`toggle:`).
+  `tray/watchdog.rs` restarts the app after two minutes without a turn of
+  the main thread, since macOS can block a status item update for good; it
+  waits for a running board update.
   The tray polls once per second. Panel actions and the global shortcut wake
   it immediately. A Darwin notification wakes it after a window writes a
   command. The file queue still works if the notification is missed. The
@@ -354,6 +357,11 @@ this connection says `"v2":1` (`DeviceInfo::takes_v2`).
 
 ## Usage sources
 
+Cost history (`cost.rs`) covers hundreds of thousands of requests. Stream
+the receipts and session caches row by row; loading them whole once took
+over 400 MB. The scan runs at utility priority (`background.rs`), every 15
+minutes or when an account or its weekly reset changes.
+
 GitHub Copilot is optional and Mac-only. Add it in Accounts using the
 existing GitHub CLI sign-in. The daemon runs a filtered `gh api` request
 every five minutes and on manual refresh. Never log the response or CLI
@@ -530,8 +538,11 @@ runs or shows (bar the Accounts page's trial note).
 
 ## Window and UI
 
-- **One window, one process.** GPUI 0.2.2 ends its event loop when the last
-  window closes on Linux/Windows, so the tray process never runs GPUI: the
+- gpui 0.3 keeps its window backend in `gpui_platform`: start with
+  `gpui_platform::application()`, and `open_window` returns a task. A Mac
+  without Xcode's Metal toolchain builds with
+  `--features gpui_platform/runtime_shaders`.
+- **One window, one process.** The tray process never runs GPUI: the
   window is a `clawdmeter --window [PAGE]` child process.
 - `ui/app.rs` is the root: a sidebar (Overview, Device, Flash, Accounts,
   Hooks, Settings) or the setup wizard (`ui/setup.rs`) filling the window.

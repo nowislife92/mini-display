@@ -38,6 +38,8 @@ pub enum Action {
     Settings,
     /// The power icon: quit.
     Quit,
+    /// The speaker: mute, or sounds back on.
+    Mute(crate::mute::Choice),
     /// A Desk Status button: `here`, `phone` or `away`.
     Desk(&'static str),
 }
@@ -67,6 +69,7 @@ struct Contents {
     // hidden window registers appearance dependencies even when never shown.
     latest: RefCell<Option<Header>>,
     drawn_dark: Cell<Option<bool>>,
+    muted: Cell<bool>,
     artwork: RefCell<HashMap<Vec<u8>, Retained<NSImage>>>,
 }
 
@@ -106,6 +109,20 @@ define_class!(
         #[unsafe(method(settings:))]
         fn settings(&self, _sender: Option<&AnyObject>) {
             self.ask(Action::Settings, true);
+        }
+
+        #[unsafe(method(mute:))]
+        fn mute(&self, sender: &NSButton) {
+            use crate::mute::Choice;
+            let choice = if self.ivars().muted.get() {
+                Some(Choice::Off)
+            } else {
+                // SAFETY: the menu runs on the main thread and returns when it closes.
+                Choice::from_menu(unsafe { md_panel_mute_menu(sender) })
+            };
+            if let Some(choice) = choice {
+                self.ask(Action::Mute(choice), false);
+            }
         }
 
         #[unsafe(method(quit:))]
@@ -180,6 +197,8 @@ unsafe extern "C" {
     );
     fn md_panel_layout(panel: *const AnyObject, spinning: bool);
     fn md_panel_desk(panel: *const AnyObject, selection: *const HeaderView, frame: NSRect);
+    /// The picked row, or -1.
+    fn md_panel_mute_menu(button: *const NSButton) -> i32;
     fn md_panel_spin(origin: *const HeaderView);
     fn md_panel_close(origin: *const HeaderView);
     fn md_panel_detach(panel: *const AnyObject);
@@ -753,9 +772,9 @@ impl MenuHeader {
             text(view, rect(16., y, 306., 22.), "Waiting for usage", 13., false, t.dim, false);
             y += 32.;
         }
-        rect_in(foot, rect(14., 8., 204., 28.), 8., t.selected);
+        rect_in(foot, rect(14., 8., 172., 28.), 8., t.selected);
         let choices = [("Here", sel!(deskHere:)), ("Phone", sel!(deskPhone:)), ("Away", sel!(deskAway:))];
-        let width = 200. / choices.len() as f64;
+        let width = 168. / choices.len() as f64;
         let chosen =
             choices.iter().position(|(word, _)| h.desk.current.as_deref() == Some(word.to_ascii_lowercase().as_str()));
         let labels = |parent: &DrawPass, left: f64, top: f64, ink| {
@@ -770,7 +789,7 @@ impl MenuHeader {
         labels(foot, 16., 14., t.dim);
         // Move a single mask over the fill and its text so the two never separate.
         let selection = chosen.map(|_| {
-            let layer = foot.reuse(|| HeaderView::new(mtm, rect(16., 10., 200., 24.)));
+            let layer = foot.reuse(|| HeaderView::new(mtm, rect(16., 10., 168., 24.)));
             let pass = DrawPass::new(&layer);
             rect_in(&pass, layer.bounds(), 0., if h.desk.pending { t.dim } else { t.accent });
             labels(&pass, 0., 4., t.accent_ink);
@@ -791,7 +810,10 @@ impl MenuHeader {
                 .setEnabled(h.desk.current.is_some() && chosen != Some(i) && !h.desk.pending);
         }
         let refresh = h.refresh_tip();
+        let mute = h.mute_tip();
+        footer.ivars().muted.set(h.muted.is_some());
         for (i, (icon, desc, selector)) in [
+            (if h.muted.is_some() { "volume-x" } else { "volume-2" }, mute.as_str(), sel!(mute:)),
             ("refresh-cw", refresh.as_str(), sel!(refresh:)),
             ("settings", "Settings ⌘,", sel!(settings:)),
             ("power", "Quit ⌘Q", sel!(quit:)),
@@ -811,7 +833,7 @@ impl MenuHeader {
             }
             b.setImage(Asset::PanelIcon(icon).image().as_deref());
             b.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-            b.setFrame(rect(W - 106. + i as f64 * 32., 8., HIT, HIT));
+            b.setFrame(rect(W - 138. + i as f64 * 32., 8., HIT, HIT));
             foot.add(&b);
         }
         text(foot, rect(14., 51., 130., 20.), "Open Mini Display", 12.5, true, t.text, false);

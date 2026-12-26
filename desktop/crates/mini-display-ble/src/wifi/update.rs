@@ -129,13 +129,48 @@ impl Upload {
         Err(if end { Error::LostAfterEnd } else { Error::Wifi })
     }
 
+    /// Wait for a tap on the board, keeping the session alive: the board
+    /// drops an owner it hasn't heard from.
+    fn allowed(&self, sock: &mut Socket, tx: &SyncSender<State>, limit: Duration) -> Outcome<Reply> {
+        let started = Instant::now();
+        let mut beat: Option<Instant> = None;
+        // One beat at a time: a stall would otherwise deliver several at once
+        // and overflow the board's inbox, which closes the session.
+        let mut awaiting = false;
+        while started.elapsed() < limit {
+            if self.cancel.load(Ordering::Relaxed) || self.result.is_closed() {
+                let _ = send(sock, &ota::ABORT_FRAME);
+                return Err(Error::Cancelled);
+            }
+            if !awaiting && beat.is_none_or(|t| t.elapsed() >= HEARTBEAT) {
+                sock.send(BEAT).map_err(|_| Error::Wifi)?;
+                beat = Some(Instant::now());
+                awaiting = true;
+            }
+            let Some(bytes) = sock.receive().map_err(|_| Error::Wifi)? else { continue };
+            tx.try_send(State::Ack(Instant::now())).map_err(|_| Error::Cancelled)?;
+            awaiting &= heartbeat(&bytes).is_none();
+            let Ok(r) = serde_json::from_slice::<Receipt>(&bytes) else { continue };
+            return match Reply::parse(&r.ota).ok_or(Error::Wifi)? {
+                Reply::Error(code) => Err(Error::Board(code)),
+                other => Ok(other),
+            };
+        }
+        Err(Error::Board(12))
+    }
+
     pub(super) fn run(&self, sock: &mut Socket, tx: &SyncSender<State>) -> Outcome<()> {
         let total = self.image.len() as u32;
         let hash = ring::digest::digest(&ring::digest::SHA256, &self.image);
         let begin = ota::begin_frame(total, hash.as_ref().try_into().expect("SHA-256"), &self.env);
         let start = Instant::now();
         send(sock, &begin)?;
-        let Reply::Ready { mtu: 4096, window: window @ 4096..=65536 } = self.read(sock, false)? else {
+        let mut reply = self.read(sock, false)?;
+        if let Reply::Confirm { secs } = reply {
+            *self.progress.lock().map_err(|_| Error::Cancelled)? = UpdateProgress::Confirming { secs };
+            reply = self.allowed(sock, tx, Duration::from_secs(u64::from(secs) + 5))?;
+        }
+        let Reply::Ready { mtu: 4096, window: window @ 4096..=65536 } = reply else {
             return Err(Error::Wifi);
         };
         let mut sender = ota::Sender::new(total, CHUNK, window);
@@ -213,6 +248,8 @@ mod tests {
         DropHalf,
         RejectHash,
         Success,
+        Tapped,
+        NotTapped,
         LostAfterEnd,
         Cancel,
     }
@@ -257,6 +294,23 @@ mod tests {
                 assert_eq!(from_mac(&mut ws, &mut session), [TAG, 4]);
                 return;
             }
+            if matches!(case, Case::Tapped | Case::NotTapped) {
+                ws.send(session.seal(br#"{"ota":[134,30]}"#, *b"BRD1").unwrap()).unwrap();
+                for _ in 0..2 {
+                    assert_eq!(from_mac(&mut ws, &mut session), BEAT);
+                    // No second beat while one is unanswered.
+                    if case == Case::NotTapped {
+                        ws.get_mut().set_read_timeout(Some(HEARTBEAT + Duration::from_millis(300))).unwrap();
+                        assert!(ws.read().is_err());
+                        ws.get_mut().set_read_timeout(Some(TIMEOUT)).unwrap();
+                    }
+                    ws.send(session.seal(br#"{"beat":1}"#, *b"BRD1").unwrap()).unwrap();
+                }
+                if case == Case::NotTapped {
+                    ws.send(session.seal(br#"{"ota":[133,12]}"#, *b"BRD1").unwrap()).unwrap();
+                    return;
+                }
+            }
             ws.send(session.seal(br#"{"ota":[129,0,16,0,32,0,0]}"#, *b"BRD1").unwrap()).unwrap();
             let mut received = Vec::new();
             while received.len() < expected.len() {
@@ -283,7 +337,7 @@ mod tests {
         let sock = Socket::connect_at(&profile, addr, || {}).unwrap();
         assert_eq!(sock.flash.as_ref(), Some(&flash()));
         let (queue, rx) = mpsc::sync_channel(1);
-        let (tx, _events) = mpsc::sync_channel(4);
+        let (tx, _events) = mpsc::sync_channel(16);
         let (result, done) = tokio::sync::oneshot::channel();
         let progress = Arc::new(Mutex::new(UpdateProgress::Starting));
         let upload = Upload {
@@ -303,6 +357,8 @@ mod tests {
     fn encrypted_transfer_retries_from_zero_and_propagates_failures() {
         assert!(matches!(exchange(Case::DropHalf), Err(Error::Wifi)));
         exchange(Case::Success).unwrap();
+        exchange(Case::Tapped).unwrap();
+        assert!(matches!(exchange(Case::NotTapped), Err(Error::Board(12))));
         assert!(matches!(exchange(Case::RejectHash), Err(Error::Board(6))));
         assert!(matches!(exchange(Case::LostAfterEnd), Err(Error::LostAfterEnd)));
         assert!(matches!(exchange(Case::Cancel), Err(Error::Cancelled)));

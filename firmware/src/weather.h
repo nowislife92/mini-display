@@ -28,19 +28,16 @@ enum class WeatherNotice : uint8_t { None, Rain, Freeze };
 struct WeatherDelivery {
     WeatherNotice notice = WeatherNotice::None;
     uint32_t started = 0;
-    bool relayed = false;
+    bool relayed = false, shown = false;
     void begin(WeatherNotice n, uint32_t now) {
         notice = n;
         started = now;
-        relayed = false;
+        relayed = shown = false;
     }
-    bool relay() {
-        if (relayed) return false;
-        relayed = true;
-        return true;
-    }
-    void finish(bool shown, uint32_t now) {
-        if (shown || uint32_t(now - started) >= 30000) notice = WeatherNotice::None;
+    // Over once the panel and the Mac both have it, or after half a minute.
+    void finish(bool on_panel, uint32_t now) {
+        shown |= on_panel;
+        if ((shown && relayed) || uint32_t(now - started) >= 30000) notice = WeatherNotice::None;
     }
 };
 struct WeatherAlerts {

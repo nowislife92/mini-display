@@ -39,7 +39,7 @@ public:
     // Re-evaluate between chunks. Only the renderer owns unfinished samples.
     int next_clip(bool include_soft) const {
         if (pending && request.volume && !(finished & clip_bit(request.style))) return request.style;
-        for (int i = 0; i <= DING_CHORD; ++i) {
+        for (int i = 0; i <= DING_LAST; ++i) {
             if (i == DING_SOFT && !include_soft) continue;
             if (!(finished & clip_bit((DingStyle)i))) return i;
         }

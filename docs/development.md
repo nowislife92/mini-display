@@ -23,18 +23,17 @@ whenever it loads such an env, applies the edit without undoing it). Run
 `python3 tools/ci/restore_pio_build_scripts.py` before building the failing
 env; the next scan of a `lib_ignore` env edits it again.
 
-The desktop app uses Rust 1.90 or newer. Install the Linux packages listed
-in [the build dependency action](../.github/actions/linux-desktop-deps/action.yml), then:
+The desktop app builds on a Mac with Rust 1.92 or newer:
 
 ```bash
 cd desktop
-cargo run -p clawdmeter-app --release
+cargo run -p mini-display-app --release
 cargo test --workspace
 ```
 
-The workspace separates usage/configuration (`clawdmeter-core`), Bluetooth
-(`clawdmeter-ble`), firmware downloads and flashing (`clawdmeter-flash`), and
-the tray, GPUI window, and hook integration (`clawdmeter-app`).
+The workspace separates usage/configuration (`mini-display-core`), Bluetooth
+and Wi-Fi (`mini-display-ble`), USB installs (`mini-display-flash`), and the
+menu bar, window and hook integration (`mini-display-app`).
 
 ## Simulator and releases
 
@@ -44,14 +43,9 @@ Desktop reference images are in
 [desktop/docs/screenshots](../desktop/docs/screenshots/).
 
 The [release workflow](../.github/workflows/release.yml) accepts tags in the
-form `vMAJOR.MINOR.PATCH`, with an optional prerelease suffix. It builds
-merged board images for address `0x0`, desktop archives, checksums, a
-`manifest.json` for the app, and ESP Web Tools manifests. Tags with a
-hyphen publish prereleases, which the normal update check ignores.
+form `vMAJOR.MINOR.PATCH`. It builds the Mac app with its board software
+inside and publishes it as a disk image with checksums.
 
-See the [porting guide](porting/adding-a-board.md) for the full checklist.
-A new board needs a display-name entry in `tools/ci/make_manifest.py` as
-well as its firmware environment and desktop board assets. Firmware CI
-builds the boards, runs native tests, and captures the simulator. Desktop
-CI runs formatting, linting, and workspace tests on Linux, plus core tests
-on macOS and Windows.
+Firmware CI builds the board, runs the native tests and captures the
+simulator. Desktop CI runs formatting, linting and the workspace tests on a
+Mac.

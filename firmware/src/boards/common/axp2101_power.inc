@@ -41,8 +41,9 @@ void power_hal_init(void) {
     // bad state (frozen, or stuck near zero) that a power cycle doesn't
     // clear: the gauge lives in the always-on domain the battery keeps
     // alive. Reset it at boot so it recalibrates from the current voltage.
-    pmu.enableGauge();
-    pmu.resetGauge();
+    // XPowersLib 0.3 has no calls for either bit.
+    pmu.setRegisterBit(XPOWERS_AXP2101_CHARGE_GAUGE_WDT_CTRL, 3);
+    pmu.setRegisterBit(XPOWERS_AXP2101_RESET_FUEL_GAUGE, 3);
 
     pmu.disableIRQ(XPOWERS_AXP2101_ALL_IRQ);
     pmu.clearIrqStatus();

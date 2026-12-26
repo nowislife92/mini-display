@@ -25,7 +25,7 @@
 //! ([`crate::probe::poll_idle`]). A 429 parks the account for exactly the
 //! `retry-after` the server sends.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Utc};
@@ -153,28 +153,83 @@ fn file_token(config_dir: &Path) -> Option<Token> {
 
 /// Read one account's token (never refreshing it). macOS: the Keychain,
 /// where Claude Code keeps it, then a credentials file (an old one may be
-/// left behind); elsewhere the credentials file. `None` when there is none
-/// to read.
-pub fn read_token(config_dir: &Path, home: &Path, now: i64) -> Option<Token> {
-    let keychain = keychain_token(config_dir, home);
+/// left behind); elsewhere the credentials file. `Ok(None)` when there is
+/// none to read, an error while the Keychain waits for the person: a file
+/// may then hold an older sign-in.
+pub fn read_token(config_dir: &Path, home: &Path, now: i64) -> Result<Option<Token>, UsageError> {
+    let keychain = keychain_token(config_dir, home)?;
     if keychain.as_ref().is_some_and(|t| !t.expired(now)) {
-        return keychain;
+        return Ok(keychain);
     }
-    pick_token([keychain, file_token(config_dir)], now)
+    Ok(pick_token([keychain, file_token(config_dir)], now))
 }
 
-fn keychain_token(config_dir: &Path, home: &Path) -> Option<Token> {
+const KEYCHAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn keychain_token(config_dir: &Path, home: &Path) -> Result<Option<Token>, UsageError> {
     let user = std::env::var("USER").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "claude-code-user".into());
-    let out = std::process::Command::new("security")
-        .args(["find-generic-password", "-a", &user, "-w", "-s", &keychain_service(config_dir, home)])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+    let mut cmd = std::process::Command::new("/usr/bin/security");
+    cmd.args(["find-generic-password", "-a", &user, "-w", "-s", &keychain_service(config_dir, home)])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    // A locked keychain asks on screen. Allow time to answer, but nobody
+    // there must not stop every later poll.
+    let turn = std::env::temp_dir().join("mini-display-keychain.lock");
+    let out = KEYCHAIN.read(cmd, KEYCHAIN_TIMEOUT, turn)?;
+    Ok(out.and_then(|out| parse_credentials(&decode_keychain(&out))))
+}
+
+static KEYCHAIN: OneAtATime = OneAtATime(std::sync::Mutex::new(None));
+
+/// Keychain reads, one at a time, so at most one question is on screen. Holds
+/// the read macOS is still asking the person about.
+struct OneAtATime(std::sync::Mutex<Option<std::sync::mpsc::Receiver<Option<String>>>>);
+impl OneAtATime {
+    /// Run a read and return its output (`None`: no such item), or
+    /// `KeychainWaiting` after `timeout`. The program is never ended: ending
+    /// one while macOS asks about its item can crash the Keychain service for
+    /// every app. It is left to finish by itself, and no other read starts
+    /// until it has. `turn` is a file that `--once` and the menu bar app
+    /// lock in turn for the same reason.
+    fn read(
+        &self,
+        mut cmd: std::process::Command,
+        timeout: std::time::Duration,
+        turn: PathBuf,
+    ) -> Result<Option<String>, UsageError> {
+        use std::sync::{mpsc, PoisonError};
+        // Held until this read ends or times out: the others wait their turn.
+        let mut unanswered = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if unanswered.as_ref().is_some_and(|r| matches!(r.try_recv(), Err(mpsc::TryRecvError::Empty))) {
+            return Err(UsageError::KeychainWaiting);
+        }
+        *unanswered = None;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let locked = || -> std::io::Result<_> {
+                let f = std::fs::File::options().create(true).truncate(false).read(true).write(true).open(turn)?;
+                f.lock()?;
+                // The reader holds the file too, as its empty input, so the
+                // turn lasts as long as its question even if this app quits.
+                cmd.stdin(f.try_clone()?);
+                Ok(f)
+            };
+            let Ok(turn) = locked() else { return };
+            let out = cmd.output().ok().filter(|o| o.status.success());
+            // Explicitly: a program just being started may share the file.
+            let _ = turn.unlock();
+            let _ = tx.send(out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()));
+        });
+        match rx.recv_timeout(timeout) {
+            Ok(out) => Ok(out),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                *unanswered = Some(rx);
+                Err(UsageError::KeychainWaiting)
+            }
+            // No turn to be had, so nothing was asked.
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(UsageError::KeychainWaiting),
+        }
     }
-    parse_credentials(&decode_keychain(&String::from_utf8_lossy(&out.stdout)))
 }
 
 fn window(v: Option<&Value>, pct_key: &str) -> Option<Window> {
@@ -220,6 +275,15 @@ fn top_level_spend(v: &Value, now: DateTime<Utc>) -> Option<Spend> {
 /// reset) means the window isn't running.
 pub fn parse_usage_json(body: &str, now: DateTime<Utc>) -> Result<UsageReading, UsageError> {
     let v: Value = serde_json::from_str(body).map_err(|e| UsageError::BadOutput(format!("usage endpoint: {e}")))?;
+    // Only {0 %, no reset} means not started. A value this can't read is a
+    // miss, never 0 %.
+    if let Some(w) = v.get("five_hour").filter(|w| !w.is_null()) {
+        let read = window(Some(w), "utilization");
+        if !read.is_some_and(|r| r.resets_at.is_some() || (r.pct == 0 && w.get("resets_at").is_none_or(Value::is_null)))
+        {
+            return Err(UsageError::BadOutput("usage endpoint: unreadable five_hour".into()));
+        }
+    }
     let session = window(v.get("five_hour"), "utilization").filter(|w| w.resets_at.is_some_and(|t| t > now));
     let week = window(v.get("seven_day"), "utilization");
     let limits = || v.get("limits").and_then(Value::as_array).into_iter().flatten();
@@ -309,7 +373,10 @@ pub fn fetch_usage(token: &Token, now: DateTime<Utc>) -> Result<UsageReading, Us
 /// Read one account from the endpoint. `Ok(None)` when it has no readable
 /// token (the caller falls back to `claude -p /usage`).
 pub fn poll_endpoint(config_dir: &Path, home: &Path, now: DateTime<Utc>) -> Option<Result<UsageReading, UsageError>> {
-    let token = read_token(config_dir, home, now.timestamp())?;
+    let token = match read_token(config_dir, home, now.timestamp()) {
+        Ok(token) => token?,
+        Err(e) => return Some(Err(e)),
+    };
     if token.expired(now.timestamp()) {
         return Some(Err(UsageError::TokenExpired));
     }
@@ -325,6 +392,55 @@ mod tests {
 
     fn at(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    /// Uses a stand-in program, never the real Keychain.
+    #[cfg(unix)]
+    #[test]
+    fn an_unanswered_keychain_read_is_left_running_and_blocks_new_ones() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("mini-keychain-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (asked, answer, done) = (dir.join("asked"), dir.join("answer"), dir.join("done"));
+        let sh = |script: String| {
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args(["-c", &script]).stdin(std::process::Stdio::null());
+            cmd
+        };
+        let keychain = OneAtATime(std::sync::Mutex::new(None));
+        let turn = || dir.join("turn");
+        let long = Duration::from_secs(20);
+        assert_eq!(keychain.read(sh("echo a".into()), long, turn()), Ok(Some("a\n".into())));
+        assert_eq!(keychain.read(sh("echo a; exit 44".into()), long, turn()), Ok(None), "no such item");
+        // Nobody answers. Four accounts ask at once, and only one program starts.
+        let ask = format!(
+            "echo x >> '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; touch '{}'",
+            asked.display(),
+            answer.display(),
+            done.display()
+        );
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    let r = keychain.read(sh(ask.clone()), Duration::from_millis(400), turn());
+                    assert_eq!(r, Err(UsageError::KeychainWaiting));
+                });
+            }
+        });
+        assert_eq!(std::fs::read_to_string(&asked).unwrap(), "x\n");
+        // `--once` in a process of its own doesn't ask a second time either.
+        let other = OneAtATime(std::sync::Mutex::new(None));
+        let r = other.read(sh("echo d".into()), Duration::from_millis(200), turn());
+        assert_eq!(r, Err(UsageError::KeychainWaiting));
+        // The answer comes later: the first program ends by itself, then reads work again.
+        std::fs::write(&answer, "").unwrap();
+        let start = Instant::now();
+        while keychain.read(sh("echo c".into()), long, turn()).is_err() {
+            assert!(start.elapsed() < long);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(done.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

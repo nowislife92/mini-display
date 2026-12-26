@@ -124,7 +124,8 @@ void weather_setup() {
     due = millis();
 }
 void weather_configure(const WeatherOptions& next) {
-    if (!memcmp(&options, &next, sizeof(next)))
+    static bool unsaved = false;
+    if (!memcmp(&options, &next, sizeof(next)) && !unsaved)
         return;
     if (options.enabled != next.enabled || options.latitude != next.latitude ||
         options.longitude != next.longitude) {
@@ -137,12 +138,16 @@ void weather_configure(const WeatherOptions& next) {
         retry = 60000;
     }
     options = next;
+    // Settings come again every minute: keep trying until this is saved.
+    unsaved = true;
     Preferences p;
     if (p.begin("mini", false)) {
         if (options.enabled)
-            p.putBytes("wx", &options, sizeof(options));
-        else
-            p.remove("wx");
+            unsaved = p.putBytes("wx", &options, sizeof(options)) != sizeof(options);
+        else {
+            if (p.isKey("wx")) p.remove("wx");
+            unsaved = p.isKey("wx");
+        }
         p.end();
     }
 }

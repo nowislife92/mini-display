@@ -208,7 +208,6 @@ pub fn probe_info(port: &str, timeout: Duration) -> Result<Option<FirmwareInfo>,
         .map_err(|e| DeviceError::from_open(port, e))?;
     let _ = sp.clear(serialport::ClearBuffer::Input);
     sp.write_all(b"\ninfo\n").map_err(DeviceError::from_io)?;
-    let _ = sp.flush();
     let start = Instant::now();
     let mut acc = String::new();
     let mut buf = [0u8; 512];
@@ -225,6 +224,7 @@ pub fn probe_info(port: &str, timeout: Duration) -> Result<Option<FirmwareInfo>,
             Err(e) => return Err(DeviceError::from_io(e)),
         }
     }
+    abandon_output(&*sp);
     Ok(None)
 }
 
@@ -242,7 +242,24 @@ pub fn query_json(
         .open()
         .map_err(|e| DeviceError::from_open(port, e))?;
     let _ = sp.clear(serialport::ClearBuffer::Input);
-    serial_exchange(&mut sp, command, key, timeout)
+    let reply = serial_exchange(&mut sp, command, key, timeout);
+    abandon_output(&*sp);
+    reply
+}
+
+/// A port the board stopped reading keeps our bytes queued, and both a drain
+/// and the close would then wait for them without a time limit.
+fn abandon_output(sp: &dyn serialport::SerialPort) {
+    let _ = sp.clear(serialport::ClearBuffer::Output);
+}
+
+/// False when an open port doesn't take the bytes: no answer, not an error.
+fn send(sp: &mut impl Write, bytes: &[u8]) -> Result<bool, DeviceError> {
+    match sp.write_all(bytes) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(false),
+        Err(e) => Err(DeviceError::from_io(e)),
+    }
 }
 
 fn serial_exchange(
@@ -251,8 +268,9 @@ fn serial_exchange(
     key: &str,
     timeout: Duration,
 ) -> Result<Option<serde_json::Value>, DeviceError> {
-    sp.write_all(format!("\n{command}\n").as_bytes()).map_err(DeviceError::from_io)?;
-    let _ = sp.flush();
+    if !send(sp, format!("\n{command}\n").as_bytes())? {
+        return Ok(None);
+    }
     let start = Instant::now();
     let mut nudges = 0;
     let mut acc = Vec::new();
@@ -276,8 +294,9 @@ fn serial_exchange(
                 // until the next line of output. Wake it with a read-only
                 // query. Never replay a payload or a destructive command.
                 if nudges < 3 && (command == "info" || key == "ok") {
-                    sp.write_all(b"\ninfo\n").map_err(DeviceError::from_io)?;
-                    let _ = sp.flush();
+                    if !send(sp, b"\ninfo\n")? {
+                        return Ok(None);
+                    }
                     nudges += 1;
                 }
             }

@@ -12,7 +12,6 @@ and a flag mismatch would make PlatformIO clean the build directory.
 Produces, in --out-dir:
     <env>-<version>.bin    bootloader + partition table + boot_app0 + app
     <env>-<version>.json   sidecar {env, chip, flash_size, file, sha256, ...}
-                           consumed by make_manifest.py
 
 Where each input comes from:
   * images + offsets   `pio project metadata` (extra.flash_images), the same

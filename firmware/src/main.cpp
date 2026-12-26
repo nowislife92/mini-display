@@ -28,6 +28,13 @@ extern void power_charge_report();
 #ifdef ARDUINO_ARCH_ESP32
 #include <esp_system.h>
 #include <nvs_flash.h>
+#include <soc/soc_caps.h>
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wvolatile"
+#include <hal/usb_serial_jtag_ll.h>
+#pragma GCC diagnostic pop
+#endif
 #endif
 #include "idle.h"
 #include "idle_cfg.h"
@@ -318,6 +325,73 @@ static void send_info() {
                   (unsigned long)millis(), boot_reason(), power_hal_is_vbus_in() ? "true" : "false");
 }
 
+#if defined(ARDUINO_ARCH_ESP32) && SOC_USB_SERIAL_JTAG_SUPPORTED
+// Returns the last byte thrown away, a newline when there was none.
+static uint8_t usb_drain() {
+    uint8_t stale[64], last = '\n';
+    for (int i = 0; i < 8 && usb_serial_jtag_ll_rxfifo_data_available(); i++) {
+        const int n = usb_serial_jtag_ll_read_rxfifo(stale, sizeof(stale));
+        if (n > 0) last = stale[n - 1];
+    }
+    return last;
+}
+// The interrupt empties the receive FIFO within microseconds. A packet whose
+// interrupt was lost stays there, and the endpoint refuses all later ones
+// until the next bus reset.
+static void usb_keep_listening() {
+    static bool stuck = false;
+    static uint32_t since = 0;
+    const uint32_t now = millis();
+    if (!usb_serial_jtag_ll_rxfifo_data_available() || Serial.available() > 0) {
+        stuck = false;
+        return;
+    }
+    if (!stuck) {
+        stuck = true;
+        since = now;
+        return;
+    }
+    if (now - since < 500) return;
+    stuck = false;
+    // Part of a command is gone. What is left of it must not run as another.
+    cmd_overflow = usb_drain() != '\n';
+    cmd_pos = 0;
+    usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT | USB_SERIAL_JTAG_INTR_BUS_RESET);
+    Serial.println("USB: receive restarted");
+}
+// After a Mac restart the port can stay listed and carry nothing in either
+// direction, and neither a board reboot nor esptool gets through. Only a new
+// attachment helps, so let go of D+ like a pulled cable, for long enough that
+// a hub sees it. The app asks for this over Wi-Fi (`md.usb`), never the board
+// by itself: a quiet port is normal.
+static bool usb_detached = false;
+static uint32_t usb_detached_at = 0;
+void usb_reattach() {
+    static bool asked = false;
+    if (usb_detached || (asked && millis() - usb_detached_at < 60000)) return;
+    asked = usb_detached = true;
+    usb_detached_at = millis();
+    USB_SERIAL_JTAG.conf0.dp_pullup = 0;
+    USB_SERIAL_JTAG.conf0.pad_pull_override = 1;
+}
+static void usb_finish_reattach() {
+    if (!usb_detached || millis() - usb_detached_at < 500) return;
+    usb_detached = false;
+    usb_drain();
+    cmd_pos = 0;
+    cmd_overflow = false;
+    USB_SERIAL_JTAG.conf0.pad_pull_override = 0;
+    USB_SERIAL_JTAG.conf0.dp_pullup = 1;
+    usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT | USB_SERIAL_JTAG_INTR_BUS_RESET);
+    Serial.println("USB: attached again");
+}
+#else
+static void usb_drain() {}
+static void usb_keep_listening() {}
+void usb_reattach() {}
+static void usb_finish_reattach() {}
+#endif
+
 static void check_serial_cmd() {
     while (Serial.available()) {
         char c = Serial.read();
@@ -466,6 +540,11 @@ void setup() {
     Serial.setTxBufferSize(2048);
 #endif
     Serial.begin(115200);
+    // begin() clears every pending USB interrupt, and a packet the Mac sent
+    // while the board was starting would jam the endpoint (usb_keep_listening).
+#ifndef MINI_TEST_USB_JAM
+    usb_drain();
+#endif
     Serial.printf("[%lu ms] USB listening, Wi-Fi start\n",millis());
     transport_start();
     memory_begin();
@@ -737,6 +816,8 @@ void loop() {
         power_at = millis();
     }
     power_link = route;
+    usb_finish_reattach();
+    usb_keep_listening();
     check_serial_cmd();
 
     const bool usb = serial_frame[0]!=0;

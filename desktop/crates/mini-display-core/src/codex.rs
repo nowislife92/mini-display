@@ -229,7 +229,9 @@ fn endpoint_windows(rl: &Value, now: DateTime<Utc>) -> (Option<Window>, Option<W
         let Some(kind) = w.get("limit_window_seconds").and_then(Value::as_i64).and_then(classify) else { continue };
         let Some(used) = w.get("used_percent").and_then(Value::as_f64) else { continue };
         let resets_at = w.get("reset_at").and_then(Value::as_i64).and_then(epoch).or_else(|| {
-            w.get("reset_after_seconds").and_then(Value::as_i64).map(|s| now + chrono::Duration::seconds(s))
+            w.get("reset_after_seconds")
+                .and_then(Value::as_i64)
+                .and_then(|s| now.checked_add_signed(chrono::Duration::try_seconds(s)?))
         });
         let win = Window { pct: pct(used), resets_at };
         match kind {
@@ -527,7 +529,10 @@ pub fn poll_with(
     if auth.expired(now.timestamp()) {
         return miss(UsageError::TokenExpired);
     }
-    match get(USAGE_URL, &auth).and_then(|a| interpret(a, now)) {
+    let answer = get(USAGE_URL, &auth).and_then(|a| interpret(a, now));
+    // The credits below can take a while, and the Mac can sleep meanwhile.
+    let at = Some(crate::unix_now());
+    match answer {
         Ok(mut r) => {
             cache.endpoint_ok.insert(dir.to_path_buf(), now);
             if let Some(held) = r.resets.as_ref().map(|c| c.held) {
@@ -535,12 +540,12 @@ pub fn poll_with(
                     |url: &str| get(url, &auth).ok().filter(|(s, _, _)| (200..300).contains(s)).map(|(_, _, b)| b);
                 r.resets = Some(cache.refresh(dir, held, now.timestamp(), &mut fetch));
             }
-            Polled::from(Ok::<_, UsageError>(r))
+            Polled { at, ..Ok(r).into() }
         }
         Err(e) if e.is_transient() => match logs(dir, now, cache.endpoint_ok.get(dir).copied()) {
             Some(mut r) => {
                 r.resets = cache.last_known(dir, now.timestamp());
-                Polled { result: Ok(r), idle: false, probe: ProbeRun::NotRun, idle_miss: Some(e) }
+                Polled { result: Ok(r), idle: false, probe: ProbeRun::NotRun, idle_miss: Some(e), at }
             }
             None => miss(e),
         },

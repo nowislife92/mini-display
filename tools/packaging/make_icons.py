@@ -9,11 +9,9 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = Path(__file__).resolve().parent / "icons"
+ICNS = Path(__file__).resolve().parent / "icons/mini-display.icns"
 SOURCE = ROOT / "assets/logo"
 
-PNG_SIZES = [16, 24, 32, 48, 64, 128, 256, 512]
-ICO_SIZES = [16, 24, 32, 48, 64, 256]
 # (type, pixel size) — PNG-payload ICNS entries.
 ICNS_TYPES = [
     (b"icp4", 16), (b"icp5", 32), (b"icp6", 64), (b"ic07", 128),
@@ -60,18 +58,6 @@ def png(size, rgba):
     )
 
 
-def ico(images):
-    """PNG-payload ICO (Vista+)."""
-    head = struct.pack("<HHH", 0, 1, len(images))
-    offset = len(head) + 16 * len(images)
-    entries, blobs = b"", b""
-    for size, data in images:
-        dim = 0 if size >= 256 else size
-        entries += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset + len(blobs))
-        blobs += data
-    return head + entries + blobs
-
-
 def icns(entries):
     body = b"".join(kind + struct.pack(">I", 8 + len(data)) + data for kind, data in entries)
     return b"icns" + struct.pack(">I", 8 + len(body)) + body
@@ -94,58 +80,38 @@ def png_pixels(data):
 
 
 def embedded(path):
-    """(size, png bytes) inside our .ico / .icns."""
+    """(size, png bytes) inside our .icns."""
     data = path.read_bytes()
     out = []
-    if path.suffix == ".ico":
-        (count,) = struct.unpack("<H", data[4:6])
-        for k in range(count):
-            dim, _, _, _, _, _, n, off = struct.unpack("<BBBBHHII", data[6 + 16 * k : 22 + 16 * k])
-            out.append((dim or 256, data[off : off + n]))
-    else:
-        i = 8
-        while i < len(data):
-            (n,) = struct.unpack(">I", data[i + 4 : i + 8])
-            out.append((dict(ICNS_TYPES)[data[i : i + 4]], data[i + 8 : i + n]))
-            i += n
+    i = 8
+    while i < len(data):
+        (n,) = struct.unpack(">I", data[i + 4 : i + 8])
+        out.append((dict(ICNS_TYPES)[data[i : i + 4]], data[i + 8 : i + n]))
+        i += n
     return out
 
 
-def check(body):
-    files = [(OUT / f"clawdmeter-{s}.png", s, (OUT / f"clawdmeter-{s}.png").read_bytes()) for s in PNG_SIZES]
-    files += [(OUT / "clawdmeter.ico", s, d) for s, d in embedded(OUT / "clawdmeter.ico")]
-    files += [(OUT / "clawdmeter.icns", s, d) for s, d in embedded(OUT / "clawdmeter.icns")]
-    stale = sorted({str(path.relative_to(ROOT)) for path, size, data in files if png_pixels(data) != png_pixels(png(size, render(body, size)))})
-    if len(embedded(OUT / "clawdmeter.ico")) != len(ICO_SIZES) or len(embedded(OUT / "clawdmeter.icns")) != len(ICNS_TYPES):
-        stale.append("entry count")
-    if stale:
-        print("icons differ from the A2 geometry, rerun tools/packaging/make_icons.py: " + ", ".join(stale))
+def check():
+    images = embedded(ICNS)
+    if [size for size, _ in images] != [size for _, size in ICNS_TYPES] or any(
+        png_pixels(data) != png_pixels(png(size, render(False, size))) for size, data in images
+    ):
+        print(f"{ICNS.relative_to(ROOT)} differs from the A2 geometry, rerun tools/packaging/make_icons.py")
         return 1
-    print(f"icons match the A2 geometry ({len(files)} images)")
+    print(f"icons match the A2 geometry ({len(images)} images)")
     return 0
 
 
 def main():
-    body = False
     if sys.argv[1:] == ["--check"]:
-        return check(body)
-    pngs = {}
-
-    def get(size):
-        if size not in pngs:
-            pngs[size] = png(size, render(body, size))
-        return pngs[size]
-
+        return check()
     SOURCE.mkdir(parents=True, exist_ok=True)
-    (SOURCE / "mini-display.png").write_bytes(get(1024))
+    (SOURCE / "mini-display.png").write_bytes(png(1024, render(False, 1024)))
     for size, suffix in [(18, ""), (36, "@2x")]:
         (SOURCE / f"tray{suffix}.png").write_bytes(png(size, render(True, size)))
-    OUT.mkdir(parents=True, exist_ok=True)
-    for size in PNG_SIZES:
-        (OUT / f"clawdmeter-{size}.png").write_bytes(get(size))
-    (OUT / "clawdmeter.ico").write_bytes(ico([(s, get(s)) for s in ICO_SIZES]))
-    (OUT / "clawdmeter.icns").write_bytes(icns([(t, get(s)) for t, s in ICNS_TYPES]))
-    print(f"wrote {len(PNG_SIZES)} PNGs, clawdmeter.ico, clawdmeter.icns to {OUT.relative_to(ROOT)}")
+    ICNS.parent.mkdir(parents=True, exist_ok=True)
+    ICNS.write_bytes(icns([(t, png(s, render(False, s))) for t, s in ICNS_TYPES]))
+    print(f"wrote {ICNS.relative_to(ROOT)}")
     return 0
 
 

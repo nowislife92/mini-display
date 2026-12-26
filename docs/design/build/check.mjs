@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openSession } from './session.mjs';
+import { openSession, openpencil } from './session.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIG = process.env.MD_FIG || path.resolve(HERE, '..', 'Mini_Display.fig');
 // Exceptions are named lines in README.md under "## Exceptions":  - **name**: reason
@@ -79,7 +79,7 @@ const need = (name, why) => { if (!EXC.has(name)) { bad++; console.log(`   1 exc
 if (imgs.length) { need('clawd-image', 'image fills'); if (imgs.some((n) => n !== 'Clawd')) { bad++; console.log('   1 image fill outside the Clawd layer: ' + imgs.join(', ')); } }
 need('logo-colours', 'logo parts bind Primitives directly'); need('logo-geometry', 'scaled logo artwork is not measured'); need('meter-widths', 'bar and meter fills are sized per use');
 // openpencil lint: errors and warnings must be zero, except rules named as exceptions
-const lint = JSON.parse(execFileSync('openpencil', ['lint', FIG, '--json'], { maxBuffer: 1 << 28 }).toString());
+const lint = JSON.parse(execFileSync(...openpencil('lint', FIG, '--json'), { maxBuffer: 1 << 28 }).toString());
 const LINT_EXC = { 'touch-target-size': 'touch-targets' };
 const real = lint.messages.filter((m) => (m.severity === 'error' || m.severity === 'warning') && !(LINT_EXC[m.ruleId] && EXC.has(LINT_EXC[m.ruleId])));
 bad += real.length;

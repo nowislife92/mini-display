@@ -165,7 +165,7 @@ struct Reboot {
 /// Span verification as well as transfer. A transient reconnect to the
 /// original slot before the board resets is never successful.
 pub(crate) struct Trial {
-    _usb: fs::File,
+    _usb: ipc::ProcessLock,
     marker: PathBuf,
     refreshed: Instant,
     // A relaunched tray did not observe the entire trial. Give discovery
@@ -240,6 +240,11 @@ impl Trial {
     }
     pub fn finish(self) {
         let _ = fs::remove_file(self.marker);
+    }
+
+    /// The new software runs on trial and hasn't had its usage frame yet.
+    pub fn awaits_receipt(&self, state: Option<&Flash>) -> bool {
+        !self.ack && state.is_some_and(|f| f.pending && f.running != self.previous)
     }
 
     pub fn check(
@@ -324,7 +329,7 @@ mod tests {
         assert!(matches!(guard.check(Some(&old), Some("mini-2.9.9"), &job, 702),
             Some(FirmwareUpdate::Failed { error, .. }) if error.contains("previous software")));
         drop(guard);
-        let kept = Flash { running: 3407872, ..old };
+        let kept = Flash { running: 3407872, ..old.clone() };
         let (mut guard, job, _) = Trial::resume(&paths, Some(board), 700).unwrap();
         assert!(matches!(guard.check(Some(&kept), Some("mini-2.9.8"), &job, 702),
             Some(FirmwareUpdate::Failed { error, .. }) if error.contains("previous software")));
@@ -336,6 +341,10 @@ mod tests {
         drop(guard);
         let (mut guard, job, _) = Trial::resume(&paths, Some(board), 105).unwrap();
         let pending = Flash { pending: true, ..kept.clone() };
+        assert!(guard.awaits_receipt(Some(&pending)));
+        for other in [None, Some(&old), Some(&kept)] {
+            assert!(!guard.awaits_receipt(other), "still sending, back on the old software, or kept");
+        }
         assert!(guard.check(Some(&pending), Some("mini-2.9.9"), &job, 106).is_none());
         assert!(matches!(guard.check(Some(&kept), Some("mini-2.9.9"), &job, 108), Some(FirmwareUpdate::Done { .. })));
         guard.finish();

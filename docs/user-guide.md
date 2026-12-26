@@ -1,51 +1,17 @@
 # User guide
 
-You need a supported board, a USB data cable, Bluetooth, and Claude Code
-installed and signed in to an account that reports usage limits.
-See the [supported boards](../README.md#supported-boards).
+You need the [supported board](../README.md#hardware), a USB data cable, a
+Mac, and Claude Code or Codex signed in to an account that reports usage
+limits.
 
 ## Installation
 
-Download the installer for your OS from the [latest release](https://github.com/HermannBjorgvin/Clawdmeter/releases/latest).
-The macOS and Windows packages are not signed with a publisher certificate.
-
-| OS | File | Install |
-| --- | --- | --- |
-| macOS | `clawdmeter-<version>-macos-universal.dmg` | Open it and drag **Mini Display** to **Applications**. The first launch is blocked: open **System Settings → Privacy & Security**, click **Open Anyway**, then allow Bluetooth access. |
-| Windows | `clawdmeter-<version>-windows-x86_64.msi` | Run it. If SmartScreen stops it, click **More info → Run anyway**. Installs for your user only (no admin) with a Start Menu entry; newer versions upgrade in place. |
-| Debian, Ubuntu | `clawdmeter_<version>_amd64.deb` | `sudo apt install ./clawdmeter_<version>_amd64.deb` |
-| Other Linux | `clawdmeter-<version>-x86_64.AppImage` | `chmod +x clawdmeter-*.AppImage` and run it. Keep it in one place: Start at login opens the file. The Claude Code hooks run a copy of its binary in `~/.config/mini-display/appimage/`, renewed when the AppImage changes. |
-| NixOS, Nix | — | `nix run github:HermannBjorgvin/Clawdmeter`, or see [Nix](#nix). |
-
-Portable archives (`.tar.gz` for Linux and macOS, `.zip` for Windows) are on
-the same release if you'd rather not install anything.
-
-On Linux, Bluetooth needs BlueZ and a D-Bus session, and GPUI needs working
-Vulkan drivers. The tray needs a StatusNotifierItem host; GNOME needs the
-AppIndicator extension.
-
-### Nix
-
-The flake builds the app for `x86_64-linux` and `aarch64-linux`. To keep it
-installed on NixOS or with home-manager, add the flake as an input and the
-package to your packages:
-
-```nix
-# flake.nix
-inputs.clawdmeter.url = "github:HermannBjorgvin/Clawdmeter";
-
-# NixOS module
-environment.systemPackages = [ inputs.clawdmeter.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-# or home-manager
-home.packages = [ inputs.clawdmeter.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-```
-
-Vulkan comes from the system (`hardware.graphics.enable = true`) and
-Bluetooth from `hardware.bluetooth.enable = true`. The app writes its own
-`/nix/store` path into the Claude Code hooks and the autostart entry, so
-reinstall the hooks from the **Hooks** page and toggle **Start at login** after
-an upgrade. `nix develop` gives a shell with Rust, PlatformIO and the Linux
-libraries.
+There is no ready-made download yet: [build it](../README.md#build-it) from
+source. When there is a [release](https://github.com/nowislife92/mini-display/releases),
+download `mini-display-<version>-macos-arm64.dmg` (Apple silicon), open it and
+drag **Mini Display** to **Applications**. It is not signed with a publisher
+certificate, so the first launch is blocked: open **System Settings → Privacy
+& Security**, click **Open Anyway**, then allow Bluetooth access.
 
 Launch Mini Display to open setup. It stays in the tray or macOS menu bar.
 Its menu shows what the device shows: the link, the account, and each usage
@@ -79,22 +45,13 @@ You can skip setup and return through **Run setup again** in Settings.
 ## Install firmware
 
 Connect the board over USB and follow setup, or open **Flash**. The app
-identifies the chip, asks you to choose a board when needed, downloads the
-matching firmware, and verifies its checksum before writing. Check the
-board selection before starting. Keep the cable connected during the write.
+identifies the board and writes the board software it carries, after checking
+its checksum. Keep the cable connected during the write.
 
 A firmware update preserves Bluetooth pairing. If the board already runs
-the latest release, you can continue without writing it again. On Linux,
-the flasher reports serial-port permission problems and how to resolve them.
+the latest version, you can continue without writing it again.
 
 ![Choose a board](../desktop/docs/screenshots/flash-identify.png)
-
-For a browser-based flash, download the board's merged `<env>-<version>.bin`
-from the release. In Chrome or Edge, open [Espressif's web flasher](https://espressif.github.io/esptool-js/),
-connect the board, select the image at address `0x0`, and choose **Program**.
-The web flasher does not check that the image matches the chip on your board.
-Pick the image for your exact board. For example, the S3 and C6 ePaper-1.54
-boards look alike but need different images.
 
 ### Update over Bluetooth
 
@@ -515,7 +472,7 @@ and Away. Wait three seconds to save. A single knock leaves the status alone.
 ### Sounds
 
 Choose sound numbers in the config file. Run the app executable with
-the arguments preview-sound and a number from 1 through 8 to hear a
+the arguments preview-sound and a number from 1 through 9 to hear a
 sample on the Mac and the connected board. Night and quiet hours silence
 previews too.
 
@@ -565,7 +522,7 @@ seconds and preserves comments and unknown keys when saving.
 | app_appearance | system | Follow the Mac, or choose light or dark. |
 | percent_used | off | Display used capacity instead of remaining capacity. |
 | offline_clock | on | Show the offline clock after two minutes. |
-| sound_chat, sound_back, sound_warning | 1, 2, 3 | Use 0 for silence or 1–8 for Strike, Rise, Fall, Pluck, Glass, Double tap, Knock and Chord. |
+| sound_chat, sound_back, sound_warning | 1, 2, 3 | Use 0 for silence or 1–9 for Strike, Rise, Fall, Pluck, Glass, Double tap, Knock, Chord and Bell. Bell needs board software 2.9.9; an older board plays Glass. |
 | `codex_dirs` | `~/.codex` when signed in | Comma-separated Codex folders (a trial). Absent: the Codex CLI's folder (`$CODEX_HOME`, else `~/.codex`) when it has an `auth.json`; empty: none. |
 | `device_account` | `auto` | The account the device shows: one of the `config_dirs` or `codex_dirs` folders, or `auto` (the same as no key) for the account whose usage increased most recently. A folder that isn't listed is ignored, and while the chosen account can't be read (not checked yet, its last three checks failed, or a Codex account's sign-in has ended) the device shows the automatic choice. Set with the drop-down at the top of the Overview or the tray's **Show on device** menu; removing the account from the Accounts page clears it. |
 | `poll_interval` | automatic | Override working and no-hooks polling intervals, in seconds. The scheduler enforces at least 120 seconds per account. Quiet and other-account schedules still apply. |

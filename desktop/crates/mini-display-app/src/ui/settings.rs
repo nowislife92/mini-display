@@ -242,20 +242,20 @@ impl SettingsView {
         // sheet has no enabled actions (for instance during a reset).
         for _ in 0..256 {
             if event.keystroke.modifiers.shift {
-                w.focus_prev()
+                w.focus_prev(cx)
             } else {
-                w.focus_next()
+                w.focus_next(cx)
             }
             if self.reset_focus.contains_focused(w, cx) {
                 break;
             }
             if w.focused(cx) == start {
-                w.focus(&self.reset_focus);
+                w.focus(&self.reset_focus, cx);
                 break;
             }
         }
         if !self.reset_focus.contains_focused(w, cx) {
-            w.focus(&self.reset_focus)
+            w.focus(&self.reset_focus, cx)
         }
         cx.stop_propagation();
         true
@@ -649,7 +649,7 @@ impl SettingsView {
                                 _ => f.select_all(),
                             }
                         }
-                        window.focus(&focus_click);
+                        window.focus(&focus_click, cx);
                         cx.notify();
                     }))
                     .on_key_down(cx.listener(move |v, ev: &KeyDownEvent, window, cx| {
@@ -671,7 +671,7 @@ impl SettingsView {
             if i != to && to < len {
                 self.save(move |s, _| s.move_menu_account(i, to));
                 if let Some(focus) = self.name_focus.get(to) {
-                    window.focus(focus);
+                    window.focus(focus, cx);
                 }
             }
             cx.stop_propagation();
@@ -679,11 +679,11 @@ impl SettingsView {
             return;
         }
         let Some((_, _, f)) = self.name_edit.as_mut() else { return };
-        if k.modifiers.secondary() && k.key == "v" {
+        if k.modifiers.secondary(cx) && k.key == "v" {
             if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                 f.insert(&text);
             }
-        } else if k.modifiers.secondary() && k.key == "a" {
+        } else if k.modifiers.secondary(cx) && k.key == "a" {
             f.select_all();
         } else {
             match k.key.as_str() {
@@ -699,11 +699,11 @@ impl SettingsView {
                         cx.notify();
                         return;
                     }
-                    window.blur();
+                    window.blur(cx);
                 }
                 "escape" => {
                     self.name_edit = None;
-                    window.blur();
+                    window.blur(cx);
                 }
                 _ if k.modifiers.control || k.modifiers.platform => {}
                 key => {
@@ -830,7 +830,7 @@ impl SettingsView {
             .when(focused, |d| d.child(div().w(px(1.)).h(px(15.)).bg(t.text)))
             .on_click(cx.listener(move |v, _, window, cx| {
                 v.time_draft.clear();
-                window.focus(&v.time_focus[field.index()]);
+                window.focus(&v.time_focus[field.index()], cx);
                 cx.notify();
             }))
             .on_key_down(cx.listener(move |v, ev: &KeyDownEvent, window, cx| v.time_key(field, ev, window, cx)));
@@ -873,11 +873,11 @@ impl SettingsView {
                     cx.notify();
                     return;
                 }
-                window.blur();
+                window.blur(cx);
             }
             "escape" => {
                 self.time_draft.clear();
-                window.blur();
+                window.blur(cx);
             }
             "up" => self.step_time(field, true, cx),
             "down" => self.step_time(field, false, cx),
@@ -1148,7 +1148,7 @@ impl SettingsView {
                     if log.exists() {
                         row.on_click(cx.listener(move |v, _, w, cx| {
                             v.review = Some(review::Sheet::activity(log.clone()));
-                            w.focus(&v.reset_focus);
+                            w.focus(&v.reset_focus, cx);
                             cx.notify();
                         }))
                         .respond(t, Kind::Row)

@@ -876,10 +876,7 @@ impl AppCommand {
 
 /// Append a command for the tray process.
 pub fn send_command(paths: &Paths, cmd: &AppCommand) -> io::Result<()> {
-    fs::create_dir_all(&paths.state_dir)?;
-    let mut f = fs::OpenOptions::new().create(true).append(true).open(commands_file(paths))?;
-    writeln!(f, "{}", cmd.encode())?;
-    drop(f);
+    append_line(paths, &commands_file(paths), &cmd.encode())?;
     unsafe extern "C" {
         fn md_command_written();
     }
@@ -888,20 +885,43 @@ pub fn send_command(paths: &Paths, cmd: &AppCommand) -> io::Result<()> {
     Ok(())
 }
 
-/// Take every pending command. The file is renamed first, so a window that
-/// opens it after the rename starts a fresh one; a window that opened it
-/// just before can still lose its line to the removal. For
-/// `settings-changed` that only means waiting for the daemon's periodic
-/// re-read.
-pub fn take_commands(paths: &Paths) -> Vec<AppCommand> {
-    let path = commands_file(paths);
-    let taking = path.with_extension("taking");
-    if fs::rename(&path, &taking).is_err() {
-        return Vec::new();
+/// Writers and the reader of the command files take turns. Without it a line
+/// written between the reader's read and its removal is lost, and with it a
+/// one-time order such as cancelling an update.
+fn command_turn(paths: &Paths) -> io::Result<ProcessLock> {
+    fs::create_dir_all(&paths.state_dir)?;
+    let f =
+        fs::OpenOptions::new().create(true).truncate(false).write(true).open(paths.state_dir.join("commands.lock"))?;
+    f.lock()?;
+    Ok(ProcessLock(f))
+}
+
+fn append_line(paths: &Paths, file: &std::path::Path, line: &str) -> io::Result<()> {
+    let _turn = command_turn(paths)?;
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(file)?;
+    writeln!(f, "{line}")
+}
+
+fn take_lines(paths: &Paths, file: &std::path::Path) -> String {
+    // Checked on every tick, and nearly always empty.
+    if !fs::metadata(file).is_ok_and(|m| m.len() > 0) {
+        return String::new();
     }
-    let text = fs::read_to_string(&taking).unwrap_or_default();
-    let _ = fs::remove_file(&taking);
-    text.lines().filter_map(AppCommand::decode).collect()
+    let take = || -> io::Result<String> {
+        let _turn = command_turn(paths)?;
+        let mut f = fs::OpenOptions::new().read(true).write(true).open(file)?;
+        let mut text = String::new();
+        io::Read::read_to_string(&mut f, &mut text)?;
+        // Emptied before anything is carried out: never twice.
+        f.set_len(0)?;
+        Ok(text)
+    };
+    take().unwrap_or_default()
+}
+
+/// Take every pending command.
+pub fn take_commands(paths: &Paths) -> Vec<AppCommand> {
+    take_lines(paths, &commands_file(paths)).lines().filter_map(AppCommand::decode).collect()
 }
 
 /// `<state>/app.lock`: held for the life of the process that runs the daemon.
@@ -912,7 +932,7 @@ pub fn lock_file(paths: &Paths) -> PathBuf {
 /// A helper process launched on another thread can briefly inherit this file
 /// before exec. Release explicitly so closing a window or tray takes effect
 /// immediately even if that helper still has a duplicate descriptor.
-pub struct ProcessLock(fs::File);
+pub struct ProcessLock(pub(crate) fs::File);
 
 impl Drop for ProcessLock {
     fn drop(&mut self) {
@@ -947,20 +967,12 @@ pub fn window_lock_file(paths: &Paths) -> PathBuf {
 
 /// Ask the running window process to come to the front on `page`.
 pub fn send_window_command(paths: &Paths, page: crate::Page) -> io::Result<()> {
-    fs::create_dir_all(&paths.state_dir)?;
-    let mut f = fs::OpenOptions::new().create(true).append(true).open(window_commands_file(paths))?;
-    writeln!(f, "show {}", page.command())
+    append_line(paths, &window_commands_file(paths), &format!("show {}", page.command()))
 }
 
-/// Take every pending `show <page>` (rename first, as [`take_commands`]).
+/// Take every pending `show <page>`.
 pub fn take_window_commands(paths: &Paths) -> Vec<crate::Page> {
-    let path = window_commands_file(paths);
-    let taking = path.with_extension("taking");
-    if fs::rename(&path, &taking).is_err() {
-        return Vec::new();
-    }
-    let text = fs::read_to_string(&taking).unwrap_or_default();
-    let _ = fs::remove_file(&taking);
+    let text = take_lines(paths, &window_commands_file(paths));
     text.lines().filter_map(|l| l.strip_prefix("show ")).filter_map(|p| crate::Page::parse(p.trim())).collect()
 }
 
@@ -1327,6 +1339,19 @@ mod tests {
         assert_eq!(AppCommand::decode("hide-chat ../../x"), None);
         assert_eq!(take_commands(&paths), cmds.to_vec());
         assert!(take_commands(&paths).is_empty());
+        // Nothing is lost while one side writes and the other takes.
+        let mut taken = 0;
+        std::thread::scope(|s| {
+            let writers: Vec<_> = (0..4)
+                .map(|_| {
+                    s.spawn(|| (0..100).for_each(|_| send_command(&paths, &AppCommand::CancelFirmwareUpdate).unwrap()))
+                })
+                .collect();
+            while !writers.iter().all(|w| w.is_finished()) {
+                taken += take_commands(&paths).len();
+            }
+        });
+        assert_eq!(taken + take_commands(&paths).len(), 400);
         let _ = fs::remove_dir_all(dir);
     }
 

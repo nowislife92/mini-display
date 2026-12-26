@@ -37,16 +37,24 @@ enum DingStyle {
     DING_GLASS,
     DING_DOUBLE,
     DING_KNOCK,
-    DING_CHORD
+    DING_CHORD,
+    DING_BELL,
+    DING_LAST = DING_BELL
 };
 
 float   ding_value_style(uint32_t n, uint32_t rate, DingStyle style);
 int16_t ding_sample_style(uint32_t n, uint32_t rate, float gain, DingStyle style);
 
-// Wire 0 is silent, 1 selects the original strike, and 2..8 are pitched envelopes.
+// Wire 0 is silent, 1 selects the original strike, and 2..9 are pitched envelopes.
+inline bool ding_pick_valid(unsigned pick) { return pick <= DING_LAST; }
 inline DingStyle ding_style(uint8_t pick) {
-    return pick >= 2 && pick <= 8 ? (DingStyle)pick : DING_STRIKE;
+    return pick >= 2 && ding_pick_valid(pick) ? (DingStyle)pick : DING_STRIKE;
 }
+
+// Share of the common level a board renders. The codec adds about 10 dB at
+// full volume. The other sounds were tuned by ear with their peaks clipped;
+// on Bell's pure high note that is heard as distortion.
+inline float ding_headroom(DingStyle style) { return style == DING_BELL ? 0.263f : 1.0f; }
 
 // Chat, back, warning, limit, question and weather. Saved selections win.
 static constexpr uint8_t DING_DEFAULTS[] = {1, 2, 3, 7, 6, 0};

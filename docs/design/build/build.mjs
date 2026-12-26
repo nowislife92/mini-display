@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openSession } from './session.mjs';
+import { openSession, openpencil } from './session.mjs';
 import { BOARD, APP, CANVAS, LOGO, SPACE, RADIUS, TYPE, ROLES, roleKey, buildPrimitives } from './tokens.mjs';
 import { PRE, F, Sec, T } from './jsx.mjs';
 import { BOARD_PARTS } from './parts-board.mjs';
@@ -21,7 +21,7 @@ const log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1) + 's', .
 
 fs.mkdirSync(TMP, { recursive: true });
 fs.writeFileSync(`${TMP}/blank.html`, '<html><body><div style="width:10px;height:10px"></div></body></html>');
-execFileSync('openpencil', ['import', `${TMP}/blank.html`, '-o', `${TMP}/blank.fig`], { stdio: 'ignore' });
+execFileSync(...openpencil('import', `${TMP}/blank.html`, '-o', `${TMP}/blank.fig`), { stdio: 'ignore' });
 const s = await openSession(`${TMP}/blank.fig`);
 
 // ---------- pages ----------

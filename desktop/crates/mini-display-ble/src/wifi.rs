@@ -43,6 +43,8 @@ const ACK_LIMIT: Duration = Duration::from_secs(20);
 const HEARTBEAT: Duration = Duration::from_secs(1);
 const BEAT: &[u8] = br#"{"beat":1}"#;
 const PROFILE: &str = "wifi.json";
+/// A setup the board may have saved although its reply never came.
+const UNCONFIRMED: &str = "wifi-unconfirmed.json";
 const REQUEST: &str = "wifi-request";
 const RESPONSE: &str = "wifi-result";
 
@@ -93,6 +95,14 @@ fn private_file(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(tmp);
     }
     r
+}
+fn setup_key(w: &serde_json::Value) -> Option<[u8; 32]> {
+    let hex = w["key"].as_str().filter(|s| s.len() == 64 && s.is_ascii())?;
+    let mut key = [0; 32];
+    for (i, v) in key.iter_mut().enumerate() {
+        *v = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(key)
 }
 fn setup(ssid: &str, pass: &str, tz: &str) -> Result<Vec<u8>> {
     if ssid.is_empty()
@@ -429,6 +439,10 @@ fn run(
         if answered {
             tx.send(State::Handshake(false)).map_err(|_| ())?;
         }
+        // Anyone on the network can advertise this board's ID.
+        if epoch.elapsed() >= Duration::from_secs(12) {
+            return Err(());
+        }
         // An advert during the last dial earns another attempt, even at the
         // same IP: a rebooted board may just have started listening there.
         if let Some(new) = adverts.as_ref().and_then(|rx| advertised_ip(rx.try_iter(), &profile.id)) {
@@ -568,11 +582,22 @@ pub struct Lan {
     retry: i64,
     found: Vec<Network>,
     pending: Option<(serde_json::Value, i64)>,
+    // Its key is tried in turn with the saved one. Whichever the board
+    // answers to stays.
+    unconfirmed: Option<Profile>,
+    // What `unconfirmed` was before the setup now under way.
+    unconfirmed_before: Option<Profile>,
+    dialing_unconfirmed: bool,
+    // What the running worker was given.
+    dialed_key: Option<[u8; 32]>,
 }
 impl Lan {
     /// Load the device-specific random key, never the network password.
     pub fn new(root: &Path) -> Self {
-        let profile = fs::read(root.join(PROFILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        let load = |name| -> Option<Profile> { serde_json::from_slice(&fs::read(root.join(name)).ok()?).ok() };
+        let profile = load(PROFILE);
+        // Never one of another board, left behind by a failed removal.
+        let unconfirmed = load(UNCONFIRMED).filter(|u| profile.as_ref().is_none_or(|p| p.id == u.id));
         Self {
             signal: None,
             root: root.to_owned(),
@@ -590,6 +615,10 @@ impl Lan {
             retry: 0,
             found: Vec::new(),
             pending: None,
+            unconfirmed,
+            unconfirmed_before: None,
+            dialing_unconfirmed: false,
+            dialed_key: None,
         }
     }
     /// Wake the scheduler only for a newly verified connection or a closed
@@ -649,6 +678,7 @@ impl Lan {
             self.restart();
             self.pending = None;
             self.profile = None;
+            self.set_unconfirmed(None)?;
             self.persist()?;
         }
         Ok(())
@@ -728,11 +758,35 @@ impl Lan {
             }
         }
     }
+    fn set_unconfirmed(&mut self, profile: Option<Profile>) -> io::Result<()> {
+        let file = self.root.join(UNCONFIRMED);
+        let saved = match &profile {
+            Some(p) => {
+                serde_json::to_vec(p).map_err(io::Error::other).and_then(|b| private_file(&self.root, UNCONFIRMED, &b))
+            }
+            None if file.exists() => fs::remove_file(file),
+            None => Ok(()),
+        };
+        if let Err(e) = saved {
+            log::warn!("Wi-Fi: couldn't note the setup in progress: {e}");
+            return Err(e);
+        }
+        self.unconfirmed = profile;
+        self.dialing_unconfirmed = false;
+        Ok(())
+    }
     fn reply(&self, message: &str) {
         let _ = private_file(&self.root, RESPONSE, message.as_bytes());
     }
     /// Return a setup write only for the currently connected, capable board.
-    pub fn setup_frame(&mut self, now: i64, allowed: bool, usb_id: Option<&str>) -> Option<Vec<u8>> {
+    /// `ble_id`: the board at the other end when it isn't the cable.
+    pub fn setup_frame(
+        &mut self,
+        now: i64,
+        allowed: bool,
+        usb_id: Option<&str>,
+        ble_id: Option<&str>,
+    ) -> Option<Vec<u8>> {
         let path = self.root.join(REQUEST);
         if self.pending.is_some() {
             return None;
@@ -755,6 +809,14 @@ impl Lan {
         if let Some(id) = usb_id {
             w.insert("id".into(), id.into());
         }
+        // An earlier setup of this board may have taken effect unseen, and a
+        // failed new one takes the board back to it. So its key stays in use
+        // until one setup is confirmed.
+        let id = usb_id.or(ble_id).or_else(|| self.saved_id()).map(str::to_owned);
+        let earlier = self.unconfirmed.as_ref().filter(|u| Some(&u.id) == id.as_ref());
+        if let Some(u) = earlier.filter(|_| w.contains_key("ssid")) {
+            w.insert("key".into(), u.key.iter().map(|b| format!("{b:02x}")).collect::<String>().into());
+        }
         let bytes = serde_json::to_vec(&frame).ok()?;
         if bytes.len() > MAX_WRITE {
             self.reply("Wi-Fi settings are too long");
@@ -765,6 +827,21 @@ impl Lan {
         self.found.clear();
         if w["scan"].is_null() {
             self.worker = None;
+        }
+        if let Some((ssid, key, id)) =
+            w["ssid"].as_str().zip(setup_key(&w)).zip(id).map(|((s, k), id)| (s.to_owned(), k, id))
+        {
+            let saved = self.profile.as_ref();
+            // Beside another board's link there is nothing to lose here.
+            if saved.is_none_or(|p| p.id == id) {
+                let ip = saved.map_or(IpAddr::from([0, 0, 0, 0]), |p| p.ip);
+                let before = self.unconfirmed.clone().filter(|u| u.id == id);
+                if self.set_unconfirmed(Some(Profile { ssid, id, ip, key })).is_err() {
+                    self.reply("Could not save the board link");
+                    return None;
+                }
+                self.unconfirmed_before = before;
+            }
         }
         self.pending = Some((w, now));
         Some(bytes)
@@ -828,6 +905,12 @@ impl Lan {
         }
         let Some((w, _)) = self.pending.take() else { return };
         if reply["ok"] != true {
+            // The board says it went back, if an earlier setup is still open
+            // maybe to that one. Without its answer either may be in use.
+            if w["ssid"].is_string() && !matches!(reply["err"].as_str(), Some("timeout" | "link")) {
+                let before = self.unconfirmed_before.take();
+                let _ = self.set_unconfirmed(before);
+            }
             self.reply(reply["err"].as_str().unwrap_or("Wi-Fi setup failed"));
             return;
         }
@@ -837,17 +920,13 @@ impl Lan {
         } else {
             let Some(ip) = reply["ip"].as_str().and_then(|s| s.parse().ok()) else { return };
             let Some(id) = reply["id"].as_str().filter(|s| !s.is_empty()) else { return };
-            let Some(hex) = w["key"].as_str().filter(|s| s.len() == 64 && s.is_ascii()) else { return };
-            let mut key = [0; 32];
-            for (i, v) in key.iter_mut().enumerate() {
-                let Ok(n) = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16) else { return };
-                *v = n;
-            }
+            let Some(key) = setup_key(&w) else { return };
             self.profile =
                 Some(Profile { ssid: w["ssid"].as_str().unwrap_or_default().into(), key, ip, id: id.into() });
         }
         self.restart();
         if self.persist().is_ok() {
+            let _ = self.set_unconfirmed(None);
             self.reply("OK")
         } else {
             self.profile = previous;
@@ -859,7 +938,8 @@ impl Lan {
             return None;
         }
         // The saved address changes only after an authenticated Ready.
-        let mut target = self.profile.clone()?;
+        let other = self.unconfirmed.as_ref().filter(|_| self.dialing_unconfirmed);
+        let mut target = other.or(self.profile.as_ref())?.clone();
         target.ip = hint.unwrap_or(target.ip);
         Some(target)
     }
@@ -887,7 +967,9 @@ impl Lan {
             self.restart();
             return vec![];
         }
-        let Some(p) = self.profile.as_mut() else { return vec![] };
+        if self.profile.is_none() && self.unconfirmed.is_none() {
+            return vec![];
+        }
         let mut events = Vec::new();
         let mut changed = false;
         if let Some(w) = self.worker.as_mut() {
@@ -907,8 +989,15 @@ impl Lan {
                         self.settled = false;
                         w.version = ver;
                         w.acknowledged = Some(at);
-                        changed = p.ip != ip;
-                        p.ip = ip;
+                        changed = self.unconfirmed.is_some() || self.profile.as_ref().is_none_or(|p| p.ip != ip);
+                        // This key opened the session, so the board has it.
+                        let dialed = self.unconfirmed.as_ref().filter(|u| self.dialed_key == Some(u.key));
+                        if let Some(u) = dialed {
+                            self.profile = Some(u.clone());
+                        }
+                        if let Some(p) = &mut self.profile {
+                            p.ip = ip;
+                        }
                     }
                     Ok(State::Event(e)) => events.push(e),
                     Err(mpsc::TryRecvError::Empty) => break,
@@ -925,20 +1014,36 @@ impl Lan {
         // Drain the old worker first. On a confirmed loss the one immediate
         // recovery attempt must run alongside any fallback handshake.
         if self.worker.is_none() {
-            let p = self.profile.as_ref().unwrap();
+            let known = self.profile.as_ref().or(self.unconfirmed.as_ref()).unwrap();
             // While a worker is dialing, it consumes the same stream instead.
-            let hint = self.bonjour.as_ref().and_then(|b| advertised_ip(b.events.try_iter(), &p.id));
+            let hint = self.bonjour.as_ref().and_then(|b| advertised_ip(b.events.try_iter(), &known.id));
+            let no_address = known.ip.is_unspecified();
+            // A first setup without a reply left no address, only the board's id.
+            // One found by its id is kept for the next tries, in memory only.
+            if let (Some(ip), None, Some(u)) = (hint, &self.profile, &mut self.unconfirmed) {
+                u.ip = ip;
+            } else if no_address {
+                if self.bonjour.as_ref().is_none_or(|b| b.events.is_disconnected()) && now >= self.retry {
+                    self.bonjour = Bonjour::start();
+                    self.retry = now + 30;
+                }
+                return events;
+            }
+            if self.unconfirmed.is_some() && (now >= self.retry || hint.is_some()) {
+                self.dialing_unconfirmed = self.profile.is_none() || !self.dialing_unconfirmed;
+            }
             if let Some(target) = self.target(now, hint) {
                 self.searching_since.get_or_insert(now);
                 self.last_dial = Some(now);
+                self.dialed_key = Some(target.key);
                 self.worker = start(target, self.transitions(), &mut self.bonjour);
                 if self.worker.is_none() {
                     self.lost_session(now, false);
                 }
             }
         }
-        if changed {
-            let _ = self.persist();
+        if changed && self.persist().is_ok() && self.unconfirmed.is_some() {
+            let _ = self.set_unconfirmed(None);
         }
         events
     }
@@ -965,13 +1070,13 @@ mod tests {
             assert_eq!(Lan::new(&root).saved_id(), Some(id));
         }
         private_file(&root, REQUEST, &setup("Replacement", "dummy", "UTC0").unwrap()).unwrap();
-        assert!(lan.setup_frame(2, true, None).is_some());
+        assert!(lan.setup_frame(2, true, None, None).is_some());
         lan.answer_from(&serde_json::json!({"ok":true,"ip":"192.0.2.2","id":"not-this-board"}), false);
         assert!(lan.pending.is_some());
         lan.answer_from(&serde_json::json!({"ok":false,"err":"auth"}), false);
         assert!(fs::read(root.join(PROFILE)).unwrap() == before);
         private_file(&root, REQUEST, &setup("Replacement", "dummy", "UTC0").unwrap()).unwrap();
-        assert!(lan.setup_frame(4, true, None).is_some());
+        assert!(lan.setup_frame(4, true, None, None).is_some());
         lan.answer_from(&serde_json::json!({"ok":true,"ip":"192.0.2.5","id":id}), false);
         assert_eq!(known_network(&root).as_deref(), Some("Replacement"));
         let new = Lan::new(&root).profile.unwrap();
@@ -979,6 +1084,90 @@ mod tests {
         lan.forget_board(id).unwrap();
         assert!(Lan::new(&root).profile.is_none());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_setup_without_a_reply_keeps_both_keys_until_the_board_answers_to_one() {
+        let id = "aa:bb:cc:dd:ee:ff";
+        for new_key_works in [true, false] {
+            let root = std::env::temp_dir().join(format!("mini-unconfirmed-{new_key_works}-{}", std::process::id()));
+            fs::create_dir_all(&root).unwrap();
+            let mut lan = Lan::new(&root);
+            lan.profile =
+                Some(Profile { ssid: "Old".into(), ip: "192.0.2.4".parse().unwrap(), id: id.into(), key: [7; 32] });
+            lan.persist().unwrap();
+            private_file(&root, REQUEST, &setup("New", "dummy", "UTC0").unwrap()).unwrap();
+            assert!(lan.setup_frame(2, true, Some(id), None).is_some());
+            lan.tick_with(31, false, false, |_, _, _| None);
+            assert!(lan.pending.is_none(), "timed out");
+            // The app restarts too. Dial until the key the board has comes up.
+            let mut lan = Lan::new(&root);
+            let mut tried = vec![];
+            for now in 100..110 {
+                let mut session = None;
+                lan.tick_with(now, false, false, |p, _, _| {
+                    tried.push(p.ssid.clone());
+                    let (queue, _) = mpsc::sync_channel(1);
+                    let (tx, events) = mpsc::sync_channel(4);
+                    if (p.key != [7; 32]) == new_key_works {
+                        tx.send(State::Ready(p.ip, Instant::now(), None)).unwrap();
+                        session = Some(tx);
+                    }
+                    Some(Worker { queue, events, flash: None, version: None, acknowledged: None })
+                });
+                if session.is_some() {
+                    lan.tick_with(now, false, false, |_, _, _| None);
+                    break;
+                }
+            }
+            assert!(tried.iter().any(|s| s == "New") && tried.len() <= 2, "{tried:?}");
+            assert_eq!(known_network(&root).as_deref(), Some(if new_key_works { "New" } else { "Old" }));
+            assert!(!root.join(UNCONFIRMED).exists() && lan.unconfirmed.is_none());
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_retried_setup_keeps_the_key_the_board_may_already_have() {
+        let root = std::env::temp_dir().join(format!("mini-retried-{}", std::process::id()));
+        let id = "aa:bb:cc:dd:ee:ff";
+        let saved = |name: &str, id: &str, key| {
+            let p = Profile { ssid: "Old".into(), ip: "192.0.2.4".parse().unwrap(), id: id.into(), key: [key; 32] };
+            private_file(&root, name, &serde_json::to_vec(&p).unwrap()).unwrap();
+        };
+        let send = |lan: &mut Lan, now, ssid| {
+            private_file(&root, REQUEST, &setup(ssid, "dummy", "UTC0").unwrap()).unwrap();
+            let frame = lan.setup_frame(now, true, Some(id), None).unwrap();
+            setup_key(&serde_json::from_slice::<serde_json::Value>(&frame).unwrap()["wifi"]).unwrap()
+        };
+        for known in [true, false] {
+            fs::create_dir_all(&root).unwrap();
+            if known {
+                saved(PROFILE, id, 7);
+            }
+            let mut lan = Lan::new(&root);
+            // The first reply is lost. The second try has a mistyped password,
+            // and the board goes back to what it had: the first key.
+            let first = send(&mut lan, 2, "First");
+            lan.answer(&serde_json::json!({"err":"timeout"}));
+            assert_eq!(send(&mut lan, 40, "Typo"), first);
+            lan.answer_from(&serde_json::json!({"ok":false,"err":"auth"}), true);
+            let open = Lan::new(&root).unconfirmed.unwrap();
+            assert_eq!((open.key, open.ssid.as_str()), (first, "First"));
+            // Confirmed at last: saved, and nothing is left open.
+            assert_eq!(send(&mut lan, 80, "New"), first);
+            lan.answer_from(&serde_json::json!({"ok":true,"ip":"192.0.2.9","id":id}), true);
+            let lan = Lan::new(&root);
+            assert_eq!(lan.profile.unwrap().key, first);
+            assert!(lan.unconfirmed.is_none());
+            fs::remove_dir_all(&root).unwrap();
+        }
+        // Another board's leftover is never tried.
+        fs::create_dir_all(&root).unwrap();
+        saved(PROFILE, "B", 7);
+        saved(UNCONFIRMED, "A", 8);
+        assert!(Lan::new(&root).unconfirmed.is_none());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -1191,7 +1380,7 @@ mod tests {
         let mut lan = Lan::new(&tmp);
         for id in [None, Some("board")] {
             private_file(&tmp, REQUEST, br#"{"wifi":{"scan":23}}"#).unwrap();
-            lan.setup_frame(100, true, id).unwrap();
+            lan.setup_frame(100, true, id, None).unwrap();
             assert!(lan.scanning(105));
             assert!(!lan.scanning(109));
             lan.answer_from(&serde_json::json!({"scan":22,"ok":true,"done":true}), id.is_some());
@@ -1357,7 +1546,7 @@ mod tests {
         for id in [None, Some("A")] {
             private_file(&root, REQUEST, br#"{"wifi":{"scan":22}}"#).unwrap();
             lan.retry_unavailable();
-            assert!(lan.setup_frame(1, true, id).is_some());
+            assert!(lan.setup_frame(1, true, id, None).is_some());
             lan.tick_with(2, false, true, |_, _, _| panic!("a scan must not restart Wi-Fi"));
             assert_eq!(lan.network(), Some("Live"));
             lan.answer_from(&serde_json::json!({"scan":22,"done":true,"ok":true}), id.is_some());
@@ -1373,7 +1562,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut lan = Lan::new(&root);
         private_file(&root, REQUEST, br#"{"wifi":{"scan":22}}"#).unwrap();
-        assert!(lan.setup_frame(1, true, None).is_some());
+        assert!(lan.setup_frame(1, true, None, None).is_some());
         lan.answer(&serde_json::json!({"scan":21,"done":true,"ok":true}));
         assert!(lan.pending.is_some());
         lan.answer(&serde_json::json!({"scan":22,"ap":["Demo",-62,true]}));
@@ -1381,7 +1570,7 @@ mod tests {
         assert!(lan.pending.is_none());
         assert!(fs::read_to_string(root.join(RESPONSE)).unwrap().contains("Demo"));
         private_file(&root, REQUEST, &setup("Example", "pass", "UTC0").unwrap()).unwrap();
-        lan.setup_frame(2, true, None).unwrap();
+        lan.setup_frame(2, true, None, None).unwrap();
         lan.setup_sent();
         assert!(joining(&root));
         lan.answer(&serde_json::json!({"scan":22,"done":true,"ok":false}));
@@ -1398,7 +1587,7 @@ mod tests {
         let id = "aa:bb:cc:dd:ee:ff";
         let mut lan = Lan::new(&root);
         private_file(&root, REQUEST, br#"{"wifi":{"scan":14}}"#).unwrap();
-        let raw = lan.setup_frame(1, true, Some(id)).unwrap();
+        let raw = lan.setup_frame(1, true, Some(id), None).unwrap();
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&raw).unwrap()["wifi"]["id"], id);
         lan.answer_from(&serde_json::json!({"scan":14,"done":true,"ok":true}), false);
         assert!(lan.pending.is_some());
@@ -1408,7 +1597,7 @@ mod tests {
         assert!(result.contains(r#""A""#) && result.contains(r#""B""#));
         let raw = setup(&"\"".repeat(32), &"\\".repeat(64), &"\"".repeat(80)).unwrap();
         private_file(&root, REQUEST, &raw).unwrap();
-        assert!(lan.setup_frame(2, true, Some(id)).unwrap().len() <= MAX_WRITE);
+        assert!(lan.setup_frame(2, true, Some(id), None).unwrap().len() <= MAX_WRITE);
         assert!(lan.pending.as_ref().unwrap().0.get("pass").is_none());
         lan.answer_from(&serde_json::json!({"ip":"192.0.2.4","ok":true,"id":"11:22:33:44:55:66"}), true);
         assert!(lan.pending.is_some());

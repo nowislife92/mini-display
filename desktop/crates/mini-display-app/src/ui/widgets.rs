@@ -5,9 +5,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, rgb, size, svg, AnyElement, AnyView, App, AvailableSpace, Bounds,
-    ClickEvent, Corner, ElementId, FocusHandle, GlobalElementId, Hsla, InspectorElementId, KeyDownEvent, LayoutId,
-    Pixels, Rgba, ShapedLine, SharedString, Size, Style, Svg, TextAlign, Window,
+    anchored, deferred, div, point, prelude::*, px, rgb, size, svg, Anchor, AnyElement, AnyView, App, AvailableSpace,
+    Bounds, ClickEvent, ElementId, FocusHandle, GlobalElementId, Hsla, InspectorElementId, KeyDownEvent, LayoutId,
+    Pixels, Rgba, ShapedLine, SharedString, Size, Style, Svg, TextAlign, TruncateFrom, Window,
 };
 
 use super::interaction::{Kind, Respond, Thumb};
@@ -59,14 +59,14 @@ pub fn menu_button(
 /// Escape too (it tracks `focus`: focus it when the menu opens). The panel
 /// hangs from where these elements are laid out by its `corner`: put them
 /// right after the button, in a column that lines them up with the button's
-/// left edge (`Corner::TopLeft`) or right edge (`Corner::TopRight`, with
+/// left edge (`Anchor::TopLeft`) or right edge (`Anchor::TopRight`, with
 /// `items_end`).
 pub fn popover_menu(
     t: &Theme,
     id: &str,
     focus: &FocusHandle,
     viewport: Size<Pixels>,
-    corner: Corner,
+    corner: Anchor,
     rows: impl IntoIterator<Item = AnyElement>,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> [AnyElement; 2] {
@@ -357,14 +357,6 @@ struct Ellipsis(SharedString);
 /// the width it asked for.
 const ELLIPSIS_SLACK: f32 = 1.;
 
-impl IntoElement for Ellipsis {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Ellipsis {
     /// The whole text's shaped width.
     type RequestLayoutState = Pixels;
@@ -416,19 +408,19 @@ impl Element for Ellipsis {
     ) -> Option<ShapedLine> {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
-        // Fresh runs every time: cutting the text cuts them too.
-        let mut runs = vec![style.to_run(self.0.len())];
+        let whole_run = [style.to_run(self.0.len())];
         // Cut only text that doesn't fit as shaped: `truncate_line` adds up
         // each character's width, kerning left out, and would cut some
         // text that fits.
-        let text = if *whole <= bounds.size.width + px(ELLIPSIS_SLACK) {
-            self.0.clone()
+        let (text, runs) = if *whole <= bounds.size.width + px(ELLIPSIS_SLACK) {
+            (self.0.clone(), std::borrow::Cow::Borrowed(&whole_run[..]))
         } else {
             cx.text_system().line_wrapper(style.font(), font_size).truncate_line(
                 self.0.clone(),
                 bounds.size.width,
                 "…",
-                &mut runs,
+                &whole_run,
+                TruncateFrom::End,
             )
         };
         // The runs cover the text they shape: runs shorter than their text
@@ -457,7 +449,7 @@ impl Element for Ellipsis {
             TextAlign::Right => bounds.right() - line.width,
         };
         let line_height = style.line_height_in_pixels(window.rem_size());
-        if let Err(e) = line.paint(point(x, bounds.top()), line_height, window, cx) {
+        if let Err(e) = line.paint(point(x, bounds.top()), line_height, TextAlign::Left, None, window, cx) {
             log::warn!("couldn't draw {:?}: {e}", self.0);
         }
     }

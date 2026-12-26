@@ -120,8 +120,8 @@ A new port must include:
   Other vendors use a plain product link to the maker's own store. When
   the maker has no store of its own, a marketplace listing (Amazon,
   AliExpress) is fine. Apply this to the app entry too.
-- A display-name entry in `tools/ci/make_manifest.py`'s `DISPLAY_NAMES`.
-  Confirm that the environment, release manifest, and app catalog agree.
+
+Confirm that the environment and the app catalog agree.
 
 In the PR, include the buy link and preferably a photo of the actual board
 running Clawdmeter. If no photo is available, say so. State the exact board

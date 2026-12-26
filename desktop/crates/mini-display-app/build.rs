@@ -38,8 +38,11 @@ fn board_software(manifest: &Path) {
     // esptool splits absolute output paths containing spaces. Keep SCons
     // output relative to the firmware project, isolated from manual builds
     // and any other Cargo target directories building this checkout.
-    use sha2::Digest as _;
-    let target = format!("{:x}", sha2::Sha256::digest(out.as_os_str().as_encoded_bytes()));
+    let sha256 = |bytes: &[u8]| -> String {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    };
+    let target = sha256(out.as_os_str().as_encoded_bytes());
     let build = PathBuf::from(format!(".pio/mini-app-{}", &target[..16]));
     let pio = env::var_os("PLATFORMIO")
         .map(PathBuf::from)
@@ -77,7 +80,7 @@ fn board_software(manifest: &Path) {
         data[0] == 0xe9 && app[0] == 0xe9 && data[0x8000..0x8002] == [0xaa, 0x50],
         "expected a merged ESP32-S3 image"
     );
-    println!("cargo:rustc-env=MINI_BOARD_SHA256={:x}", sha2::Sha256::digest(&data));
+    println!("cargo:rustc-env=MINI_BOARD_SHA256={}", sha256(&data));
     println!("cargo:rustc-env=MINI_BOARD_VERSION={tag}");
     fs::write(file, &data).unwrap();
 }

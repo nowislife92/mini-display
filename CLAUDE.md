@@ -81,9 +81,12 @@ folder name), `(cd desktop && cargo test -p mini-display-core <name>)`. The
 `native` env compiles only the Arduino-free sources listed in its
 `build_src_filter`; add a new pure source file there before testing it.
 
+Never leave a server running. `simgrid.py serve` is for a test only: stop it
+when the test ends. Show the owner mockups and pictures as HTML files opened
+from disk, never at a localhost address.
+
 A bare `pio test` runs every default env, hardware included. If `pio` isn't on
-PATH, use `~/.platformio/penv/bin/pio` (or `brew install platformio`). On
-Linux, `nix develop` gives Rust, PlatformIO and SDL2. Flashing and serial
+PATH, use `~/.platformio/penv/bin/pio` (or `brew install platformio`). Flashing and serial
 commands: `flashing-and-probing-boards` skill.
 
 ## Temporary files

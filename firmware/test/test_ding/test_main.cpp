@@ -50,6 +50,23 @@ static void test_rings_at_c_sharp_5(void) {
     TEST_ASSERT_INT_WITHIN(2, 277, rising);
 }
 
+static void test_picks_stop_at_the_bell(void) {
+    TEST_ASSERT_TRUE(ding_pick_valid(9));
+    TEST_ASSERT_FALSE(ding_pick_valid(10));
+    TEST_ASSERT_EQUAL(DING_BELL, ding_style(9));
+    TEST_ASSERT_EQUAL(DING_STRIKE, ding_style(10));
+}
+
+static void test_bell_never_clips_at_full_volume(void) {
+    // chime.cpp's DING_GAIN, then the ES8311's 0.5 dB steps around 191.
+    const int reg = ding_level(100).codec * 256 / 100 - 1;
+    const float codec = powf(10.0f, (reg - 191) * 0.5f / 20.0f);
+    float p = 0;
+    for (uint32_t n = 0; n < RATE / 10; n++) p = fmaxf(p, fabsf(ding_value_style(n, RATE, DING_BELL)));
+    p *= 0.7f * ding_headroom(DING_BELL) * codec;
+    TEST_ASSERT_TRUE(p > 0.4f && p < 0.6f);
+}
+
 static void test_golden_frames(void) {
     // Strike with the click, then the ring (matches the reference tone).
     const struct { uint32_t n; float v; } golden[] = {
@@ -269,7 +286,7 @@ static void test_failed_render_cannot_block_rest_of_cache() {
     TEST_ASSERT_FALSE(q.waiting());
     TEST_ASSERT_FALSE(q.submit(r));
     TEST_ASSERT_FALSE(q.dispatch(true));
-    for (int i = 0; i <= DING_CHORD; ++i) {
+    for (int i = 0; i <= DING_LAST; ++i) {
         if (i == DING_KNOCK || i == DING_SOFT) continue;
         TEST_ASSERT_EQUAL(i, q.next_clip(false));
         q.finish((DingStyle)i, true);
@@ -293,6 +310,8 @@ int main(int, char**) {
     RUN_TEST(test_strike_peaks_just_under_full_scale);
     RUN_TEST(test_two_stage_decay);
     RUN_TEST(test_rings_at_c_sharp_5);
+    RUN_TEST(test_picks_stop_at_the_bell);
+    RUN_TEST(test_bell_never_clips_at_full_volume);
     RUN_TEST(test_golden_frames);
     RUN_TEST(test_samples_scale_and_clamp);
     RUN_TEST(test_soft_envelope);

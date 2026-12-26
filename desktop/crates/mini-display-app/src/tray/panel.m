@@ -169,6 +169,11 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
 @property CALayer* focus;
 @property CALayer* selection;
 @property NSInteger cursor;
+// A click made while the panel was still on its way asked for it to open.
+// Until it has settled, another one must not close it.
+@property BOOL settling;
+@property NSUInteger openings;
+@property CFTimeInterval holdUntil;
 @property id outside;
 @property id local;
 @end
@@ -211,6 +216,7 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
     if (self.local)
         [NSEvent removeMonitor:self.local];
     self.outside = self.local = nil;
+    self.settling = NO;
     [self selectButton:nil pressing:NO];
     self.keyboard = NO;
     self.anchor.state = NSControlStateValueOff;
@@ -222,9 +228,12 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
 
 - (void)toggle:(id)sender {
     if (self.visible) {
-        [self closePanel];
+        if (!self.settling && CACurrentMediaTime() >= self.holdUntil) [self closePanel];
         return;
     }
+    CFTimeInterval began = CACurrentMediaTime();
+    NSUInteger opening = ++self.openings;
+    self.settling = YES;
     [self.body preparePanel:self footer:self.foot];
     [self place];
     [self.body scrollPoint:NSZeroPoint];
@@ -266,6 +275,17 @@ void md_panel_curve(NSView* parent, NSRect frame, const NSPoint* points, size_t 
                                                     [p closePanel];
                                                 return event;
                                               }];
+    // Two turns of the main queue put the panel on screen. When that was
+    // slow, clicks queued meanwhile arrive just after it, so wait longer.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            MDStatusPanel* p = weak;
+            if (!p || !p.settling || p.openings != opening) return;
+            CFTimeInterval now = CACurrentMediaTime();
+            p.holdUntil = now + (now - began > 0.5 ? 1 : 0.2);
+            p.settling = NO;
+        });
+    });
 }
 
 // A single decoration in content coordinates follows the current target,
@@ -549,6 +569,36 @@ void md_panel_desk(MDStatusPanel* panel, NSView* selection, NSRect frame) {
     }
     panel.deskOrigin = x;
     panel.hasDeskSelection = YES;
+}
+@interface MDMenuPick : NSObject
+@property int row;
+- (void)pick:(NSMenuItem*)item;
+@end
+@implementation MDMenuPick
+- (void)pick:(NSMenuItem*)item {
+    self.row = (int)item.tag;
+}
+@end
+int md_panel_mute_menu(NSButton* button) {
+    MDMenuPick* pick = [MDMenuPick new];
+    pick.row = -1;
+    NSDateFormatter* time = [NSDateFormatter new];
+    time.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"j" options:0 locale:NSLocale.currentLocale];
+    NSDate* eight = [NSCalendar.currentCalendar dateBySettingHour:8 minute:0 second:0 ofDate:NSDate.date options:0];
+    NSArray<NSString*>* rows = @[ @"For 1 hour",
+                                  [@"Until " stringByAppendingString:eight ? [time stringFromDate:eight] : @"morning"],
+                                  @"Until I turn it back on" ];
+    NSMenu* menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = NO;
+    [menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Mute sounds"]];
+    [rows enumerateObjectsUsingBlock:^(NSString* title, NSUInteger i, __unused BOOL* stop) {
+        NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title action:@selector(pick:) keyEquivalent:@""];
+        item.target = pick;
+        item.tag = (NSInteger)i;
+        [menu addItem:item];
+    }];
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(button.bounds) + 4) inView:button];
+    return pick.row;
 }
 void md_panel_spin(NSView* origin) {
     if (![origin.window isKindOfClass:MDStatusPanel.class]) return;

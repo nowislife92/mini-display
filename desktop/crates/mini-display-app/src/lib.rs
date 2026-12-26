@@ -9,6 +9,7 @@
 
 #![warn(missing_docs)]
 
+mod background;
 pub mod board_software;
 pub mod board_v2_run;
 mod cable;
@@ -23,6 +24,7 @@ pub mod ipc;
 pub mod keep_awake;
 pub mod logger;
 mod metrics;
+pub mod mute;
 mod notifications;
 pub mod panel_state;
 pub mod preview;

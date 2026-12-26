@@ -2,6 +2,7 @@
 //! settings, system shortcuts, board or visible panel are needed.
 use mini_display_app::{
     ipc::{AccountRowSnap, ChatSnap, StatusSnapshot},
+    mute::Choice,
     tray::{
         header::Header,
         mac_menu::{self, Action, MenuHeader},
@@ -12,15 +13,32 @@ use mini_display_app::{
 use objc2::{
     msg_send,
     rc::{autoreleasepool, Retained},
-    sel, MainThreadMarker,
+    sel, MainThreadMarker, Message,
 };
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSButton, NSTextField, NSView};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSBitmapImageFileType, NSButton, NSTextField, NSView,
+};
+use objc2_foundation::{NSDate, NSDictionary, NSRunLoop};
 use tray_icon::TrayIconBuilder;
 
 fn controls(view: &NSView) -> Vec<usize> {
     let mut ids: Vec<_> = view.subviews().iter().map(|v| Retained::as_ptr(&v) as usize).collect();
     ids.sort_unstable();
     ids
+}
+
+/// With `MINI_SHOTS` set to a folder, draw both parts of the panel there.
+fn shot(body: &NSView, foot: &NSView, name: &str) {
+    let Ok(dir) = std::env::var("MINI_SHOTS") else { return };
+    for (view, part) in [(body, "body"), (foot, "foot")] {
+        let rep = view.bitmapImageRepForCachingDisplayInRect(view.bounds()).unwrap();
+        view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
+        // SAFETY: an empty property dictionary is valid for PNG.
+        let png = unsafe {
+            rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()).unwrap()
+        };
+        std::fs::write(format!("{dir}/{name}-{part}.png"), png.to_vec()).unwrap();
+    }
 }
 
 fn main() {
@@ -94,6 +112,29 @@ fn main() {
     }
     assert_eq!(mac_menu::take_actions(), [Action::Profile(Page::detail("/test"))]);
 
+    // The speaker: one click while muted turns the sounds back on. Unmuted it
+    // opens a menu, which would wait here for a pick.
+    let speaker = || {
+        let found = foot
+            .subviews()
+            .iter()
+            .find_map(|v| v.downcast_ref::<NSButton>().filter(|b| b.action() == Some(sel!(mute:))).map(|b| b.retain()));
+        found.expect("a mute button")
+    };
+    let mut h = snapshot(&s);
+    assert_eq!(speaker().toolTip().unwrap().to_string(), "Mute sounds…");
+    shot(&body, &foot, "sounds-on");
+    h.muted = Some("11:45 PM".into());
+    panel.update(&h);
+    prepare();
+    assert!(speaker().toolTip().unwrap().to_string().starts_with("Muted until 11:45 PM"));
+    shot(&body, &foot, "muted");
+    // SAFETY: the visible control still targets its live parent.
+    unsafe { speaker().performClick(None) };
+    assert_eq!(mac_menu::take_actions(), [Action::Mute(Choice::Off)]);
+    panel.update(&snapshot(&s));
+    prepare();
+
     // A hidden launch still receives status item clicks. AppKit can give a
     // suppressed panel keyboard focus, so check visibility, not just focus.
     // Keep this test's window transparent and dismiss it in the same turn.
@@ -109,7 +150,19 @@ fn main() {
         assert!(app.isHidden(), "opening a menu must not unhide the app");
         button.performClick(None);
         let visible: bool = msg_send![&*target, isVisible];
-        assert!(!visible, "the second click must dismiss the panel");
+        assert!(visible, "a click made while the panel opens must not close it");
+        let settle = |secs| NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(secs));
+        settle(1.5);
+        button.performClick(None);
+        let visible: bool = msg_send![&*target, isVisible];
+        assert!(!visible, "a later click must dismiss the panel");
+        // Closing before it settled must not hold the next opening shut.
+        button.performClick(None);
+        let _: () = msg_send![&*target, closePanel];
+        button.performClick(None);
+        let visible: bool = msg_send![&*target, isVisible];
+        assert!(visible, "a click after closing must open the panel");
+        let _: () = msg_send![&*target, closePanel];
     }
-    println!("Tray panel passed first draw, control reuse, rebound click and hidden launch checks.");
+    println!("Tray panel passed first draw, control reuse, rebound click, early click and hidden launch checks.");
 }

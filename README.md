@@ -53,7 +53,7 @@ Mini Display runs on one board, the [Waveshare ESP32-S3-Touch-AMOLED-2.16](https
 
 ## Build it
 
-You need a Mac, Rust 1.88 or later, and [PlatformIO](https://platformio.org).
+You need a Mac, Rust 1.92 or later, and [PlatformIO](https://platformio.org).
 
 ```bash
 # Firmware: connect the board with a USB data cable

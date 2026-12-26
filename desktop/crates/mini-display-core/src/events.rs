@@ -39,11 +39,12 @@ impl HookKind {
             other => HookKind::Other(other.to_owned()),
         }
     }
-    /// The event means the session talked to the API (or is about to): a
-    /// prompt, a tool call, the end of a turn. That starts a 5-hour window
-    /// when none is running.
+    /// The event means the session sends a message now: a prompt, or a tool
+    /// result. That starts a 5-hour window when none is running. A reply
+    /// that ends, or a tool call it makes, may answer a message sent before
+    /// the window's reset, so neither shows that a new one started.
     pub fn sends_messages(&self) -> bool {
-        matches!(self, HookKind::UserPromptSubmit | HookKind::PostToolUse | HookKind::PreToolUse | HookKind::Stop)
+        matches!(self, HookKind::UserPromptSubmit | HookKind::PostToolUse)
     }
 }
 

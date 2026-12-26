@@ -89,15 +89,19 @@ void esp_restart() {
     running_slot=boot_slot;
 }
 void esp_ota_mark_app_invalid_rollback_and_reboot() { esp_restart(); }
-struct mbedtls_sha256_context {};
-void mbedtls_sha256_init(mbedtls_sha256_context*) {}
-void mbedtls_sha256_starts(mbedtls_sha256_context*,int) {}
-void mbedtls_sha256_update(mbedtls_sha256_context*,const uint8_t*,size_t) {}
-void mbedtls_sha256_finish(mbedtls_sha256_context*,uint8_t* digest) { memset(digest,0x55,32); }
-void mbedtls_sha256_free(mbedtls_sha256_context*) {}
+bool fail_hash;
+struct Sha256 {
+    bool start() { return true; }
+    bool add(const uint8_t*,size_t) { return true; }
+    bool finish(uint8_t* digest) { memset(digest,0x55,32); return !fail_hash; }
+    void stop() {}
+};
 }
 void ota_ui_show(OtaUiPhase, int) {}
-bool ota_ui_take_tap() { return false; }
+bool ui_tap, needs_tap;
+bool ota_ui_take_tap() { const bool t = ui_tap; ui_tap = false; return t; }
+bool wifi_needs_tap() { return needs_tap; }
+bool wifi_set_needs_tap(bool on) { needs_tap = on; return true; }
 void ota_ui_hide() {}
 
 #define MINI_OTA_HOST_TEST
@@ -119,7 +123,8 @@ void setUp() {
     confirm_calls=0;
     saved_target=0;
     owner_id=17;
-    plugged=busy=fetching=trial_boot=false;
+    plugged=busy=fetching=trial_boot=ui_tap=needs_tap=false;
+    ota_gate_reset(&gate);
     battery=30;
     running_slot=boot_slot=&old_slot;
     boot();
@@ -168,6 +173,31 @@ static void test_begin_checks_owner_board_power_and_busy() {
     TEST_ASSERT_FALSE(ota_active());
     TEST_ASSERT_EQUAL(0,allocated);
 }
+static void test_a_network_from_bluetooth_waits_for_a_tap() {
+    needs_tap=true;
+    transfer(begin_image());
+    TEST_ASSERT_NOT_NULL(strstr(receipt.c_str(),"[134,30]"));
+    half();
+    TEST_ASSERT_FALSE(ota_wifi_receiving(17));
+    TEST_ASSERT_EQUAL(0,allocated);
+    uptime=1500; ui_tap=true; ota_tick();
+    TEST_ASSERT_TRUE(ota_wifi_receiving(17));
+    TEST_ASSERT_FALSE(needs_tap);
+    transfer({OTA_OP_ABORT});
+    // Nobody taps: refused, and the next one still asks.
+    needs_tap=true;
+    transfer(begin_image());
+    uptime+=30001; ota_tick();
+    TEST_ASSERT_NOT_NULL(strstr(receipt.c_str(),"[133,12]"));
+    TEST_ASSERT_FALSE(ota_active());
+    TEST_ASSERT_TRUE(needs_tap);
+    // The peer that asked is gone: the question goes with it.
+    uptime+=31000;
+    transfer(begin_image());
+    TEST_ASSERT_TRUE(ota_active());
+    owner_id=18; ota_tick();
+    TEST_ASSERT_FALSE(ota_active());
+}
 static void test_lost_at_half_and_clean_retry() {
     transfer(begin_image()); half();
     TEST_ASSERT_EQUAL(4096,staging.size());
@@ -187,6 +217,14 @@ static void test_power_loss_and_bad_hash_leave_slot_unchanged() {
     TEST_ASSERT_TRUE(running_slot==&old_slot);
     auto packet=begin_image(); packet[12]^=1;
     transfer(packet); half(); half(true); transfer({OTA_OP_END});
+    TEST_ASSERT_NOT_NULL(strstr(receipt.c_str(),"[133,6]"));
+    TEST_ASSERT_TRUE(boot_slot==&old_slot);
+    TEST_ASSERT_EQUAL(0,allocated);
+    // A checksum that can't be worked out is a wrong one.
+    receipt.clear();
+    fail_hash=true;
+    transfer(begin_image()); half(); half(true); transfer({OTA_OP_END});
+    fail_hash=false;
     TEST_ASSERT_NOT_NULL(strstr(receipt.c_str(),"[133,6]"));
     TEST_ASSERT_TRUE(boot_slot==&old_slot);
     TEST_ASSERT_EQUAL(0,allocated);
@@ -244,6 +282,7 @@ static void test_bluetooth_still_needs_tap() {
 int main(int,char**) {
     UNITY_BEGIN();
     RUN_TEST(test_begin_checks_owner_board_power_and_busy);
+    RUN_TEST(test_a_network_from_bluetooth_waits_for_a_tap);
     RUN_TEST(test_lost_at_half_and_clean_retry);
     RUN_TEST(test_power_loss_and_bad_hash_leave_slot_unchanged);
     RUN_TEST(test_boot_needs_owner_usage_on_original_transport);

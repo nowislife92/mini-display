@@ -1,6 +1,9 @@
 //! Run the blocking ROM protocol in a disposable child. A timed-out writer
 //! must be stopped and reaped before releasing the port or resetting the S3.
-use crate::board_software::{self, Software};
+use crate::{
+    board_software::{self, Software},
+    ipc::ProcessLock,
+};
 use mini_display_flash::device::{self, DeviceError, FlashProgress};
 use std::fs::File;
 use std::{
@@ -12,7 +15,7 @@ use std::{
 
 /// Coordinate the daemon and the window across processes. The lock is
 /// released by the kernel if the installer dies.
-pub(crate) fn lease(root: &std::path::Path) -> std::io::Result<File> {
+pub(crate) fn lease(root: &std::path::Path) -> std::io::Result<ProcessLock> {
     let f = lock_port(root)?;
     // A tray relaunch releases flock, but must not reset a trial image.
     // The bounded marker exists only for Wi-Fi installs. It also covers
@@ -29,10 +32,10 @@ pub(crate) fn lease(root: &std::path::Path) -> std::io::Result<File> {
 
 /// Only the Wi-Fi verifier may reclaim the lock across an app restart.
 /// Every caller that opens a USB device must use lease() above.
-pub(crate) fn lock_port(root: &std::path::Path) -> std::io::Result<File> {
+pub(crate) fn lock_port(root: &std::path::Path) -> std::io::Result<ProcessLock> {
     let f = File::options().create(true).truncate(false).write(true).open(root.join("usb.lock"))?;
     f.try_lock()?;
-    Ok(f)
+    Ok(ProcessLock(f))
 }
 
 // On the AMOLED's ESP32-S3 the USB Serial/JTAG descriptor carries the

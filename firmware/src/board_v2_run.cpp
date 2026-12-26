@@ -202,9 +202,16 @@ static void picker_close(const char* why) {
     if (why) ui_v2_toast("Cancelled", why);
 }
 
+// The app's temporary mute, in memory only. It counts down here too, so it
+// ends on time without the Mac.
+static uint32_t muted_ms = 0, muted_at = 0;
+static bool muted() {
+    if (muted_ms && millis() - muted_at >= muted_ms) muted_ms = 0;
+    return muted_ms != 0;
+}
 static uint8_t picks[sizeof(DING_DEFAULTS)];
 static void play_pick(unsigned pick, bool preview = false) {
-    if (pick > 8 || (!pick && !preview) || (pick && !v2_sound_ok())) {
+    if (!ding_pick_valid(pick) || (!pick && !preview) || (pick && !v2_sound_ok())) {
         if (preview) Serial.println("preview: quiet mode");
         return;
     }
@@ -229,10 +236,10 @@ static void store_choices(DisplayChoices choices) {
 void v2_report_settings() {
     const auto& w = weather_settings();
     Serial.printf(R"({"vol":%u,"sounds":[%u,%u,%u,%u,%u,%u],"used":%d,"knock":%d,"sens":%u,"away":%d,)"
-                  R"("fmt":%u,"signals":%u,"hours":[%u,%u],"weather":[%u,%u,%u,%u],"network":%d})" "\n",
+                  R"("mute":%lu,"fmt":%u,"signals":%u,"hours":[%u,%u],"weather":[%u,%u,%u,%u],"network":%d})" "\n",
                   ding_volume(), picks[0], picks[1], picks[2], picks[3], picks[4], picks[5],
                   int(saved_choices.used), int(saved_choices.knock), saved_choices.sensitivity,
-                  int(saved_choices.offline_clock), clock_prefs.fmt, clock_prefs.signals,
+                  int(saved_choices.offline_clock), (unsigned long)(muted() ? (muted_ms - (millis() - muted_at)) / 1000 : 0), clock_prefs.fmt, clock_prefs.signals,
                   clock_prefs.from, clock_prefs.to, w.enabled, w.celsius, w.board, w.mac, int(*wifi_network() != 0));
 }
 
@@ -259,12 +266,17 @@ static bool mini_write(const char* json) {
     const auto vol = md["vol"];
     if (!vol.isUnbound() && (!vol.is<uint8_t>() || !ding_volume_valid(vol.as<int>()))) return false;
     if (md["preview"].is<uint8_t>()) {
-        if (md["preview"].as<uint8_t>() > 8) return false;
+        if (!ding_pick_valid(md["preview"].as<uint8_t>())) return false;
         // A slider release carries its own gain so it never auditions the old setting.
         if (!vol.isUnbound()) set_volume(vol.as<uint8_t>());
         Serial.printf("preview: received at %lu ms, sound %u, level %u%%\n", (unsigned long)millis(),
                       md["preview"].as<unsigned>(), ding_volume());
         play_pick(md["preview"].as<uint8_t>(), true);
+        return true;
+    }
+    // Only useful over Wi-Fi or Bluetooth: the cable is what doesn't answer.
+    if (md["usb"].is<uint8_t>()) {
+        if (md["usb"].as<uint8_t>() == 1) usb_reattach();
         return true;
     }
     const auto alert = md["alert"].as<JsonArrayConst>();
@@ -284,17 +296,19 @@ static bool mini_write(const char* json) {
     uint8_t next[sizeof(picks)];
     memcpy(next, DING_DEFAULTS, sizeof(next));
     for (int i = 0; i < 3; i++) {
-        if (!sounds[i].is<uint8_t>() || sounds[i].as<uint8_t>() > 8) return false;
+        if (!sounds[i].is<uint8_t>() || !ding_pick_valid(sounds[i].as<uint8_t>())) return false;
         next[i] = sounds[i].as<uint8_t>();
     }
     const auto extra = md["extra"].as<JsonArrayConst>();
     if (extra) {
         if (extra.size() != 3) return false;
         for (int i = 0; i < 3; ++i) {
-            if (!extra[i].is<uint8_t>() || extra[i].as<uint8_t>() > 8) return false;
+            if (!extra[i].is<uint8_t>() || !ding_pick_valid(extra[i].as<uint8_t>())) return false;
             next[i + 3] = extra[i].as<uint8_t>();
         }
     }
+    const auto mute = md["mute"];
+    if (!mute.isUnbound() && (!mute.is<uint16_t>() || mute.as<uint16_t>() > 1440)) return false;
     const uint8_t sensitivity = md["sens"] | saved_choices.sensitivity;
     if (sensitivity > 2) return false;
     if (md["wx"].is<JsonArrayConst>()) {
@@ -313,13 +327,21 @@ static bool mini_write(const char* json) {
         weather_configure({});
     }
     if (!vol.isUnbound()) set_volume(vol.as<uint8_t>());
+    const bool was_muted = muted();
+    muted_ms = (mute | 0u) * 60000u;
+    muted_at = millis();
     const bool sounds_before = picks[0] || picks[1] || picks[2] || picks[3] || picks[4] || picks[5];
     const bool knocks_before = knocks_enabled;
+    // Tried again with every settings frame until it is saved.
+    static bool picks_unsaved = false;
     if (memcmp(picks, next, sizeof(picks))) {
         memcpy(picks, next, sizeof(picks));
+        picks_unsaved = true;
+    }
+    if (picks_unsaved) {
         Preferences pref;
         if (pref.begin("mini", false)) {
-            pref.putBytes("sounds", picks, sizeof(picks));
+            picks_unsaved = pref.putBytes("sounds", picks, sizeof(picks)) != sizeof(picks);
             pref.end();
         }
     }
@@ -329,7 +351,8 @@ static bool mini_write(const char* json) {
     offline_clock = md["clock"] | saved_choices.offline_clock;
     if (clock_before != offline_clock) refresh_screens();
     const bool sounds_after = picks[0] || picks[1] || picks[2] || picks[3] || picks[4] || picks[5];
-    if (sounds_before != sounds_after) ui_v2_toggle(ToggleIcon::Sound, "Sounds", sounds_after);
+    if (was_muted != muted()) ui_v2_toggle(ToggleIcon::Sound, "Sounds", !muted());
+    else if (sounds_before != sounds_after) ui_v2_toggle(ToggleIcon::Sound, "Sounds", sounds_after);
     else if (knocks_before != knocks_enabled) ui_v2_toggle(ToggleIcon::Knock, "Knocks", knocks_enabled);
     else if (clock_before != offline_clock) ui_v2_toggle(ToggleIcon::Clock, "Away clock", offline_clock);
     imu_hal_sensitivity(sensitivity);
@@ -372,7 +395,7 @@ void v2_setup(void) {
         const size_t count = pref.getBytesLength("sounds");
         if ((count == 3 || count == sizeof(picks)) && pref.getBytes("sounds", saved, count) == count)
             for (size_t i = 0; i < count; i++)
-                if (saved[i] <= 8) picks[i] = saved[i];
+                if (ding_pick_valid(saved[i])) picks[i] = saved[i];
         pref.end();
     }
     weather_setup();
@@ -564,14 +587,15 @@ void v2_tick(void) {
                 snprintf(title, sizeof(title), "Rain in %d min", f.rain_in - weather_age(f, time(nullptr)));
             } else
                 strcpy(title, "Freezing tonight");
-            if (weather_settings().mac && delivery.relay()) {
+            if (!delivery.relayed) {
                 char event[84];
                 snprintf(event, sizeof(event), "{\"weather\":\"%s\"}", title);
-                link_send_json(event);
+                delivery.relayed = !weather_settings().mac || link_send_json(event);
             }
-            const bool shown = weather_settings().board && !picker.open && !ota_ui_visible() && ui_weather_alert(title);
+            const bool shown = weather_settings().board && !delivery.shown && !picker.open && !ota_ui_visible() && ui_weather_alert(title);
             if (shown) v2_chime(5);
-            delivery.finish(shown || !weather_settings().board, now);
+            // Not `now`: a notice that began during this pass would look ancient.
+            delivery.finish(shown || !weather_settings().board, millis());
         }
         brightness_tick(valid ? t.tm_yday : -1, t.tm_hour*60 + t.tm_min);
     }
@@ -826,5 +850,5 @@ void v2_brightness(void) {
 }
 
 bool v2_sound_ok(void) {
-    return !idle_quiet_for_sound() && !idle_in_quiet_hours() && !ui_v2_night_on();
+    return !muted() && !idle_quiet_for_sound() && !idle_in_quiet_hours() && !ui_v2_night_on();
 }

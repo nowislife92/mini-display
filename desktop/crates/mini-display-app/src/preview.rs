@@ -27,10 +27,13 @@ impl Request {
         now().abs_diff(self.at)
     }
     fn valid(&self) -> bool {
-        (1..=8).contains(&self.pick) && self.volume.is_none_or(|v| v <= 100 && v % 10 == 0) && self.age() < 3000
+        (1..=mini_display_core::config::SOUND_LAST).contains(&self.pick)
+            && self.volume.is_none_or(|v| v <= 100 && v % 10 == 0)
+            && self.age() < 3000
     }
-    pub fn frame(&self, allowed: bool) -> Vec<u8> {
-        let mut md = serde_json::json!({"preview": if allowed {self.pick} else {0}});
+    /// `pick` is the number this board plays for [`Self::pick`].
+    pub fn frame(&self, allowed: bool, pick: u8) -> Vec<u8> {
+        let mut md = serde_json::json!({"preview": if allowed {pick} else {0}});
         if let Some(volume) = self.volume {
             md["vol"] = volume.into();
         }
@@ -82,13 +85,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let listener = Some(listen(&dir).unwrap());
         assert!(play(&dir, 1, Some(33)).is_err());
-        assert!(play(&dir, 9, None).is_err());
+        assert!(play(&dir, 10, None).is_err());
         let stale = Request { pick: 1, volume: None, at: now() - 4000 };
         assert!(!stale.valid());
         for vol in [Some(0), Some(30), Some(60), Some(100), None] {
             play(&dir, 3, vol).unwrap();
             let req = tokio::time::timeout(std::time::Duration::from_millis(300), receive(&listener)).await.unwrap();
-            let frame = |allow| serde_json::from_slice::<serde_json::Value>(&req.frame(allow)).unwrap();
+            let frame = |allow| serde_json::from_slice::<serde_json::Value>(&req.frame(allow, req.pick)).unwrap();
             assert_eq!(frame(true)["md"]["preview"], 3);
             assert_eq!(frame(false)["md"]["preview"], 0);
             assert_eq!(frame(true)["md"].get("vol").and_then(|v| v.as_u64()), vol.map(u64::from));

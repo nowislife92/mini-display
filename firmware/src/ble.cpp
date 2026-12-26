@@ -152,6 +152,9 @@ static char mac_str[18];
 static Preferences prefs;
 static char owner_addr[18] = {0};   // owner identity address, e.g. "aa:bb:cc:dd:ee:ff"
 static bool owner_set = false;
+// Set while the pairing is being cleared: a late write from the old owner
+// must not claim the board again. The next connection may.
+static std::atomic<bool> claims_held(false);
 static const char* ZERO_ADDR = "00:00:00:00:00:00";
 
 static void save_owner() {
@@ -297,6 +300,7 @@ static NotifySubscribers tx_subscribers;
 class ServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
         state = BLE_STATE_CONNECTED;
+        claims_held = false;
         Serial.printf("BLE: connected from %s (active=%u)\n",
             info.getAddress().toString().c_str(),
             (unsigned)s->getConnectedCount());
@@ -380,6 +384,8 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         }
         if (id == ZERO_ADDR) return;
         if (!owner_set) {
+            // This also reports a pairing that failed or timed out.
+            if (!info.isEncrypted() || claims_held) return;
             claim_owner(id);
         } else if (strcmp(id.c_str(), owner_addr) != 0) {
             Serial.printf("BLE: rejecting non-owner %s (owner=%s)\n", id.c_str(), owner_addr);
@@ -414,10 +420,10 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             Serial.println("BLE: dropping RX write from unencrypted link");
             return;
         }
-        if (!owner_set && id != ZERO_ADDR) {
+        if (!owner_set && !claims_held && id != ZERO_ADDR) {
             claim_owner(id);
         }
-        if (owner_set && strcmp(id.c_str(), owner_addr) != 0) {
+        if (!owner_set || strcmp(id.c_str(), owner_addr) != 0) {
             Serial.printf("BLE: dropping RX write from non-owner %s\n", id.c_str());
             return;
         }
@@ -669,6 +675,7 @@ const char* ble_get_mac_address(void) {
 }
 
 void ble_clear_bonds(void) {
+    claims_held = true;
     // Delete bonds one at a time (always index 0: each delete shifts the list)
     // and report failures: deleteAllBonds() bails silently on the first error,
     // leaving a stale bond in NVS that breaks re-pairing.
@@ -750,9 +757,8 @@ void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn) {
 
 bool ble_send_json(const char* json) {
     if (state != BLE_STATE_CONNECTED || !tx_char || !json) return false;
-    tx_char->setValue(json);
-    const NimBLEAttValue v = tx_char->getValue();
-    const bool sent = tx_subscribers.send_owner(tx_char, v.data(), v.size());
+    // Notify without storing it: anyone in range can read TX.
+    const bool sent = tx_subscribers.send_owner(tx_char, (const uint8_t*)json, strlen(json));
     if (!strstr(json, "\"wifi\":"))
         Serial.printf("BLE: %s %s\n", sent ? "sent" : "no owner for", json);
     return sent;

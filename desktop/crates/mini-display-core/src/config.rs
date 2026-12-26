@@ -18,6 +18,19 @@ use crate::paths::Paths;
 use crate::platform::Appearance;
 use crate::themes::{self, FollowTheme, ThemePreset};
 
+/// The highest sound number: 0 None, 1 Strike, 2 Rise, 3 Fall, 4 Pluck,
+/// 5 Glass, 6 Double tap, 7 Knock, 8 Chord, 9 Bell.
+pub const SOUND_LAST: u8 = 9;
+/// Bell came with mini-2.9.9. An older board turns down the whole settings
+/// write over a number it doesn't know, so it gets Glass, the closest.
+pub fn sound_for_board(pick: u8, bell: bool) -> u8 {
+    if pick == 9 && !bell {
+        5
+    } else {
+        pick
+    }
+}
+
 /// Default seconds between `/usage` polls while a session is working
 /// (`cadence::Cadence::default().working`).
 pub const DEFAULT_POLL_INTERVAL: u64 = 180;
@@ -872,7 +885,13 @@ pub struct Settings {
     /// The quiet hours silence the dings (`quiet_sound`), apart from
     /// display sleep. Default: on when display sleep follows them.
     pub quiet_sound: bool,
+    /// Every sound is off until then (`mute_until`: unix seconds, or `on`,
+    /// here [`MUTE_ON`]). The menu bar panel's speaker sets it.
+    pub mute_until: Option<i64>,
 }
+
+/// Muted until someone turns the sounds back on.
+pub const MUTE_ON: i64 = i64::MAX;
 
 /// The Desk Status server's address by default.
 pub const DEFAULT_DESK_URL: &str = "http://localhost:4777";
@@ -1138,6 +1157,11 @@ impl Settings {
         }
     }
 
+    /// The end of a mute that is on at `now`.
+    pub fn muted(&self, now: i64) -> Option<i64> {
+        self.mute_until.filter(|t| *t > now)
+    }
+
     /// Look up any notification sound by event number.
     pub fn event_sound(&self, i: usize) -> u8 {
         self.sounds.iter().chain(self.other_sounds.iter()).nth(i).copied().unwrap_or_default()
@@ -1206,7 +1230,7 @@ impl Settings {
                 ("sound_weather", 0),
             ]
             .map(|(key, default)| {
-                cfg.get(key).and_then(|v| v.parse::<u8>().ok()).filter(|n| *n <= 8).unwrap_or(default)
+                cfg.get(key).and_then(|v| v.parse::<u8>().ok()).filter(|n| *n <= SOUND_LAST).unwrap_or(default)
             }),
             menu_key: match cfg.get("menu_key") {
                 Some("off") => String::new(),
@@ -1226,7 +1250,7 @@ impl Settings {
                 ("sound_warning", 3),
             ]
             .map(|(key, default)| {
-                cfg.get(key).and_then(|s| s.parse::<u8>().ok()).filter(|n| *n <= 8).unwrap_or(default)
+                cfg.get(key).and_then(|s| s.parse::<u8>().ok()).filter(|n| *n <= SOUND_LAST).unwrap_or(default)
             }),
             app_appearance: match cfg.get("app_appearance") {
                 Some("light") => 1,
@@ -1330,6 +1354,7 @@ impl Settings {
                 .map(|s| s.trim_end_matches('/').to_owned())
                 .unwrap_or_else(|| DEFAULT_DESK_URL.to_owned()),
             orca_chats: on_off(cfg.get("orca_chats"), true),
+            mute_until: cfg.get("mute_until").and_then(|v| if v == "on" { Some(MUTE_ON) } else { v.parse().ok() }),
             brightness_day: level(cfg.get("board_brightness_day"), 8),
             brightness_night: level(cfg.get("board_brightness_night"), 1),
             quiet_sound: on_off(
@@ -1647,6 +1672,13 @@ impl Settings {
         if current.brightness_day != self.brightness_day {
             cfg.set("board_brightness_day", &self.brightness_day.min(BRIGHT_STEPS - 1).to_string());
         }
+        match self.mute_until {
+            Some(at) if current.mute_until != Some(at) => {
+                cfg.set("mute_until", &if at == MUTE_ON { "on".into() } else { at.to_string() });
+            }
+            None if cfg.get("mute_until").is_some() => cfg.remove("mute_until"),
+            _ => {}
+        }
         if current.quiet_sound != self.quiet_sound {
             cfg.set("quiet_sound", oo(self.quiet_sound));
         }
@@ -1924,7 +1956,27 @@ mod tests {
     }
 
     #[test]
+    fn mute_is_temporary_and_leaves_the_sounds_alone() {
+        let mut cfg = ConfigFile::parse("sound_chat = 4\n");
+        let mut s = settings("sound_chat = 4\n");
+        assert_eq!((s.mute_until, s.muted(0)), (None, None));
+        for (until, text) in [(1_790_000_000, "1790000000"), (MUTE_ON, "on")] {
+            s.mute_until = Some(until);
+            s.apply_to(&mut cfg, &paths());
+            assert_eq!((cfg.get("mute_until"), cfg.get("sound_chat")), (Some(text), Some("4")));
+            assert_eq!(settings(&cfg.render()).muted(1_789_999_999), Some(until));
+        }
+        s.mute_until = Some(1_790_000_000);
+        assert_eq!(s.muted(1_790_000_000), None, "over by itself");
+        s.mute_until = None;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("mute_until"), None);
+    }
+
+    #[test]
     fn ding_defaults_preserve_explicit_sounds_and_legacy_mutes() {
+        let bell = settings("sound_chat = 9\nsound_back = 10\nsound_limit = 9\n");
+        assert_eq!((bell.sounds, bell.other_sounds), ([9, 2, 3], [9, 6, 0]));
         let fresh = settings("");
         assert_eq!(fresh.sounds, [1, 2, 3]);
         assert_eq!(fresh.other_sounds, [7, 6, 0]);

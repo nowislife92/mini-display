@@ -128,9 +128,9 @@ impl SettingsView {
         s.error = None;
         s.revealed = false;
         if locked {
-            window.focus(&self.wifi_focus[usize::from(!s.manual)]);
+            window.focus(&self.wifi_focus[usize::from(!s.manual)], cx);
         } else {
-            window.focus(&self.reset_focus);
+            window.focus(&self.reset_focus, cx);
         }
         cx.notify()
     }
@@ -151,7 +151,7 @@ impl SettingsView {
         }
         // The pending view removes the button and password field. Keep
         // Escape and Tab routed through the sheet after a failed join.
-        window.focus(&self.reset_focus);
+        window.focus(&self.reset_focus, cx);
         if !self.usb {
             w.error = Some("Demo only. No network was sent.".into());
             cx.notify();
@@ -181,7 +181,7 @@ impl SettingsView {
     }
     pub(super) fn network_sheet(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.wifi.as_mut().is_some_and(|s| std::mem::take(&mut s.retry_focus)) {
-            window.focus(&self.wifi_focus[1]);
+            window.focus(&self.wifi_focus[1], cx);
         }
         let view = window.viewport_size();
         let s = self.wifi.as_ref().unwrap();
@@ -364,7 +364,7 @@ impl SettingsView {
                             }),
                         ))
                     })
-                    .on_click(move |_, w, _| w.focus(&focus))
+                    .on_click(move |_, w, cx| w.focus(&focus, cx))
                     .on_key_down(cx.listener(move |v, e: &KeyDownEvent, w, cx| {
                         if v.wifi_pending {
                             return;
@@ -377,10 +377,10 @@ impl SettingsView {
                         let k = &e.keystroke;
                         match k.key.as_str() {
                             "escape" => v.wifi = None,
-                            "enter" if i == 0 => w.focus(&v.wifi_focus[1]),
+                            "enter" if i == 0 => w.focus(&v.wifi_focus[1], cx),
                             "enter" => v.send_network(w, cx),
-                            "a" if k.modifiers.secondary() => f.select_all(),
-                            "v" if k.modifiers.secondary() => {
+                            "a" if k.modifiers.secondary(cx) => f.select_all(),
+                            "v" if k.modifiers.secondary(cx) => {
                                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                                     f.insert(&text)
                                 }
@@ -459,7 +459,7 @@ impl SettingsView {
                         ButtonKind::Normal,
                         true,
                         cx.listener(|v, _, window, cx| {
-                            window.focus(&v.reset_focus);
+                            window.focus(&v.reset_focus, cx);
                             if let Some(s) = &mut v.wifi {
                                 s.picked = false;
                                 s.fields[1] = field_value("");

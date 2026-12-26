@@ -16,10 +16,12 @@
 #include <ESPmDNS.h>
 #include <esp_http_server.h>
 #include <esp_random.h>
-#include <mbedtls/gcm.h>
-#include <mbedtls/hkdf.h>
 #include <mbedtls/platform_util.h>
+#include "mini_crypto.h"
 #include <atomic>
+#include <mutex>
+#include <lwip/sockets.h>
+#include <nvs.h>
 #include <esp_heap_caps.h>
 #include <esp_err.h>
 #include "ui_v2.h"
@@ -150,18 +152,7 @@ bool crypt_frame(Peer* p, bool sending, uint8_t* input, uint8_t* output, size_t 
     auto& count = sending ? p->out : p->in;
     if (count == UINT64_MAX) return false;
     nonce(iv, sending, count++);
-    mbedtls_gcm_context g;
-    mbedtls_gcm_init(&g);
-    int rc = mbedtls_gcm_setkey(&g, MBEDTLS_CIPHER_ID_AES, p->key, 128);
-    if (!rc) {
-        if (sending)
-            rc = mbedtls_gcm_crypt_and_tag(&g, MBEDTLS_GCM_ENCRYPT, n, iv, 12, nullptr, 0, input, output, 16,
-                                           output + n);
-        else
-            rc = mbedtls_gcm_auth_decrypt(&g, n, iv, 12, nullptr, 0, input + n, 16, input, output);
-    }
-    mbedtls_gcm_free(&g);
-    return rc == 0;
+    return aes128_gcm(sending, p->key, iv, input, n, output);
 }
 bool emit(Peer* p, const char* s) {
     size_t n = strlen(s);
@@ -182,20 +173,55 @@ void transmit(void* arg) {
     }
     free(m);
 }
+// Sockets whose peer has not proved it holds the key yet.
+constexpr int SOCKETS = 4;
+struct Stranger {
+    int fd = -1;
+    uint32_t since = 0;
+};
+Stranger strangers[SOCKETS];
+std::mutex strangers_lock;
+void forget_stranger(int fd) {
+    std::lock_guard<std::mutex> hold(strangers_lock);
+    for (auto& s : strangers)
+        if (s.fd == fd) s.fd = -1;
+}
+esp_err_t on_open(httpd_handle_t, int fd) {
+    std::lock_guard<std::mutex> hold(strangers_lock);
+    for (auto& s : strangers) {
+        if (s.fd >= 0) continue;
+        s = {fd, millis()};
+        return ESP_OK;
+    }
+    return ESP_FAIL;
+}
+void on_close(httpd_handle_t, int fd) {
+    forget_stranger(fd);
+    close(fd);
+}
+// From the loop: the server's one task may be waiting on such a socket.
+// Shutting it down ends that read, and the server then closes it.
+void drop_strangers(uint32_t older_than) {
+    std::lock_guard<std::mutex> hold(strangers_lock);
+    for (auto& s : strangers)
+        if (s.fd >= 0 && uint32_t(millis() - s.since) >= older_than) shutdown(s.fd, SHUT_RDWR);
+}
 esp_err_t websocket(httpd_req_t* req) {
-    if (req->method == HTTP_GET) {
-        auto* p = static_cast<Peer*>(calloc(1, sizeof(Peer)));
+    // A plain request. From ESP-IDF 6.0.1 the handshake itself never gets
+    // here, so the first frame sets up the session.
+    if (req->method == HTTP_GET) return ESP_FAIL;
+    auto* p = static_cast<Peer*>(req->sess_ctx);
+    if (!p) {
+        p = static_cast<Peer*>(calloc(1, sizeof(Peer)));
         if (!p) return ESP_FAIL;
         p->fd = httpd_req_to_sockfd(req);
         do { p->id = ++serial; } while (!p->id);
         req->sess_ctx = p;
         req->free_ctx = release;
-        return ESP_OK;
     }
-    auto* p = static_cast<Peer*>(req->sess_ctx);
     uint8_t raw[516];
     httpd_ws_frame_t frame{};
-    if (!p || httpd_ws_recv_frame(req, &frame, 0) != ESP_OK || !frame.final ||
+    if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK || !frame.final ||
         frame.type != HTTPD_WS_TYPE_BINARY || frame.len < 16)
         return ESP_FAIL;
     // Only DATA from the owner who started this update can exceed the
@@ -227,8 +253,7 @@ esp_err_t websocket(httpd_req_t* req) {
         memcpy(salt, raw, 16);
         esp_fill_random(salt + 16, 16);
         const uint8_t label[] = "Mini Display v1";
-        if (mbedtls_hkdf(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), salt, 32, cfg.key, 32, label,
-                         sizeof(label) - 1, p->key, 16))
+        if (!hkdf_sha256_16(salt, 32, cfg.key, label, sizeof(label) - 1, p->key))
             return ESP_FAIL;
         Serial.printf("[%lu ms] Wi-Fi first byte\n",millis());
         p->salted = true;
@@ -256,6 +281,7 @@ esp_err_t websocket(httpd_req_t* req) {
         if (active_fd >= 0 && active_fd != p->fd) httpd_sess_trigger_close(server, active_fd);
         active_fd = p->fd;
         p->verified = true;
+        forget_stranger(p->fd);
         owner = p->id;
     } else {
         if (owner != p->id) return ESP_FAIL;
@@ -265,6 +291,7 @@ esp_err_t websocket(httpd_req_t* req) {
 }
 bool stop_server() {
     if (server) {
+        drop_strangers(0);
         const auto err = httpd_stop(server);
         if (err != ESP_OK) {
             Serial.printf("Wi-Fi stop failed: %s\n", esp_err_to_name(err));
@@ -290,11 +317,14 @@ bool start_listener() {
     conf.server_port = 4280;
     conf.ctrl_port = 34280;
     conf.max_uri_handlers = 1;
-    conf.max_open_sockets = 2;  // current owner plus one authenticating replacement
+    // The owner, and others still proving themselves. Never purge the least
+    // recently used: that let anyone on the network push the owner out.
+    conf.max_open_sockets = SOCKETS;
+    conf.open_fn = on_open;
+    conf.close_fn = on_close;
     conf.stack_size = 6144;
     conf.recv_wait_timeout = 3;
     conf.send_wait_timeout = 3;
-    conf.lru_purge_enable = true;
     // IDF 5.5.4 opens its sockets before allocating the HTTP task. If task
     // creation fails it frees the context but leaves the listener bound.
     // Do not compete with the two radios for a contiguous 6 KiB of SRAM.
@@ -356,7 +386,29 @@ void join() {
     if (rc == WL_CONNECT_FAILED) failure = 2;
     else prepare_bonjour();
 }
+// Removing a key only marks it. Erase the old bytes, a Wi-Fi password too.
+void purge_removed() {
+    nvs_handle_t h;
+    if (nvs_open("mini", NVS_READWRITE, &h) != ESP_OK) return;
+    const esp_err_t err = nvs_purge_all(h);
+    if (err != ESP_OK) Serial.printf("Wi-Fi: purge failed: %s\n", esp_err_to_name(err));
+    nvs_close(h);
+}
 } // namespace
+bool wifi_needs_tap() {
+    Preferences p;
+    if (!p.begin("mini", true)) return true;
+    const bool on = p.getBool("tap", false);
+    p.end();
+    return on;
+}
+bool wifi_set_needs_tap(bool on) {
+    Preferences p;
+    if (!p.begin("mini", false)) return false;
+    const bool ok = on ? p.putBool("tap", true) == 1 : !p.isKey("tap") || p.remove("tap");
+    p.end();
+    return ok;
+}
 void wifi_start() {
     if (!board_caps().has_wifi) return;
     WiFi.onEvent(

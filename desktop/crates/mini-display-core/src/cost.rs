@@ -10,6 +10,7 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::Arc,
     time::UNIX_EPOCH,
 };
 
@@ -153,7 +154,43 @@ impl Log {
     }
 }
 fn hash(path: &Path) -> String {
-    format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
+    hex(&Sha256::digest(path.as_os_str().as_encoded_bytes()).into())
+}
+/// A request's hashed identity. Its hex form, the key in the receipts file,
+/// sorts in the same order.
+type Id = [u8; 32];
+fn id(key: &str) -> Id {
+    Sha256::digest(key.as_bytes()).into()
+}
+fn hex(id: &Id) -> String {
+    use std::fmt::Write;
+    id.iter().fold(String::with_capacity(64), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+/// A [`Row`] without its text. Hundreds of thousands are held at once, and
+/// they share a handful of model names.
+struct Request {
+    ts: i64,
+    model: Arc<str>,
+    counts: Tokens,
+    incomplete: bool,
+    side: bool,
+    subagent: bool,
+}
+impl Request {
+    fn row(&self) -> Row {
+        Row {
+            ts: self.ts,
+            billed_on: None,
+            model: self.model.to_string(),
+            counts: self.counts,
+            key: None,
+            incomplete: self.incomplete,
+            side: self.side,
+        }
+    }
 }
 fn compressed(p: &Path) -> bool {
     p.file_name().is_some_and(|s| s.to_string_lossy().ends_with(".jsonl.zst"))
@@ -181,6 +218,10 @@ fn discover(path: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     }
     Ok(())
 }
+/// Streamed: a long session's rows take tens of megabytes.
+fn saved_log(path: &Path) -> Option<Log> {
+    serde_json::from_reader(BufReader::with_capacity(128 * 1024, File::open(path).ok()?)).ok()
+}
 fn read_log(file: &Path, cache: &Path, codex: bool, cut: i64) -> io::Result<Log> {
     let mut reader = BufReader::with_capacity(128 * 1024, File::open(file)?);
     let m = reader.get_ref().metadata()?;
@@ -192,7 +233,7 @@ fn read_log(file: &Path, cache: &Path, codex: bool, cut: i64) -> io::Result<Log>
 
     let stamp = (id.0, id.1, m.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64, m.len());
     let path = cache.join(hash(file));
-    let mut log: Log = fs::read(&path).ok().and_then(|s| serde_json::from_slice(&s).ok()).unwrap_or_default();
+    let mut log: Log = saved_log(&path).unwrap_or_default();
     if log.stamp == stamp {
         return Ok(log);
     }
@@ -239,10 +280,15 @@ fn read_log(file: &Path, cache: &Path, codex: bool, cut: i64) -> io::Result<Log>
     log.rows.retain(|r| r.ts >= cut);
     log.stamp = stamp;
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    if let Ok(bytes) = serde_json::to_vec(&log) {
-        if fs::write(&tmp, bytes).is_ok() {
-            let _ = fs::rename(tmp, path);
-        }
+    let write = || -> io::Result<()> {
+        use io::Write;
+        let mut out = io::BufWriter::new(File::create(&tmp)?);
+        serde_json::to_writer(&mut out, &log)?;
+        out.flush()
+    };
+    match write() {
+        Ok(()) => drop(fs::rename(tmp, path)),
+        Err(_) => drop(fs::remove_file(tmp)),
     }
     Ok(log)
 }
@@ -303,55 +349,196 @@ pub fn root(dir: &Path, codex: bool) -> PathBuf {
     let path = if codex { dir.to_owned() } else { dir.join("projects") };
     path.canonicalize().unwrap_or(path)
 }
-// Keep a rolling index separately from the append-only daily history.
-// Only one metering row per hashed request survives. No conversation content.
-fn reconcile(
-    path: &Path,
-    incoming: BTreeMap<String, Row>,
-    cut: i64,
-    report: &mut Report,
-) -> io::Result<BTreeMap<String, Row>> {
-    use std::io::Write;
-    let mut rows: BTreeMap<String, Row> = match File::open(path) {
-        Ok(f) => serde_json::from_reader(BufReader::new(f))?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
-        Err(e) => return Err(e),
-    };
-    let before = rows.len();
-    rows.retain(|_, r| r.ts >= cut);
-    let mut changed = before != rows.len();
-    let day = |ts| DateTime::from_timestamp_millis(ts).map(|t| t.with_timezone(&Local).date_naive());
-    for r in rows.values_mut().filter(|r| r.billed_on.is_none()) {
-        r.billed_on = day(r.ts);
-        changed = true;
-    }
-    for (k, mut r) in incoming {
-        r.billed_on = rows.get(&k).and_then(|old| old.billed_on).or_else(|| day(r.ts));
-        if let Some(old) = rows.get(&k) {
-            if *old == r || (!old.incomplete && r.incomplete) {
-                continue;
+fn local_day(ts: i64) -> Option<NaiveDate> {
+    DateTime::from_timestamp_millis(ts).map(|t| t.with_timezone(&Local).date_naive())
+}
+/// Running totals over the merged requests, one row at a time.
+#[derive(Clone)]
+struct Tally {
+    report: Report,
+    models: BTreeMap<String, Totals>,
+    rows: usize,
+    codex: bool,
+}
+impl Tally {
+    fn add(&mut self, row: &Row) {
+        self.rows += 1;
+        let Some(day) = row.billed_on.or_else(|| local_day(row.ts)) else { return };
+        let Some(total) = self.report.days.get_mut(&day) else { return };
+        let codex = self.codex;
+        total.count(row, codex);
+        self.report.month.count(row, codex);
+        for models in [&mut self.models, self.report.models.entry(day).or_default()] {
+            if !models.contains_key(&row.model) {
+                models.insert(row.model.clone(), Totals::default());
             }
-            if let Some(date) = old.billed_on {
-                report.revised.insert(date);
+            models.get_mut(&row.model).expect("just added").count(row, codex);
+        }
+        for (end, w) in &mut self.report.windows {
+            if (*end - crate::runs_out::WEEK_SECS..*end).contains(&row.ts.div_euclid(1000)) {
+                w.count(row, codex);
             }
         }
-        rows.insert(k, r);
-        changed = true;
     }
-    if changed {
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+}
+
+/// One pass over the saved receipts and the requests just read, both in key
+/// order, holding a single saved row at a time.
+struct Merge<'a, W> {
+    incoming: std::iter::Peekable<std::collections::btree_map::Iter<'a, Id, Request>>,
+    /// Hex form of the next incoming key.
+    next: Option<String>,
+    last: Option<String>,
+    cut: i64,
+    changed: bool,
+    /// None: only find out whether anything changed, and stop once it has.
+    out: Option<W>,
+    first: bool,
+    tally: Tally,
+}
+impl<'a, W: io::Write> Merge<'a, W> {
+    fn new(incoming: &'a BTreeMap<Id, Request>, cut: i64, out: Option<W>, tally: Tally) -> Self {
+        let mut incoming = incoming.iter().peekable();
+        let next = incoming.peek().map(|(k, _)| hex(k));
+        Self { incoming, next, last: None, cut, changed: false, out, first: true, tally }
+    }
+    fn stop(&self) -> bool {
+        self.changed && self.out.is_none()
+    }
+    fn take(&mut self) -> Option<(String, Row)> {
+        let key = self.next.take()?;
+        let (_, request) = self.incoming.next()?;
+        self.next = self.incoming.peek().map(|(k, _)| hex(k));
+        let mut row = request.row();
+        row.billed_on = local_day(row.ts);
+        Some((key, row))
+    }
+    fn emit(&mut self, key: &str, row: &Row) -> io::Result<()> {
+        if let Some(out) = &mut self.out {
+            out.write_all(if self.first { b"{" } else { b"," })?;
+            serde_json::to_writer(&mut *out, key)?;
+            out.write_all(b":")?;
+            serde_json::to_writer(&mut *out, row)?;
+        }
+        self.first = false;
+        self.tally.add(row);
+        Ok(())
+    }
+    /// The requests that sort before `key`, or all that are left.
+    fn before(&mut self, key: Option<&str>) -> io::Result<()> {
+        while self.next.as_deref().is_some_and(|n| key.is_none_or(|k| n < k)) {
+            self.changed = true;
+            if self.stop() {
+                return Ok(());
+            }
+            if let Some((key, row)) = self.take() {
+                self.emit(&key, &row)?;
+            }
+        }
+        Ok(())
+    }
+    fn saved(&mut self, key: String, mut old: Row) -> io::Result<()> {
+        if self.last.as_ref().is_some_and(|last| *last >= key) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "saved requests are out of order"));
+        }
+        if old.ts < self.cut {
+            self.changed = true;
+        } else {
+            self.before(Some(&key))?;
+            if old.billed_on.is_none() {
+                old.billed_on = local_day(old.ts);
+                self.changed = true;
+            }
+            // Saved before the price table knew the model, so under its dated name.
+            let model = pricing::normalize(&old.model);
+            if model != old.model {
+                old.model = model;
+                self.tally.report.revised.extend(old.billed_on);
+                self.changed = true;
+            }
+            if self.next.as_ref() == Some(&key) {
+                if let Some((_, mut row)) = self.take() {
+                    row.billed_on = old.billed_on.or(row.billed_on);
+                    if old != row && (old.incomplete || !row.incomplete) {
+                        self.tally.report.revised.extend(old.billed_on);
+                        self.changed = true;
+                        old = row;
+                    }
+                }
+            }
+            if !self.stop() {
+                self.emit(&key, &old)?;
+            }
+        }
+        self.last = Some(key);
+        Ok(())
+    }
+    /// Run over the saved file. False: stopped at the first change.
+    fn run(&mut self, path: &Path) -> io::Result<bool> {
+        match File::open(path) {
+            Ok(f) => {
+                let mut de = serde_json::Deserializer::from_reader(BufReader::with_capacity(128 * 1024, f));
+                let read = serde::Deserializer::deserialize_map(&mut de, &mut *self);
+                if self.stop() {
+                    return Ok(false);
+                }
+                read?;
+                de.end()?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.changed = true,
+            Err(e) => return Err(e),
+        }
+        self.before(None)?;
+        if self.stop() {
+            return Ok(false);
+        }
+        if let Some(out) = &mut self.out {
+            out.write_all(if self.first { b"{}" } else { b"}" })?;
+            out.flush()?;
+        }
+        Ok(true)
+    }
+}
+impl<'de, W: io::Write> serde::de::Visitor<'de> for &mut Merge<'_, W> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("saved requests by key")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some((key, row)) = map.next_entry()? {
+            self.saved(key, row).map_err(serde::de::Error::custom)?;
+            if self.stop() {
+                return Err(serde::de::Error::custom("changed"));
+            }
+        }
+        Ok(())
+    }
+}
+// Keep a rolling index separately from the append-only daily history.
+// Only one metering row per hashed request survives. No conversation content.
+// The file reaches tens of megabytes: never load it whole.
+fn reconcile(path: &Path, incoming: &BTreeMap<Id, Request>, cut: i64, blank: Tally) -> io::Result<Tally> {
+    let mut look = Merge::<io::Sink>::new(incoming, cut, None, blank.clone());
+    if look.run(path)? {
+        return Ok(look.tally);
+    }
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let write = || {
         let mut opts = fs::OpenOptions::new();
 
         {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let mut out = io::BufWriter::new(opts.create(true).truncate(true).write(true).open(&tmp)?);
-        serde_json::to_writer(&mut out, &rows)?;
-        out.flush()?;
-        fs::rename(tmp, path)?;
-    }
-    Ok(rows)
+        let out = io::BufWriter::new(opts.create(true).truncate(true).write(true).open(&tmp)?);
+        let mut merge = Merge::new(incoming, cut, Some(out), blank);
+        merge.run(path)?;
+        fs::rename(&tmp, path)?;
+        Ok(merge.tally)
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
 }
 /// Run on a worker thread. Missing histories are unknown, unreadable histories fail.
 pub fn scan(
@@ -386,12 +573,22 @@ fn scan_inner(
         return Ok(None);
     }
     files.sort();
-    let cache = cache.join(format!("meter-{PARSER_REVISION}-{PRICE_TABLE_VERSION}-{codex}")).join(hash(&base));
+    let current = format!("meter-{PARSER_REVISION}-{PRICE_TABLE_VERSION}-{codex}");
+    remove_old_caches(cache, &current, codex);
+    let cache = cache.join(current).join(hash(&base));
     fs::create_dir_all(&cache)?;
     let today = now.date_naive();
     let cut = (now.timestamp() - 32 * 86400) * 1000;
-    let mut keyed = HashMap::<String, (Row, bool)>::new();
-    let mut incoming = BTreeMap::new();
+    let mut incoming = BTreeMap::<Id, Request>::new();
+    let mut names = HashSet::<Arc<str>>::new();
+    let mut compact = |r: Row, subagent| {
+        let model = names.get(r.model.as_str()).cloned().unwrap_or_else(|| {
+            let name: Arc<str> = r.model.into();
+            names.insert(name.clone());
+            name
+        });
+        Request { ts: r.ts, model, counts: r.counts, incomplete: r.incomplete, side: r.side, subagent }
+    };
     let mut report = Report { partial: !found, ..Default::default() };
     for path in files {
         if !codex && compressed(&path) {
@@ -411,9 +608,7 @@ fn scan_inner(
             Err(err) => {
                 report.partial = true;
                 log::warn!("Could not read one usage file, retaining cached readings: {err}");
-                let Some(old) =
-                    fs::read(cache.join(hash(&path))).ok().and_then(|b| serde_json::from_slice::<Log>(&b).ok())
-                else {
+                let Some(old) = saved_log(&cache.join(hash(&path))) else {
                     continue;
                 };
                 old
@@ -431,7 +626,7 @@ fn scan_inner(
                 let count = occurrences.entry((r.ts, r.counts)).or_insert(0usize);
                 let key = format!("{source}:{}:{:?}:{}", r.ts, r.counts, count);
                 *count += 1;
-                incoming.insert(hash(Path::new(&key)), r);
+                incoming.insert(id(&key), compact(r, sub));
                 continue;
             };
             if !r.incomplete || streams.get(&key).is_none_or(|old| old.incomplete) {
@@ -440,11 +635,12 @@ fn scan_inner(
         }
         for (key, r) in streams {
             // Paths are sorted, so the first file wins exact ties.
-            if keyed
+            let key = id(&key);
+            if incoming
                 .get(&key)
-                .is_none_or(|(old, old_sub)| (r.incomplete, r.side, sub) < (old.incomplete, old.side, *old_sub))
+                .is_none_or(|old| (r.incomplete, r.side, sub) < (old.incomplete, old.side, old.subagent))
             {
-                keyed.insert(key, (r, sub));
+                incoming.insert(key, compact(r, sub));
             }
         }
     }
@@ -456,31 +652,18 @@ fn scan_inner(
         let end = end + ((now.timestamp() - end).div_euclid(week) + 1).max(0) * week;
         report.windows = (0..4).map(|i| (end - i * week, Totals::default())).collect();
     }
-    let mut models = BTreeMap::<String, Totals>::new();
-    for (id, (row, _)) in keyed {
-        incoming.insert(hash(Path::new(&id)), row);
-    }
+    incoming.retain(|_, r| r.ts >= cut);
+    let mut tally = Tally { report, models: BTreeMap::new(), rows: 0, codex };
     if let Some(path) = receipts {
-        incoming = reconcile(&path, incoming, cut, &mut report)?;
-    }
-    if report.partial && incoming.is_empty() {
-        return Ok(None);
-    }
-    for row in incoming.into_values() {
-        let Some(t) = DateTime::from_timestamp_millis(row.ts) else { continue };
-        let day = row.billed_on.unwrap_or_else(|| t.with_timezone(&Local).date_naive());
-        let Some(total) = report.days.get_mut(&day) else {
-            continue;
-        };
-        total.count(&row, codex);
-        report.month.count(&row, codex);
-        models.entry(row.model.clone()).or_default().count(&row, codex);
-        report.models.entry(day).or_default().entry(row.model.clone()).or_default().count(&row, codex);
-        for (end, w) in &mut report.windows {
-            if (*end - week..*end).contains(&t.timestamp()) {
-                w.count(&row, codex);
-            }
+        tally = reconcile(&path, &incoming, cut, tally)?;
+    } else {
+        for request in incoming.values() {
+            tally.add(&request.row());
         }
+    }
+    let Tally { mut report, models, rows, .. } = tally;
+    if report.partial && rows == 0 {
+        return Ok(None);
     }
     if !report.partial && report.month.unpriced + report.month.incomplete == 0 {
         report.top_model = models
@@ -491,6 +674,19 @@ fn scan_inner(
             .map(|(m, _)| m);
     }
     Ok(Some(report))
+}
+
+/// Drop what an earlier parser or price table left. It is never read again
+/// and grows to hundreds of megabytes.
+fn remove_old_caches(cache: &Path, current: &str, codex: bool) {
+    for entry in fs::read_dir(cache).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let old =
+            name.to_str().is_some_and(|n| n != current && n.starts_with("meter-") && n.ends_with(&format!("-{codex}")));
+        if old && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Profile to canonical root, and one report per unique history.
@@ -596,7 +792,8 @@ fn persist(
             }
             for (end, t) in row.windows {
                 if end > now - 28 * 86400 {
-                    old.windows.retain(|(e, _)| *e != end);
+                    // The same reset, reported a second apart: the last one counts.
+                    old.windows.retain(|(e, _)| e.abs_diff(end) >= 120);
                     old.windows.push((end, t));
                 }
             }
@@ -702,18 +899,58 @@ mod tests {
     fn a_new_local_date_cannot_duplicate_a_saved_receipt() {
         let path = std::env::temp_dir().join(format!("mini-day-{}", std::process::id()));
         let old = NaiveDate::from_ymd_opt(2025, 2, 3).unwrap();
-        let row = |billed_on| Row {
-            ts: Local::now().timestamp_millis(),
-            billed_on,
+        let now = Local::now().timestamp_millis();
+        let request = |ts, counts, incomplete| Request {
+            ts,
             model: "m".into(),
-            counts: [5; 5],
-            key: None,
-            incomplete: false,
+            counts,
+            incomplete,
             side: false,
+            subagent: false,
         };
-        fs::write(&path, serde_json::to_vec(&BTreeMap::from([("r", row(Some(old)))])).unwrap()).unwrap();
-        let map = reconcile(&path, BTreeMap::from([("r".into(), row(None))]), 0, &mut Report::default()).unwrap();
-        assert_eq!(map["r"].billed_on, Some(old));
+        let blank = || Tally { report: Report::default(), models: BTreeMap::new(), rows: 0, codex: false };
+        let saved = |billed_on, r: &Request| Row { billed_on, ..r.row() };
+        let read = || serde_json::from_slice::<BTreeMap<String, Row>>(&fs::read(&path).unwrap()).unwrap();
+        let mut ids = ["a", "b", "c", "d"].map(id);
+        ids.sort_unstable();
+        let one = request(now, [5; 5], false);
+        let expired = request(1, [9; 5], false);
+        let file = BTreeMap::from([(hex(&ids[1]), saved(Some(old), &one)), (hex(&ids[2]), saved(Some(old), &expired))]);
+        fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        // Before, over and after the saved rows; the expired one goes.
+        let incoming = BTreeMap::from([
+            (ids[0], request(now, [1; 5], false)),
+            (ids[1], request(now, [5; 5], false)),
+            (ids[3], request(now, [2; 5], true)),
+        ]);
+        let t = reconcile(&path, &incoming, 100, blank()).unwrap();
+        assert_eq!((t.rows, t.report.revised.len()), (3, 0));
+        let map = read();
+        assert_eq!(map.keys().cloned().collect::<Vec<_>>(), [0, 1, 3].map(|i| hex(&ids[i])));
+        assert_eq!(map[&hex(&ids[1])].billed_on, Some(old));
+        // Nothing new: the file isn't written again.
+        let ino = || std::os::unix::fs::MetadataExt::ino(&path.metadata().unwrap());
+        let before = ino();
+        assert_eq!(reconcile(&path, &incoming, 100, blank()).unwrap().rows, 3);
+        assert_eq!(ino(), before);
+        // A correction keeps its first date, and an unfinished copy never
+        // replaces a finished request.
+        let incoming = BTreeMap::from([(ids[0], request(now, [0; 5], true)), (ids[1], request(now, [6; 5], false))]);
+        let t = reconcile(&path, &incoming, 100, blank()).unwrap();
+        assert_eq!((t.rows, t.report.revised), (3, HashSet::from([old])));
+        let map = read();
+        assert_eq!((map[&hex(&ids[0])].counts, map[&hex(&ids[1])].counts), ([1; 5], [6; 5]));
+        assert_eq!(map[&hex(&ids[1])].billed_on, Some(old));
+        // Saved under its dated name before the price table knew the model.
+        let dated = Row { model: "claude-opus-5-6-20261201".into(), ..saved(Some(old), &one) };
+        fs::write(&path, serde_json::to_vec(&BTreeMap::from([(hex(&ids[1]), dated)])).unwrap()).unwrap();
+        let t = reconcile(&path, &BTreeMap::new(), 100, blank()).unwrap();
+        assert_eq!((t.rows, t.report.month.unpriced, t.report.revised), (1, 0, HashSet::from([old])));
+        assert_eq!(read()[&hex(&ids[1])].model, "claude-opus-5-6");
+        // A damaged file is an error and stays as it is.
+        fs::write(&path, b"{\"a\":").unwrap();
+        assert!(reconcile(&path, &incoming, 100, blank()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{\"a\":");
         fs::remove_file(path).unwrap();
     }
     #[test]
@@ -736,8 +973,13 @@ mod tests {
         let path = root.join("one.jsonl");
         fs::write(&path, format!("{}\n", row(1))).unwrap();
         fs::write(root.join("subagents/copy.jsonl"), format!("{}\n", row(300))).unwrap();
+        for old in ["meter-0-0-false", "meter-0-0-true", "other"] {
+            fs::create_dir_all(dir.join("cache").join(old)).unwrap();
+        }
         let read = || scan(&dir, false, &dir.join("cache"), now, Some(now.timestamp() + 86400)).unwrap().unwrap();
         assert_eq!(read().month.tokens, 101);
+        let left = |n| dir.join("cache").join(n).exists();
+        assert_eq!([left("meter-0-0-false"), left("meter-0-0-true"), left("other")], [false, true, true]);
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         writeln!(file, "{}", row(3)).unwrap();
         let r = read();
@@ -755,6 +997,23 @@ mod tests {
         assert_eq!(reports[&root].month.tokens, 103);
         assert_eq!(reports[&root].windows[0].1.tokens, 103);
         assert_eq!(history.metadata().unwrap().len(), size);
+        // The same reset a second earlier, with more use: written once, and
+        // still the one read back later.
+        let end = reports[&root].windows[0].0;
+        let mut size = 0;
+        for i in 20..23 {
+            let more = Totals { tokens: 150, ..Default::default() };
+            let mut again =
+                BTreeMap::from([(root.clone(), Report { windows: vec![(end - 1, more)], ..Default::default() })]);
+            persist(&history, &index, &mut again, now.date_naive(), now.timestamp() + i).unwrap();
+            let len = history.metadata().unwrap().len();
+            assert!(size == 0 || size == len);
+            size = len;
+        }
+        reports.clear();
+        persist(&history, &index, &mut reports, now.date_naive(), now.timestamp() + 30).unwrap();
+        let same: Vec<_> = reports[&root].windows.iter().filter(|(e, _)| e.abs_diff(end) < 120).collect();
+        assert_eq!((same.len(), same[0].1.tokens), (1, 150));
         fs::remove_dir_all(dir).unwrap();
     }
 }

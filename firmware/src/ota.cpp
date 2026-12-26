@@ -6,7 +6,7 @@
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <lvgl.h>
-#include <mbedtls/sha256.h>
+#include "mini_crypto.h"
 #include <string.h>
 
 #include "ble.h"
@@ -78,7 +78,7 @@ static uint8_t* ring_buf = nullptr;
 static const esp_partition_t* target = nullptr;
 static esp_ota_handle_t handle = 0;
 static bool handle_open = false;
-static mbedtls_sha256_context sha;
+static Sha256 sha;
 static uint8_t want_sha[OTA_SHA_LEN];
 static uint32_t written = 0, last_ack = 0, image_size = 0;
 static uint32_t restart_at = 0;
@@ -295,7 +295,7 @@ static void stop(OtaErr code, const char* why) {
     portEXIT_CRITICAL(&lock);
     if (handle_open) esp_ota_abort(handle);
     handle_open = false;
-    mbedtls_sha256_free(&sha);
+    sha.stop();
     heap_caps_free(ring_buf);
     ring_buf = nullptr;
     Serial.printf("OTA: stopped at %lu of %lu bytes: %s\n", (unsigned long)written, (unsigned long)image_size, why);
@@ -358,8 +358,7 @@ static OtaErr start(const OtaBegin& b, uint16_t conn, uint16_t mtu) {
         return OTA_ERR_FLASH;
     }
     handle_open = true;
-    mbedtls_sha256_init(&sha);
-    mbedtls_sha256_starts(&sha, 0);
+    sha.start();  // a failure shows as a checksum mismatch at the end
     memcpy(want_sha, b.sha, sizeof(want_sha));
     image_size = b.size;
     written = last_ack = 0;
@@ -397,7 +396,7 @@ static void drain(void) {
             stop(err == ESP_ERR_OTA_VALIDATE_FAILED ? OTA_ERR_INVALID : OTA_ERR_FLASH, "write failed");
             return;
         }
-        mbedtls_sha256_update(&sha, stage, n);
+        sha.add(stage, n);
         written += n;
         portENTER_CRITICAL(&lock);
         flashed = written;
@@ -420,8 +419,7 @@ static void finish(uint16_t conn) {
     ota_ui_show(OTA_UI_VERIFYING, 100);
     lv_refr_now(nullptr);
     uint8_t got[OTA_SHA_LEN];
-    mbedtls_sha256_finish(&sha, got);
-    if (memcmp(got, want_sha, sizeof(got)) != 0) {
+    if (!sha.finish(got) || memcmp(got, want_sha, sizeof(got)) != 0) {
         stop(OTA_ERR_CHECKSUM, "checksum mismatch");
         return;
     }
@@ -445,7 +443,7 @@ static void finish(uint16_t conn) {
         stop(OTA_ERR_FLASH, "couldn't switch the boot slot");
         return;
     }
-    mbedtls_sha256_free(&sha);
+    sha.stop();
     portENTER_CRITICAL(&lock);
     state = RESTARTING;
     ring.buf = nullptr;
@@ -539,13 +537,18 @@ void ota_tick(void) {
                 return;
             }
             wifi_peer = peer;
+        } else {
+            wifi_peer = 0;
+        }
+        if (check != OTA_ERR_NONE || state != IDLE) {
+            // Refused above.
+        } else if (conn == OTA_WIFI_CONN && !wifi_needs_tap()) {
             const OtaErr err = start(b, conn, mtu);
             if (err != OTA_ERR_NONE) {
                 reply_error(err, conn, peer);
                 show_failed();
             }
         } else {
-            wifi_peer = 0;
             switch (ota_gate_begin(&gate, conn, millis())) {
             case OTA_GATE_ASK:
                 ask(b, conn, mtu);
@@ -575,6 +578,7 @@ void ota_tick(void) {
             allowed = false;
             ota_gate_end(&gate, true, now);
             Serial.println("OTA: allowed on the board");
+            if (asked_conn == OTA_WIFI_CONN) wifi_set_needs_tap(false);
             const OtaErr err = ota_power_ok(power_hal_battery_pct(), power_hal_is_vbus_in())
                                  ? start(asked, asked_conn, asked_mtu) : OTA_ERR_POWER;
             if (err != OTA_ERR_NONE) {

@@ -298,7 +298,11 @@ The exchange:
 ### Wi-Fi on mini-2.9.8 and later
 
 The owner confirms the update in the Mac app. The encrypted owner
-WebSocket carries the frames. No extra listener or board tap is needed.
+WebSocket carries the frames. No extra listener is needed, and usually no
+tap. After the network or its key is set over Bluetooth, the next Wi-Fi
+update asks on the board as a Bluetooth one does (CONFIRM, step 1), because
+anyone in range could have paired and set them. An allowed update, or setup
+over USB, ends that (mini-2.10.2 and later, NVS `mini`/`tap`).
 The first update from mini-2.9.7 requires USB. Subsequent updates are
 offered on Board only if the bundled version is newer.
 
@@ -344,8 +348,9 @@ ordinary usage can confirm an OTA restart.
   carries percent direction, offline clock, chat/back/forecast picks and
   rows of board label, local-wall reset epoch and seven daily token heights
   scaled to the largest day. Unknown reset is 0. Missing or shared history
-  is an empty array. Picks 0 through 8 select None, Strike, Rise, Fall,
-  Pluck, Glass, Double tap, Knock or Chord. The optional sens field sets
+  is an empty array. Picks 0 through 9 select None, Strike, Rise, Fall,
+  Pluck, Glass, Double tap, Knock, Chord or Bell. Bell needs mini-2.9.9;
+  the app sends an older board 5 instead, as it rejects an unknown pick. The optional sens field sets
   the knock threshold (0 Gentle, 1 Normal, 2 Firm). Omission keeps the saved
   choice, initially Normal. Picks, knock settings, percentage mode and the
   offline clock preference persist in board NVS.
@@ -355,6 +360,16 @@ ordinary usage can confirm an OTA restart.
   plays a pick through the quiet and night gates.
 
 The settings frame also accepts these optional fields under `md`.
+
+- `mute` is the minutes left of a temporary mute, 1 to 1440 (mini-2.10.3).
+  Every sound is off meanwhile and alerts still show. The board counts it
+  down in memory and never saves it. A settings frame without it ends it.
+  A mute without an end sends 1440 and all six picks as 0, which the board
+  saves, so it stays silent without the Mac too. Unmuting sends the picks again.
+
+- `{"md":{"usb":1}}` alone asks the board to let go of USB for half a second
+  and attach again (mini-2.10.5), when the port is listed on the Mac but
+  carries nothing. At most once a minute; an earlier repeat does nothing.
 
 - `extra` is a three-element list of sound picks for limit reached, question
   and weather. The defaults are 3, 6 and 0. The board accepts the original
