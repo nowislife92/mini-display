@@ -1,4 +1,4 @@
-// Controller mode: a host process (tools/simgrid) drives this sim over the
+// Controller mode: a host process (sim/check_*.py) drives this sim over the
 // socket in SIM_CTRL_FD, so many sims (one per panel size) can share one
 // clock, one payload stream and one set of inputs.
 //

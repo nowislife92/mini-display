@@ -588,6 +588,9 @@ pub struct Lan {
     // What `unconfirmed` was before the setup now under way.
     unconfirmed_before: Option<Profile>,
     dialing_unconfirmed: bool,
+    // Where Bonjour saw a board whose first setup got no reply. Not saved: it
+    // counts only once that board has proven its key.
+    found_ip: Option<IpAddr>,
     // What the running worker was given.
     dialed_key: Option<[u8; 32]>,
 }
@@ -618,6 +621,7 @@ impl Lan {
             unconfirmed,
             unconfirmed_before: None,
             dialing_unconfirmed: false,
+            found_ip: None,
             dialed_key: None,
         }
     }
@@ -940,7 +944,8 @@ impl Lan {
         // The saved address changes only after an authenticated Ready.
         let other = self.unconfirmed.as_ref().filter(|_| self.dialing_unconfirmed);
         let mut target = other.or(self.profile.as_ref())?.clone();
-        target.ip = hint.unwrap_or(target.ip);
+        let known = if target.ip.is_unspecified() { self.found_ip.unwrap_or(target.ip) } else { target.ip };
+        target.ip = hint.unwrap_or(known);
         Some(target)
     }
 
@@ -1018,11 +1023,9 @@ impl Lan {
             // While a worker is dialing, it consumes the same stream instead.
             let hint = self.bonjour.as_ref().and_then(|b| advertised_ip(b.events.try_iter(), &known.id));
             let no_address = known.ip.is_unspecified();
+            self.found_ip = hint.filter(|_| no_address).or(self.found_ip);
             // A first setup without a reply left no address, only the board's id.
-            // One found by its id is kept for the next tries, in memory only.
-            if let (Some(ip), None, Some(u)) = (hint, &self.profile, &mut self.unconfirmed) {
-                u.ip = ip;
-            } else if no_address {
+            if no_address && self.found_ip.is_none() {
                 if self.bonjour.as_ref().is_none_or(|b| b.events.is_disconnected()) && now >= self.retry {
                     self.bonjour = Bonjour::start();
                     self.retry = now + 30;
@@ -1154,6 +1157,18 @@ mod tests {
             lan.answer_from(&serde_json::json!({"ok":false,"err":"auth"}), true);
             let open = Lan::new(&root).unconfirmed.unwrap();
             assert_eq!((open.key, open.ssid.as_str()), (first, "First"));
+            // Seen by Bonjour: dialed there, but not written down yet.
+            if !known {
+                lan.found_ip = Some("192.0.2.77".parse().unwrap());
+                lan.pending = None;
+                let mut dialed = None;
+                lan.tick_with(60, false, false, |p, _, _| {
+                    dialed = Some(p.ip.to_string());
+                    None
+                });
+                assert_eq!(dialed.as_deref(), Some("192.0.2.77"));
+                assert!(Lan::new(&root).unconfirmed.unwrap().ip.is_unspecified());
+            }
             // Confirmed at last: saved, and nothing is left open.
             assert_eq!(send(&mut lan, 80, "New"), first);
             lan.answer_from(&serde_json::json!({"ok":true,"ip":"192.0.2.9","id":id}), true);

@@ -1,79 +1,43 @@
-# Clawdmeter
+# Mini Display
 
-A desk-side Claude Code usage monitor. ESP32-S3 / ESP32-C6 firmware
-(`firmware/`) shows usage meters and Clawd, Anthropic's pixel mascot; a Rust
-desktop app (`desktop/`) reads usage, follows Claude Code hook events and
-writes them to the device over BLE.
+A desk-side monitor for Claude and Codex limits, a fork of Clawdmeter.
+ESP32-S3 firmware (`firmware/`) draws the board; a Rust Mac app (`desktop/`)
+reads usage, follows Claude Code hooks and Orca chats, and writes to the
+board over Wi-Fi, with Bluetooth as the backup.
 
 ## Repo map
 
-- `firmware/`: PlatformIO firmware. Read `firmware/CLAUDE.md`; each board's
-  pins and hardware gotchas are in `firmware/src/boards/<env>/CLAUDE.md`.
-- `desktop/`: Rust workspace (tray, window, daemon, hooks, flasher). Read
-  `desktop/CLAUDE.md`.
-- `docs/`: `protocol.md` (BLE payload), `clawd-director.md` (everything Clawd
-  does), `porting/`, `fonts.md`, `development.md`, `user-guide.md`,
-  `daemon-parity.md` (the removed bash/Python daemons → the app).
-- `tools/`: asset converters, `ci/` (release and manifest scripts, with
-  unittests), `packaging/`. `research/clawd-official/`: the official Clawd
-  animation archive.
-- `docs/simulator.md`: simulator manual; `docs/sim-grid.md`: every panel at
-  once (`tools/simgrid/`).
+- `firmware/`: PlatformIO firmware. Read `firmware/CLAUDE.md`; the board's
+  pins and hardware gotchas are in
+  `firmware/src/boards/waveshare_amoled_216/CLAUDE.md`.
+- `desktop/`: Rust workspace for the Mac app. Read `desktop/CLAUDE.md`.
+- `docs/`: `user-guide.md`, `development.md`, `protocol.md` (everything sent
+  to the board), `simulator.md`, `clawd-director.md` (everything Clawd does),
+  `hal-contract.md` and `capability-flags.md` (board code), `fonts.md`,
+  `usability-test.md` (the test round on the real board and Mac).
+- `docs/decisions/`: the design record and the owner's decisions, by date.
+- `docs/images/`: the pictures the README and the user guide show.
+- `tools/`: the Clawd converter, `ci/` (scripts the workflows run, with
+  unittests), `packaging/` (icons, bundle, disk image, local signing).
+- `research/clawd-official/`: the official Clawd animation archive.
 
 Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 
-## Boards
+## Board
 
-| Env | Board | Notes |
-| --- | --- | --- |
-| `waveshare_amoled_216` | Waveshare ESP32-S3-Touch-AMOLED-2.16 | CO5300 480×480, CST9220 touch, IMU rotation |
-| `waveshare_amoled_18` | Waveshare ESP32-S3-Touch-AMOLED-1.8 | 368×448; two panel revisions, detected at boot |
-| `waveshare_amoled_216_c6` | Waveshare ESP32-C6-Touch-AMOLED-2.16 | C6 (no PSRAM), CO5300 480×480 |
-| `waveshare_amoled_18_c6` | Waveshare ESP32-C6-Touch-AMOLED-1.8 | C6 (no PSRAM), SH8601 368×448 |
-| `waveshare_amoled_206` | Waveshare ESP32-S3-Touch-AMOLED-2.06 | CO5300 410×502 watch, 32 MB flash |
-| `waveshare_lcd_154` | Waveshare ESP32-S3-Touch-LCD-1.54 | ST7789 SPI TFT 240×240, no PMU |
-| `waveshare_lcd_147` | Waveshare ESP32-S3-Touch-LCD-1.47 | JD9853 SPI TFT 320×172 landscape, no PMU, BOOT-as-PWR |
-| `waveshare_lcd_147_c6` | Waveshare ESP32-C6-Touch-LCD-1.47 | C6 (no PSRAM), JD9853 SPI TFT 320×172 landscape, BOOT (GPIO 9) as PWR |
-| `waveshare_lcd_4` | Waveshare ESP32-S3-Touch-LCD-4 | ST7701 RGB 480×480, one button; CH32V003 expander (V4.0: buzzer, opt-in battery via `BOARD_HAS_BATTERY`) or TCA9554 (earlier) |
-| `waveshare_lcd_21` | Waveshare ESP32-S3-Touch-LCD-2.1 / 2.1B | ST7701S RGB 480×480 round, CST820 touch, TCA9554, one button |
-| `waveshare_lcd_28c` | Waveshare ESP32-S3-Touch-LCD-2.8C | ST7701S RGB 480×480 round, GT911 touch, TCA9554, one button |
-| `lilygo_t4s3` | LILYGO T4-S3 | RM690B0 AMOLED 450×600, CST226SE touch, SY6970 charger |
-| `waveshare_lcd_183` | Waveshare ESP32-S3-Touch-LCD-1.83 | ST7789P SPI 240×284, CST816 touch, AXP2101 |
-| `waveshare_lcd_35_c` | Waveshare ESP32-S3-Touch-LCD-3.5-C | ST7796 SPI 320×480, FT6336 touch, AXP2101, QMI8658, ES8311 |
-| `esp32_s3_4848s040` | Guition-style ESP32-S3 4848S040 | ST7701S RGB 480×480, GT911 touch, no buttons readable |
-| `waveshare_amoled_143` | Waveshare ESP32-S3-Touch-AMOLED-1.43 | CO5300/SH8601 466×466 round, two revisions detected at boot, no PWR button |
-| `waveshare_amoled_132` | Waveshare ESP32-S3-Touch-AMOLED-1.32 | CO5300 466×466 round, CST820 touch, BOOT rotates the UI |
-| `waveshare_amoled_175c` | Waveshare ESP32-S3-Touch-AMOLED-1.75C | CO5300 466×466 round, CST9217 touch, AXP2101 |
-| `waveshare_amoled_175` | Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75-B | CO5300 466×466 round, CST9217 touch, AXP2101, IMU rotation, 16 MB flash |
-| `esp32_2432s024c`, `esp32_2432s024c_landscape` | Sunton ESP32-2432S024C | classic ESP32, no PSRAM, ST7789 SPI 240×320 / 320×240, CST820 touch |
-| `esp32_2432s028r`, `esp32_2432s028r_landscape` | Sunton ESP32-2432S028R (CYD) | classic ESP32, no PSRAM, ILI9341 SPI 240×320 / 320×240, resistive XPT2046 touch |
-| `m5sticks3` | M5Stack M5StickS3 | ST7789P3 SPI 135×240, no touch, M5PM1 PMIC, ES8311 chime |
-| `m5stack_fire` | M5Stack FIRE | ESP32 (classic, no S3), ILI9342C SPI 320×240, no touch, 3 buttons, IP5306 |
-| `m5stack_core2` | M5Stack Core2 (v1.0 / v1.1) | ESP32 (classic), ILI9342C SPI 320×240, FT6336U touch + 3 touch buttons, AXP192 or AXP2101 detected at boot, NS4168 I2S speaker |
-| `lilygo_t_display_s3` | LILYGO T-Display S3 (non-touch) | ST7789 i80 parallel 170×320, BOOT + a PWR-role key |
-| `waveshare_lcd_2` | Waveshare ESP32-S3-Touch-LCD-2 | ST7789T3 SPI 240×320, CST816D touch, no usable buttons |
-| `waveshare_epaper_154` | Waveshare ESP32-S3-ePaper-1.54 | SSD1681 e-paper 200×200, no touch, `minimal_ui` |
-| `waveshare_epaper_154_c6` | Waveshare ESP32-C6-ePaper-1.54 | C6 (no PSRAM), SSD1681 e-paper 200×200, panel power and battery latch on a TCA9554, ES8311 chime, `minimal_ui` |
-| `xingzhi_cube_183` | Xingzhi Cube 1.83 TFT WiFi | ST7789-type SPI 284×240 landscape, no touch, 3 buttons, battery ADC |
-| `freenove_s3_display_nontouch` | Freenove ESP32-S3 Display (FNK0104A, non-touch) | ILI9341 SPI 240×320, minimal UI, BOOT is the only button |
-| `sensecap_indicator_d1l` | Seeed SenseCap Indicator D1L | ST7701S RGB 480×480, FT6x36 touch, PCA9535; GPIO 38 key is the PWR role |
-| `spotpear_s3_154` | SpotPear ESP32-S3-LCD-1.54 MUMA | ST7789 SPI 240×240, CST816 touch, no PMU, BOOT only |
-| `sim` | SDL2 desktop simulator | `platform = native`, 480×480 by default |
-| `native` | Host unit tests | |
-
-A new port needs a board folder, an env, a board `CLAUDE.md`, original SVG
-art, and app/README/manifest entries: use the `porting-a-board` skill.
+One board: the Waveshare ESP32-S3-Touch-AMOLED-2.16, env
+`waveshare_amoled_216` (CO5300 480×480, CST9220 touch, AXP2101 power,
+QMI8658 motion sensor, ES8311 sound, three buttons). Two more envs run on the
+computer: `sim` (the SDL2 simulator) and `native` (host unit tests).
 
 ## Build and test
 
 ```bash
-pio run -d firmware                                  # default_envs: every hardware env + sim
-pio run -d firmware -e waveshare_amoled_216          # one board
+pio run -d firmware -e waveshare_amoled_216          # the board
 pio test -d firmware -e native                       # host tests; always pass -e native
 pio run -d firmware -e sim && (cd firmware && .pio/build/sim/program)   # simulator (SDL2 dev files)
-python3 tools/simgrid/simgrid.py serve               # every panel at once (docs/sim-grid.md)
-(cd desktop && cargo test --workspace --locked)      # fmt/clippy/Windows check: desktop/CLAUDE.md
-python3 -m unittest discover -s tools/ci/tests        # release/manifest scripts
+(cd desktop && cargo test --workspace --locked)      # fmt/clippy: desktop/CLAUDE.md
+python3 -m unittest discover -s tools/ci/tests        # CI scripts
 ```
 
 One test: `pio test -d firmware -e native -f test_layout` (a `firmware/test/`
@@ -81,11 +45,10 @@ folder name), `(cd desktop && cargo test -p mini-display-core <name>)`. The
 `native` env compiles only the Arduino-free sources listed in its
 `build_src_filter`; add a new pure source file there before testing it.
 
-Never leave a server running. `simgrid.py serve` is for a test only: stop it
-when the test ends. Show the owner mockups and pictures as HTML files opened
+Never leave a server running: one is for a test only. Show the owner mockups and pictures as HTML files opened
 from disk, never at a localhost address.
 
-A bare `pio test` runs every default env, hardware included. If `pio` isn't on
+A bare `pio test` includes the hardware env. If `pio` isn't on
 PATH, use `~/.platformio/penv/bin/pio` (or `brew install platformio`). Flashing and serial
 commands: `flashing-and-probing-boards` skill.
 
@@ -95,7 +58,10 @@ Keep one copy of each capture while it is under review. Delete scratch
 builds, raw simulator frames and allocation traces as soon as the needed
 measurements are recorded. On sign-off, remove that task's proof directory
 and remaining scratch files in the same turn. Preserve inputs that the next
-installation still needs. After verifying each installed release, run
+installation still needs. Never commit exports or screenshots; the only
+pictures in git are the ones the app, the board, the README or the guide show.
+There is no design file: the app and the board are the design, and
+`docs/decisions/` says why they look as they do. After verifying each installed release, run
 `cargo clean` in `desktop/` and remove `firmware/.pio` in that worktree.
 
 ## Device protocol
@@ -104,63 +70,30 @@ The app writes one complete JSON object per write to RX
 (`4c41555a-…-0002`); the firmware buffer is 512 B and the app caps writes at
 500. Every write is a full update. Fields and UUIDs: `docs/protocol.md`.
 
-- Usage: `s sr w wr wf st acct tp pd rd t tf lt so wo c ok` (`lt`: the time
-  for the reset lines alone, sent instead of `t` while the clock is off;
-  `so`/`wo`: minutes the clock moves before each reset, daylight saving). `sr`/`wr` = -1 means not
-  started or unknown. `wf` is Fable's weekly % of its own limit, drawn
-  inside the weekly bar at half its width (`FABLE_WEEKLY_SHARE_PCT` on both
-  sides); absent = unknown, never 0. `acct:"ent"` is a spend-capped
-  account: `s` is spend %, `tp/pd/rd` the billing period. `acct:"week"` has no 5-hour limit (verified
-  Ultra, the endpoint's `five_hour: null`): `s`/`sr` stay 0/-1 for older
-  firmware, and the device shows `w`/`wr` alone as its main meter.
-  `{"ok":false}` means no data.
-- Account, with two or more: `an` names the shown account (`~/.codex`,
-  ASCII, ≤ 24) and `al:1` marks it as the most recent one ("Auto: …").
-  The device shows the name for 3 s when either changes and in place of
-  every third verb (never over an alert, stale or minimal), and starts its
-  rate math over when a real sample comes from another account, so a switch
-  isn't a reset or a rise (unless two names come out the same after the
-  24-byte ASCII cut); a name appearing or going (an account added or
-  removed) starts it over too. Absent = one account or an older app.
-- Codex (a trial): `pv:"codex"` marks a Codex account's numbers (same usage
-  keys; the device draws its Codex screen and keeps them out of Clawd's rate
-  math), `rc`/`rx` its reset credits held and each held one's expiry date
-  (≤ 10; absent = unknown). Fable is Claude's: `wf`/`fc` are never sent
-  with `pv`, and the Codex screen never draws the strip.
-- Attention: `b` (alert chime), `m` (ASCII message), `x` (clear).
-- Fast clock: `a` (activity 0–3), `e` + `es` (event `p`/`s`/`b` and its
-  sequence), `n` (active sessions). `rp:1` marks the usage numbers as a replay
-  (heartbeats and writes between polls): the rate math and reset detector skip
-  them, but a new `es` in the same write still fires.
-- Device settings, on every data payload: `k1`/`k2`/`k3` (what the
-  primary, secondary and PWR buttons do: presets 0–7, keyboard shortcuts
-  and media keys as bit fields, `button_action.h`), `lv` (liveliness 1–5), `aa`
-  (attention animation seconds: 120, 30, 10, 0 = off; only his animation,
-  not the alert), `pm` (pace marker on the usage bars, `pace.h`), `rt`
-  (the reset lines: countdown, time or both, `reset_time.h`), `ss`
-  (screensaver quiet minutes, 0 = never), `pk` (face on tap), `ds` (display
-  sleep: 0 never, 1 through the quiet hours, 2 with the computer; with 1,
-  `qs`/`qe`, the minutes until the quiet hours next begin and end, which the
-  device counts down and never stores, `display_sleep.h`), `th`
-  (the palette, 11 hex colours run together, `theme_palette.h`; never any
-  other length, or older firmware drops it) and `fc` (the Fable overlay's
-  colour, 6 hex digits, `fable.h`). The device keeps them in NVS
-  (`clawd_prefs.cpp`) so they apply from boot.
-- Firmware updates over Bluetooth: INFO (`…-0005`, read: JSON `env ver rev
-  ota otav`, `ota` the update slot's bytes, 0 = USB only) and OTA (`…-0006`,
-  binary frames, the owner only); replies go on TX with a first byte ≥ 0x80.
-  `docs/protocol.md` "Firmware updates", `firmware/src/ota*.cpp`,
-  `mini-display-ble`'s `ota.rs`. Nothing is written until someone taps the
-  board or double-presses a button (CONFIRM, 30 s, `OtaGate`: one
-  connection's question, a 1 s settle, a 30 s pause after an unanswered one;
-  pairing alone isn't trusted to install code). A new image stays pending until the owner reconnects and a
-  payload parses (or a minute passes); a reset before that rolls it back.
-- Device → app: `0x01` on REQ (`…-0004`) when it has no data yet;
-  `{"dismiss":true}` on TX (`…-0003`) when a tap or the 2-minute timeout ends
-  an alert; `{"next":true}` on TX when a Next account button (preset 7) is
-  pressed, and the app saves the next `device_account`. The app clears its own alert and doesn't echo a clear back. Alerts
-  nobody clears expire in the app after 2 minutes (a test alert after 30 s);
-  if the device still shows one, the app sends `x`.
+`docs/protocol.md` explains every key. What to keep in mind:
+
+- `{"ok":false}` means no data, and an absent key means unknown; neither is ever
+  a zero. `sr`/`wr` = -1 means not started or unknown.
+- `rp:1` marks numbers sent again (heartbeats, writes between polls): the rate
+  math and the reset detector skip them, but a new event (`es`) in the same
+  write still fires.
+- `an` names the shown account. When a real sample comes from another account
+  the rate math starts over, so a switch is never a reset or a rise.
+- `pv:"codex"` marks a Codex account's numbers and keeps them out of Clawd's rate
+  math. `wf` (Fable's weekly % of its own limit) and `fc` are Claude's and never
+  sent with it. The board draws Fable as its own bar in the account detail; the
+  Mac draws it inside the weekly bar at half its width.
+- `acct:"ent"` is a spend-capped account, `acct:"week"` one without a 5-hour
+  limit.
+- `k1`/`k2`/`k3` are what the buttons do: 0 nothing, 6 Brightness, 7 Next
+  account, 8 Desk Status, 9 Hide chats / night (`button_action.h`). The old
+  keyboard and media codes mean nothing.
+- `th` is exactly 11 hex colours. The board keeps the device settings in NVS
+  (`clawd_prefs.cpp`), so they apply from boot.
+- An alert (`b`, `m`) ends with a tap, `x`, or after 2 minutes.
+- Updates: a Bluetooth update is written only after someone taps the board or
+  double-presses a button. A new image is kept once the owner's Mac reconnects
+  and a usage payload parses; without that it rolls back after 90 seconds.
 
 Adding or renaming a key means changing both sides: `mini-display-core`'s
 `keys_match_firmware_parser` test cross-checks the app's keys against
@@ -188,64 +121,44 @@ Adding or renaming a key means changing both sides: `mini-display-core`'s
   screensaver face is the exception: it's built from LVGL shapes and may be
   embellished. Board illustrations are original SVGs, never copied photos.
 - **Check UI changes yourself** before handing over: the
-  `verifying-firmware-ui` and `capturing-desktop-screenshots` skills.
+  `verifying-firmware-ui` skill for the board, `docs/usability-test.md` for
+  the Mac app.
   Simulator captures don't count as hardware testing.
 - Lint `.github/` changes with `actionlint` (and `shellcheck`) before pushing.
 
-## Pull requests
+## Commits and checks
 
-Use `.github/pull_request_template.md` and write for a reviewer seeing the
-change for the first time.
+All work happens on `dev`, the only branch. Write a commit for a reader who
+sees the change for the first time: what the product does now, and why.
 
-- Describe the end state: behaviour, structure and file paths. Leave out the
-  session history, abandoned approaches and checks CI already gates. Keep it
-  proportional to the change.
-- Add screenshots or photos when UI or device output changes (device output:
-  the `capturing-device-screenshots` skill, or photos). Label simulator captures as such.
-  Add a Mermaid diagram when it clarifies flow, state or architecture.
-- **Hardware testing**: the exact boards and revisions tested on real
-  hardware and what was verified, or "not tested on hardware".
-- **Agent review**: before opening the PR, have a subagent on a frontier
-  model such as Opus review everything the PR will contain (committed and
-  uncommitted). Ask for findings with a concrete failure scenario, fix what
-  holds up, and re-run the review if the fixes change the diff substantially.
-  Then tick the template's box and list only the findings left unfixed, with
-  why. If no subagent review could run, leave the box unticked and say why.
-  It is not human review.
-- **Human involvement**: how much the human author reviewed and QA'd, e.g.
-  "Agent-written; human reviewed the diff and tested pairing and touch on an
-  ESP32-S3-Touch-AMOLED-2.16." If none, "not reviewed by a human". Report
-  only confirmed involvement; approval to proceed is not review.
-- A new board also needs its buy link and preferably a photo of it running
-  Clawdmeter (say if there is none). A marketplace link (Amazon, AliExpress)
-  is fine when the maker has no store of its own. Its SVG and catalog entries
-  are part of the port, not follow-up work.
+- Each fix gets one independent check, never by its maker: a reader for
+  behaviour and data, a walk through the screen for anything visible. A
+  change with nothing to run says why it has no check.
+- Only a real board counts as hardware testing; label simulator captures as
+  such. Say when a change was not tested on hardware or not seen by a human.
 
 ## CI
 
 Workflows in `.github/workflows/`:
 
-- `firmware.yml`: builds every hardware env plus merged images, runs native
-  tests, captures a headless sim screenshot, runs `tools/ci` unittests.
-- `desktop.yml`: fmt, clippy and workspace tests on Linux; core tests on
-  macOS and Windows, plus workspace clippy on macOS.
+- `firmware.yml`: builds the board and its merged image, runs the native
+  tests, captures a headless simulator screenshot, runs `tools/ci` unittests.
+- `desktop.yml`: fmt, clippy and the workspace tests on a Mac.
 - `release.yml`: runs on `v*` tags; see the `cutting-a-release` skill.
 
 ## Skills
 
 Shared skills on the owner's Mac: read `desk-status` before asking or showing
-the owner anything, `orca-guide` before messaging another chat, `openpencil`
-before design file work and `shared-linux` before heavy checks
+the owner anything, `orca-guide` before messaging another chat and
+`shared-linux` before heavy checks
 (`~/.agents/skills/<name>/SKILL.md`). This project's rules win where they
 differ.
 
 Project skills in `.claude/skills/`:
 
-- `porting-a-board`: add a board end to end, including app, README, manifest and PR requirements.
 - `verifying-firmware-ui`: simulator screenshots and on-device `clawd <beat>` QA.
 - `capturing-device-screenshots`: a connected board's screen as a PNG (bundled `screenshot.py`).
 - `flashing-and-probing-boards`: flash a board and run serial commands (bundled `serial_cmd.py`).
-- `capturing-desktop-screenshots`: demo window screenshots under X11 (bundled `capture.sh`).
 - `cutting-a-release`: tags, what the release builds, pre-tag and packaging checks.
-- `regenerating-firmware-assets`: fonts, RGB565A8 icons, the Clawd animation header.
+- `regenerating-firmware-assets`: fonts and the Clawd animation header.
 - `hunting-clawd-animations`: find and archive new official Clawd animations.

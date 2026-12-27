@@ -184,6 +184,20 @@ impl Cable {
             && self.silent.is_some_and(|t| now.duration_since(t) >= SILENT)
             && self.reattach_after.is_none_or(|t| now >= t)
     }
+    /// Take the port for the request itself: whoever took it since the last
+    /// try, an installer above all, must not lose the board under its hands.
+    /// Hold the result until the request is through.
+    pub async fn claim(&self, expected: Option<String>) -> Option<crate::ipc::ProcessLock> {
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || {
+            let lease = crate::usb_install::lease(&root).ok()?;
+            let port = crate::usb_install::selected_port(expected.as_deref())?;
+            device::check_free(&port.path).ok()?;
+            Some(lease)
+        })
+        .await
+        .ok()?
+    }
     pub fn reattach_asked(&mut self, now: Instant, acknowledged: bool) {
         self.silent = None;
         self.reattach_after = Some(now + if acknowledged { REATTACH_AGAIN } else { REATTACH_RETRY });

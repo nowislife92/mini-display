@@ -1,7 +1,7 @@
 //! How the windows see the daemon.
 //!
 //! The tray process owns the daemon. The app window is its own GPUI process
-//! (`clawdmeter --window [page]`), because GPUI ends its event loop when the
+//! (`mini-display --window [page]`), because GPUI ends its event loop when the
 //! last window closes on Linux and Windows, and a tray app has no window most
 //! of the time. There is only ever one window process (`window.lock`); the
 //! tray switches it between pages rather than opening another. The two sides

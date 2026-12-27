@@ -81,11 +81,11 @@ try:
             dots = [(x,y) for x,y in dots if x < first - 3]
         assert len(dots) >= 115, f"missing coloured dot on {name}"
         if header:
-            assert max(x for x,y in dots)-min(x for x,y in dots) == 13
+            assert max(x for x,y in dots)-min(x for x,y in dots) == 12
             assert min(x for x,y in dots) >= 326
             assert 9 <= min(x for x,y in text)-max(x for x,y in dots) <= 15
             assert 443 <= max(x for x,y in text) <= 448
-            assert 39 <= sum(y for x,y in dots)/len(dots) <= 42
+            assert 35 <= sum(y for x,y in dots)/len(dots) <= 38
 
     green = (159,191,122)
     amber = (224,164,88)
@@ -107,7 +107,7 @@ try:
     wait(700)
     write({"nc": {"on": 1, "t": 1797296640, "z": -300, "f": 12, "s": 0, "q": 1}})
     wait(690)
-    indicator("clock", (120, 390, 360, 460), green)
+    indicator("clock", (120, 344, 360, 395), green)
     write({"nc": {"on": 0}})
     wait(700)
     expected=[]

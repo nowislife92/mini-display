@@ -1,9 +1,9 @@
-//! Claude Code hooks: `clawdmeter hook <alert|clear|event> [event]` (the hook
+//! Claude Code hooks: `mini-display hook <alert|clear|event> [event]` (the hook
 //! itself, see [`run`]) and the installer that wires it into each account's
 //! `settings.json` ([`install`]).
 //!
 //! The hook writes the files the daemon follows, under the state dir
-//! (`~/.config/clawdmeter`, `%LOCALAPPDATA%\Clawdmeter` on Windows):
+//! (`~/.config/mini-display`):
 //!
 //! * `alert` writes `attention` (`{"k": kind, "m": message, "s": session
 //!   id}`, one line; the kind lets the daemon drop alert types the user
@@ -219,7 +219,7 @@ fn touch_clear(v: &Value, dir: &Path) -> io::Result<()> {
     f.set_modified(SystemTime::now())
 }
 
-/// Entry point for `clawdmeter hook …`: read stdin, run, never fail.
+/// Entry point for `mini-display hook …`: read stdin, run, never fail.
 pub fn main(args: &[String]) -> i32 {
     use std::io::{IsTerminal as _, Read as _};
     let mode = Mode::parse(args);

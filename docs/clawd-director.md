@@ -21,7 +21,7 @@ what you want (see "A tap on the meters" below).
 | `firmware/src/field.{h,cpp}` | A flat-colour shape on an overlay layer (a rectangle plus two small extra rectangles) that redraws only the strips that change colour (see "Redraw cost and frame rate"). The face is a field. |
 | `firmware/src/perf.{h,cpp}` | The `perf` serial command: refresh count, timing and pixels sent for the last face rise, its settle, face drop and performance. |
 | `firmware/src/clawd_anim.{h,cpp}` | Read-only view of the official animations. It is the only translation unit that includes `splash_animations.h` (about 400 KB of static data). |
-| `firmware/src/ui.{h,cpp}` | Draws the meters only: cards, clock, status line, battery, the seat. Stale data dims the meters (see below); it never adds a second creature. |
+| `firmware/src/ui.{h,cpp}` | Starts the screens and keeps the clock and the seat. The home tiles, account detail, chats and notices are `ui_v2.cpp`, the start-up `mini_start.cpp`. Stale data never adds a second creature. |
 
 `main.cpp` feeds the director per payload (`director_on_payload` after
 `signals_ingest`, then `director_alert` / `director_alert_clear`), on buttons
@@ -40,7 +40,7 @@ moves back in front of the face if a screensaver beat raises it
 ## Rooms
 
 - **Meters**: home, the default, and where every path ends. The corner Clawd
-  sits in his seat (3 px cells on a 480 panel). He also performs here, full
+  sits in his seat in the header (2 px cells). He also performs here, full
   size (8 px cells), in front of the panels (below).
 - **Face**: an overlay on `lv_layer_top()`. It rises from behind the bottom
   bezel, overshoots and settles (at rest after ~595 ms, still after 860 ms),
@@ -52,12 +52,10 @@ dimmed or see-through, and while he performs he covers part of the panels
 (mostly the weekly one). That's a deliberate trade for the illusion of life:
 a show lasts about 20 s and a tap sends him off at once. His feet stand on
 the bottom edge of the last panel (`performer_init`'s
-`feet_y`), clear of the status line, which is Clawd-orange too. The
+`feet_y`), at the foot of the screen. The
 performer's image is hidden whenever he's off screen, so the meters' own
 redraws never blend a screen-sized transparent image, and each frame
 invalidates only the cells that changed.
-
-![A show on the meters (simulator)](../screenshots/director/06-show-scene.png)
 
 Continuity rules, as the code enforces them:
 
@@ -74,24 +72,14 @@ Continuity rules, as the code enforces them:
   and comes back.
 - The screen never cuts. The face rises over the meters only once he's gone,
   and drops back onto them before he walks on.
-- The normal status line rotates Claude Code's whimsical thinking verbs as
-  the all-is-well indicator. This is the owner's chosen behavior, not an
-  activity report. Keep the spinner and ellipsis. Disconnected is "Waiting";
-  minimal mode uses fixed status text instead of rotating verbs. With two or
-  more accounts (`an`), for 3 s after the app puts another account on the
-  device or picks it another way (`al`), and in place of every third verb
-  the line shows (verbs hidden by stale, "Connected" or a name don't count),
-  the line names it instead ("<glyph> ~/.codex", "<glyph> Auto: ~/.codex"
-  for the most recent one, no ellipsis; a long name keeps its end), below
-  an alert and the waiting and stale states; minimal mode doesn't. The
-  rules are pure, in `account_line.cpp` (`test_account_line`).
 - Stale data keeps the one-Clawd rule. When the link is up but no fresh usage
-  has landed for `DATA_FRESH_MS` (90 s), or the daemon sent `{"ok":false}`,
-  the meters stay where they are at 40 % opacity (LVGL `opa`, which scales the
-  draws and needs no layer buffer, so it's free on the C6) and the status line
-  alternates "Stale…" (or "No data…" before the first payload) with
-  "Listening…". The corner Clawd stays in his
-  seat. Shows and the screensaver need live meters, so they wait.
+  has landed for `DATA_FRESH_MS` (90 s), or the app sent `{"ok":false}`, the
+  tiles keep their last reading, dimmed and marked "Stale". The corner Clawd
+  stays in his seat. Shows and the screensaver need live data, so they wait.
+
+"Meters" in this document means the home tiles or the account detail, whichever
+is showing. A question from Claude without a chat of its own fills the screen
+two seconds after it arrives; there is no status line.
 
 ## Beats
 
@@ -219,7 +207,7 @@ counted from when it starts to rise; `peek_hold`):
 Unchanged: a tap during attention dismisses it, and a tap during a
 performance or on the screensaver face still means "show me the meters". In minimal mode the tap
 does nothing (he stays on the still frame), and with Face on tap off (below)
-it does nothing either. On the C6 it all works: the face
+it does nothing either. The face
 is LVGL rectangles and the corner sprite has its internal-RAM buffer. A tap
 that wakes a dark panel is swallowed by `idle_consume_wake_press` (it never
 reaches LVGL), so the waking tap only wakes the panel. Every tap counts as
@@ -248,7 +236,7 @@ also wakes the screensaver, which covers the slow-clock-only case.
 | Follow-through, overlapping action | The face's eyes lag its body, vertically, so they reach rest a beat later. |
 | Timing | Taps act on `LV_EVENT_PRESSED`. `performer_release()` snaps to the idle pose in the same frame. |
 | Secondary action | `clawd_jitter` for idle gaps, `clawd_pick_no_repeat` for acts and scenes, `face_plan_next` for irregular and double blinks and glances. |
-| Staging | The meters hold still while he performs behind them (only the clock and the status line tick), and there's one actor at a time. |
+| Staging | The meters hold still while he performs behind them (only the clock ticks), and there's one actor at a time. |
 | Slow in, slow out | Ease-out into the face's overshoot, ease-in for its fall, the run-off's speed ramp. Walks begin on intro frames and end on the outro. |
 | Exaggeration | Wave for a long turn, show for a busy stretch, jumping happy for a reset, the big Clawd for attention. |
 | Appeal | The face appears for the screensaver and when you tap the meters: you drew his attention, so he comes up to look. |
@@ -357,28 +345,11 @@ a board capability, with no NVS override, desktop setting, or serial toggle.
 
 - No performances, face, lurk trip, idle acts, noticing, wave or joy.
 - The corner Clawd stays on the official still frame (walking frame 0).
-- Attention: a held pointing frame (pointing frame 16) in the seat, and the
-  message in the status line, truncated rather than scrolled. A tap dismisses
-  it, as do `x` and the 2 min timeout.
-- The status line shows a fixed glyph and one word ("Connected", "Stale",
-  "No data", "Waiting") and redraws only when the state changes.
-
-## Boards without PSRAM (C6)
-
-- Corner Clawd: animated. Its buffer, sized for the largest corner act
-  (jumping happy, 28×30 cells × 3 px, about 23 KB), falls back to internal RAM.
-- Face: plain LVGL objects, the same as on S3.
-- No performer (its buffer is about 690 KB): a show is corner acts (pointing,
-  dancing or jumping happy twice, a wave) and a calm dip is the corner Clawd
-  walking back to his seat for a while (see Beats).
-- No full-size sprite (about 250 KB), so there's no lurk trip, and attention
-  is a wave and point in his seat (he walks back to it first if he's out),
-  for the attention animation's time.
+- Attention: a held pointing frame (pointing frame 16) in the seat.
 
 ## Buttons
 
-- BOOT (default Space) and SECONDARY (default Shift+Tab; the app can remap
-  both, `k1`/`k2`): the director side is unchanged. They also count as
+- The left and right buttons (`k1`/`k2`, nothing until the app sets them). They also count as
   engagement and wake the screensaver.
 - PWR short press: runs its action (`k3`, default cycle brightness) and
   counts as engagement (waking the screensaver, face or calm dip). Hold to
@@ -409,7 +380,7 @@ change at once (a show or screensaver the new level rules out goes home).
 
 | Level | What changes |
 |---|---|
-| 1 No-nonsense | No shows, screensaver, idle acts or lurk trips, and no reactions (noticing, long-turn wave, fresh-window joy). The status line's verb changes once a minute and the spinner holds still, so with no taps or alerts only the clock and that word redraw. A tap still gets the peek (unless Face on tap is off), an alert still gets the attention walk-on. |
+| 1 No-nonsense | No shows, screensaver, idle acts or lurk trips, and no reactions (noticing, long-turn wave, fresh-window joy). With no taps or alerts only the clock redraws. A tap still gets the peek (unless Face on tap is off), an alert still gets the attention walk-on. |
 | 2 | Rate-like timings ÷ 0.6: show after ~8.3 min, cooldown 25 min, calm dips every 5–8.3 min, corner still time ×1.67, wave after a 3.3-min turn. |
 | 3 Some-nonsense | The base timings above. |
 | 4 | ÷ 1.8: show after ~2.8 min, cooldown ~8.3 min, calm dips every ~1.7–2.8 min, still time ×0.56, wave after ~67 s. |
@@ -486,21 +457,7 @@ at Off / 10 s / 30 s (`test_director`). In the sim:
   .pio/build/sim/program
   ```
 
-  A reference set of captures is in `screenshots/director/`, all simulator
-  output (01–25 the main walkthrough, 26 stale data, 27–29 a lurk cut short,
-  30–31 attention handing back to the screensaver, 32 PWR during a calm dip,
-  33–34 the jump at 368×448 and its 240×240 fallback, 37–38 a show at
-  368×448 and 240×240, 39 No-nonsense mid-walkthrough (he sits still), 40–42 the attention
-animation at 30 s (waving, then back in his seat with the alert still up)
-and Off, 35-peek-* a tap on the meters: crouch, hop, ducks
-  out, face rises, looks toward the tap, blinks, still up seconds later (a
-  glance back toward the tap, a blink), the tap on the face blinks and drops
-  it, back in his seat; then a tap on stale meters (12–13) and while pairing
-  (14), whose face goes back on its own when its curiosity runs out (15–16);
-  36-face-motion-sheet.png, a 33 ms contact sheet of a peek's rise, settle
-  and drop, 36-face-motion.gif the same at real timing, and 36-* key frames).
-
-  The tap captures come from a single live payload (any one-line scenario
+  To see a tap, use a single live payload (any one-line scenario
   with a long `hold_ms`) with scripted taps:
 
   ```bash
@@ -522,7 +479,8 @@ and Off, 35-peek-* a tap on the meters: crouch, hop, ducks
   `clawd joy`, `clawd lurk`, `clawd peek [x]` (the peek now, as a tap at x)
   or `clawd home` on the serial console, then `screenshot`
   (`.claude/skills/capturing-device-screenshots/scripts/screenshot.py`). This replaces swapping the boot screen in `main.cpp`.
-  The device boots to the meters. `perf` prints the redraw cost of the last
+  The device starts with the drawn logo, connects, reads the usage and fades to
+  home. `perf` prints the redraw cost of the last
   face rise, face drop and performance (below).
 
 ## Redraw cost and frame rate

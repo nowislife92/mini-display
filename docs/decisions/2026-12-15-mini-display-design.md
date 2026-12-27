@@ -1,7 +1,7 @@
 # Mini Display: dark-only polish, rebrand and Wi-Fi
 
 Date: 2026-12-15 · Branch: `dev` · Mockups: `2026-12-15-mini-display/`
-(`board.html`, `app.html`, `logo.html`, with a PNG of each)
+(removed on 2026-12-25 once everything was built; still in the git history, commit 41006e0)
 
 ## Why
 
@@ -496,7 +496,6 @@ The owner chose the product version: the four streamlined pages (§8), whose Usa
 - **Its own spend history.** Claude Code deletes logs after about 30 days, so the app saves its own daily totals per account (tokens and spend by model, with the scan's watermark) in `~/.config/mini-display/usage-history.json`. History and the 30-day chart survive the logs being deleted. The file is append-only and compacted to daily rows.
 - **Spend is computed locally** from each account's Claude logs and `~/.codex` sessions, ported from CodexBar's MIT-licensed Swift (scanner, pricing table, pace and warning rules) into Rust. Credit it in `NOTICE`.
 
-  The porting brief, with exact files, rules and price tables, is `2026-12-15-codexbar-port-brief.md`.
 - **Warnings** (all three wanted):
   - **Mac notifications:** at 80% and 95% used, and when on pace to run out before the reset.
   - **"Back" notifications.**
@@ -1106,6 +1105,8 @@ Apply these app-wide while rebuilding the pages for §36. The per-page fixes in 
 
 ## Design file
 
+Dropped on 27 December 2026 (owner): the app and the board are the design. What follows is how it was.
+
 The mockups are also in OpenPencil, following the owner's design lane's way of working:
 - **One local file**, `docs/design/Mini_Display.fig`, committed to git, which is the undo. Cloud copies are only for testing.
 - **Pages:** 00 Read me, 01 Board screens, 02 Logo, 03 App first pass, 04 App streamlined, 05 App usage with CodexBar.
@@ -1116,7 +1117,7 @@ The mockups are also in OpenPencil, following the owner's design lane's way of w
   - One frame per screen and state at real size, named `Screen name · Light`, with Dark by the mode switch.
   - Everything marked Draft.
   - A zero-check script.
-- **How it's rebuilt:** `docs/design/build/` rebuilds the file (brief: `docs/design/build-brief.md`).
+- **How it's rebuilt:** `docs/design/build/` rebuilds the file.
 
 ## Order of work
 

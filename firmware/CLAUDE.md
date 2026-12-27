@@ -9,12 +9,12 @@ pins and hardware gotchas, which loads when you work in that folder.
 - **Shared code** (`src/*.cpp`) is board-independent. It calls the HAL in
   `src/hal/` (display, touch, input, power, IMU, sound, board info) and reads
   `BoardCaps` (runtime) and `BOARD_HAS_*` (compile time). Contract:
-  `docs/porting/hal-contract.md`; flags: `docs/porting/capability-flags.md`.
+  `docs/hal-contract.md`; flags: `docs/capability-flags.md`.
 - **Board folders** hold `board.h` (pins, I2C addresses, `BOARD_HAS_*`),
   `board_init.cpp` (Wire, IO expanders, power rails), the HAL sources,
   `caps.cpp` (the `BoardCaps` instance), private drivers and `CLAUDE.md`.
-  Each env's `build_src_filter` compiles the shared code plus exactly one
-  board folder. Start new ports from `boards/template/`. `boards/sim/` is the
+  Each env's `build_src_filter` compiles the shared code plus one board
+  folder. `boards/sim/` is the
   SDL2 simulator (HAL against SDL2, Arduino shims in `shim/`, BLE playback
   from `firmware/sim/*.jsonl`).
 - **Data path** (`main.cpp`): BLE payload → `payload.cpp` (JSON → `UsageData`)
@@ -36,46 +36,26 @@ pins and hardware gotchas, which loads when you work in that folder.
   it is dark is decided by the pure rules in `display_sleep.cpp` (the idle
   timeout on battery, plus the app's `ds`: quiet hours counted down from
   `qs`/`qe`, or the BLE link gone for a while). Timings are in `idle_cfg.h`.
-- **Meters**: `ui.cpp` draws only the meters, where `layout.cpp` says.
-  `layout_compute()` derives every position and font from `BoardCaps`'
-  width, height and `round_panel`: the largest of four tuned designs that
-  fits, then shape rules (narrow, tall, short, round). Strings it sizes for
-  are in `ui_text.h`. Never branch on a board or exact size; add a shape rule
-  and a `test_layout` panel (`docs/porting/adding-a-board.md`).
-- **Account cards**: a list-only write (`{"ma":[…]}`, `multi_account.cpp`,
-  pure, native `test_multi_account`) is caught in `main.cpp` before
-  `parse_json`, kept 5 min and dropped on disconnect. `ui.cpp`'s
-  `ui_multi_show()` puts one card per account (`build_multi_cards`) over the
-  usage cards, which sit in `stock_group`; `layout.cpp` `fit_multi()` sizes
-  them (`Layout.multi_ok` false keeps the usage cards). INFO says `"ma":1`.
-  This build also hides the battery icon (`SHOW_BATTERY_ICON`) and blanks the
-  status line while all is well (`SHOW_IDLE_VERBS`).
-- **Board v2** (this fork; `docs/protocol.md` "Board v2"): `main.cpp`
-  routes the `wc`/`dk`/`ic`/`nc`/`br` writes by top-level key to
-  `board_v2_run.cpp` (the controller: input, TX, brightness per mode, the
-  sound gate `v2_sound_ok`), which keeps state in the pure `board_v2.cpp`
-  (parsers, chats with their 90 s TTL), `icon_store.cpp` (36×36 RGB565A8,
-  LRU with pins, caller-supplied PSRAM) and `night.cpp` (the clock's drift
-  and brightness levels); native `test_board_v2`. `ui_v2.cpp` draws the rows,
-  waiting chats (one big, or a list over the whole screen), header pill,
-  toasts and the night clock on a layer over the
-  stock screen, only while `ui_v2_capable()` (layout `fit_v2`) and a live
-  `ma` list of 2+ accounts is held; INFO says `"v2":1` only then. Buttons
-  presets 8 (Desk Status) and 9 (hide chats / night clock). Clawd sits in
-  the seat on these screens: hook alerts wave there instead of
-  `director_alert`, and he never draws over the night clock. `ui.cpp` adds a
-  60 KB PSRAM pool to LVGL (one TLSF pool must stay under 64 KB). Sim
-  scenario: `sim/board_v2.jsonl`. Casing taps: the 2.16's `imu.cpp` streams
-  the QMI8658 at 448 Hz through its FIFO into the pure `tap_detect.cpp`
-  (`imu_hal_take_taps`; weak defaults in `imu_hal_defaults.cpp` for boards
-  without), `main.cpp` vetoes taps near a touch, a button or the chime
-  (`sound_hal_busy`), and `board_v2_run.cpp` runs the pure `desk_picker.cpp`
-  (`ui_v2_picker` draws it, in the 96 px Styrene subset). v2 TX is
-  owner-only (`ble_send_json`); list and v2 writes are acked `{"aux":true}`.
-- **Codex (a trial)**: a `pv:"codex"` payload draws the Codex screen in
-  `ui.cpp` (white bars, "Codex" pill); the Resets card is all in
-  `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd
-  never reacts to them.
+- **Screens**: `ui_v2.cpp` draws home tiles, account detail, waiting chats,
+  notices, the Desk Status picker, brightness, the night and Mac-offline clocks;
+  `mini_start.cpp` the start-up, `ota_ui.cpp` updates. `ui.cpp` starts them and
+  keeps the clock. `layout.cpp` (pure, `test_layout`) holds the shared layout:
+  tiles, header, night clock and the fonts they use.
+- **Accounts**: a list-only write (`{"ma":[…]}`, `multi_account.cpp`, pure,
+  `test_multi_account`) is caught in `main.cpp` before `parse_json`, kept 5 min
+  and dropped on disconnect. INFO says `"ma":1`.
+- **Board v2** (`docs/protocol.md` "Board v2"): `main.cpp` routes the writes by
+  top-level key to `board_v2_run.cpp` (the controller: input, TX, brightness per
+  mode, the sound gate `v2_sound_ok`), which keeps state in the pure
+  `board_v2.cpp` (parsers, chats with their 90 s life), `icon_store.cpp` (36×36
+  RGB565A8 in PSRAM) and `night.cpp` (the clock's drift and brightness). Clawd
+  never draws over the night clock. v2 TX goes to the owner only
+  (`ble_send_json`); list and v2 writes are acked `{"aux":true}`.
+- **Knocks**: `imu.cpp` streams the QMI8658 at 448 Hz through its FIFO into the
+  pure `tap_detect.cpp`; `main.cpp` drops knocks near a touch, a button or the
+  chime (`sound_hal_busy`), and `desk_picker.cpp` (pure) decides what they mean.
+- **Codex**: `signals` treats a `pv:"codex"` payload as a replay, so Clawd never
+  reacts to Codex numbers.
 - **Updates over Wi-Fi** use the paired WebSocket with an explicit Mac
   confirmation. Only the current authenticated peer can send the binary
   frames. Flash writes run on the loop. See `docs/protocol.md` and
@@ -98,13 +78,11 @@ pins and hardware gotchas, which loads when you work in that folder.
   takes every tap and button press (the director, both re-pair holds and
   the button actions skip them), stays
   in front of the screensaver face (`ota_ui_tick`) and keeps the panel lit
-  through display sleep. `BoardCaps::rgb_panel` boards report no update slot
-  (USB only) until one has been tested. Protocol: `docs/protocol.md`.
+  through display sleep. Protocol: `docs/protocol.md`.
   A change to the GATT table bumps `GATT_REVISION` in `ble.cpp`.
-- **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
-  the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311, or
-  straight to a plain I2S amp on a board with no codec (`es8311_addr` 0, the
-  Core2), which can also pick the softer `DING_SOFT` envelope.
+- **Sound**: `ding.cpp` synthesizes nine sounds, one of them the C#5 ding, and
+  the Mac's `chime.rs` mirrors them. Six events each pick one or none.
+  `chime.cpp` streams them through the ES8311.
 - **Generated, never hand-edited**: `splash_animations.h` (only
   `clawd_anim.cpp` includes it), `font_*.c`. Regenerate with the
   `regenerating-firmware-assets` skill.
@@ -113,20 +91,14 @@ pins and hardware gotchas, which loads when you work in that folder.
   policy, geometry, synthesis) out of LVGL/Arduino code so it stays testable
   there.
 
-**C6 boards have no PSRAM.** Shared code gates on `BOARD_HAS_PSRAM` (absent on
-C6) and allocates LVGL and animation buffers with `MALLOC_CAP_INTERNAL`. The
-`screenshot` serial command is compiled out (`LV_USE_SNAPSHOT=0`), so C6 UI
-changes must be eyeballed on hardware.
-
-UI changes: check them yourself with the `verifying-firmware-ui` skill. The
-simulator grid (`tools/simgrid/`, `docs/sim-grid.md`) shows every panel at
-once from one script; the sim's controller mode behind it is
-`src/boards/sim/sim_ctrl.cpp`.
+UI changes: check them yourself with the `verifying-firmware-ui` skill.
+`firmware/sim/check_*.py` drive the simulator through its controller mode
+(`src/boards/sim/sim_ctrl.cpp`) and assert on what it draws.
 
 ## Critical gotchas
 
 1. **No `#ifdef BOARD_*` in shared code.** Add a `BoardCaps` field, a HAL
-   function or a per-board file instead (`docs/porting/capability-flags.md`).
+   function or a per-board file instead (`docs/capability-flags.md`).
 2. **One Clawd on screen, ever.** Corner sprite, full-size sprite, performer
    and face are never visible together; beats wait for `mascot_away()` /
    `performer_visible()` / the face's drop before the next appears.
@@ -138,7 +110,7 @@ once from one script; the sim's controller mode behind it is
    reset chime fire falsely.
 4. **`board_init()` runs before `display_hal_init()`.** It brings up `Wire`
    and releases any IO expander or power rail gating the panel and touch.
-   Skip it and they silently fail to probe (AMOLED-1.8, LCD-4, C6 1.8).
+   Skip it and they silently fail to probe.
 5. **Touch is read in one place**: each board's `touch.cpp`, through
    `touch_hal_read()`, called once per loop from `my_touch_cb`; the board owns
    the latched `touch_pressed/x/y`. Never read the controller elsewhere: a
@@ -147,7 +119,7 @@ once from one script; the sim's controller mode behind it is
 6. **Touch axis swap/mirror is per board**, applied in that board's
    `touch_hal_init()`.
 7. **Flush regions are even-aligned** by each board's `display_hal_round_area`
-   (called from `rounder_cb`). Required on CO5300, harmless on SH8601.
+   (called from `rounder_cb`). Required on the CO5300.
 8. **CO5300 cannot rotate in hardware.** Its MADCTL only flips axes; it can't
    exchange rows and columns. The AMOLED-2.16 rotates by CPU pixel remapping
    in `display_hal_draw_bitmap` (PARTIAL render mode, 480×40 strips) and
@@ -169,13 +141,5 @@ once from one script; the sim's controller mode behind it is
 11. **Fonts need an LVGL 9 patch** after `lv_font_conv`, or they compile and
     render invisible (`regenerating-firmware-assets` skill).
 12. **LVGL RGB565A8 is planar**: `w*h` RGB565 pixels, then `w*h` alpha bytes
-    (`data_size = w*h*3`, `stride = w*2`). Icons over non-uniform
-    backgrounds use it via `init_icon_dsc_rgb565a8()`; Lucide PNGs must be
-    tinted white or they render invisible.
-13. **RGB parallel panels need SRAM bounce buffers** (LCD-4):
-    `Arduino_RGB_Display` DMA-scans PSRAM, so pass
-    `bounce_buffer_size_px = LCD_WIDTH * 10`, and never call
-    `getFrameBuffer()` after `gfx->begin()` (it builds a second panel and
-    crashes). Set `rgb_panel` in its `caps.cpp`: the bounce-buffer refills
-    stop while flash is written, so such boards take updates over USB only
-    until a Bluetooth update has been tested on one.
+    (`data_size = w*h*3`, `stride = w*2`). Project icons and the Claude mark
+    use it.

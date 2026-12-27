@@ -132,13 +132,12 @@ Use `SIM_CMDS="9000:perf"` to print redraw costs for the last face moves
 and performance. Desktop timings do not predict panel frame rates;
 pixels per frame are useful for comparing rendering work.
 
-## Every panel at once
+## Controller mode
 
-`tools/simgrid/` runs one simulator per supported panel on a shared virtual
-clock, with a web GUI, a command line and a headless script runner: see
-[sim-grid.md](sim-grid.md). It drives each sim through controller
-mode (`SIM_CTRL_FD`, `firmware/src/boards/sim/sim_ctrl.cpp`), where time
-moves only on the host's `advance` and inputs come from the host.
+With `SIM_CTRL_FD` set, a host process drives the simulator over that
+descriptor (`firmware/src/boards/sim/sim_ctrl.cpp`): time moves only on its
+`advance`, and every input comes from it. The checks in `firmware/sim/check_*.py`
+use this to give the same picture every run.
 
 ## Other display sizes
 
@@ -146,11 +145,11 @@ moves only on the host's `advance` and inputs come from the host.
 Use a separate build directory for each size:
 
 ```bash
-PLATFORMIO_BUILD_DIR=/tmp/clawdmeter-sim-240 \
+PLATFORMIO_BUILD_DIR=/tmp/mini-display-sim-240 \
 PLATFORMIO_BUILD_FLAGS="-DSIM_LCD_W=240 -DSIM_LCD_H=240" \
 pio run -d firmware -e sim
 cd firmware
-/tmp/clawdmeter-sim-240/sim/program
+/tmp/mini-display-sim-240/sim/program
 ```
 
 For a round panel, build the square size and run with `SIM_CIRCLE=1`

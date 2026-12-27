@@ -21,7 +21,7 @@ Keep runtime fields consistent with board flags. For example:
 
 | Macro                          | Conventional value when absent | Purpose |
 |--------------------------------|---------|---------------|
-| `BOARD_HAS_SECONDARY_BUTTON`   | 0       | A second physical button (HID Shift+Tab on the reference ports). `caps.button_count = 1 + this`. UI uses `caps.button_count >= 2` to decide whether to poll/handle the secondary button — there is no `#ifdef` in shared code. |
+| `BOARD_HAS_SECONDARY_BUTTON`   | 0       | A second physical button. `caps.button_count = 1 + this`. UI uses `caps.button_count >= 2` to decide whether to poll/handle the secondary button — there is no `#ifdef` in shared code. |
 | `BOARD_HAS_ROTATION`           | 0       | IMU-driven auto-rotation, implemented by the board display driver. The S3 2.16 rotates strips on the CPU; other drivers can use controller support. When 0, `display_hal_tick` is a no-op and the rotation buffer in `display.cpp` doesn't get allocated. |
 | `BOARD_HAS_IMU`                | 0       | Whether the accelerometer is populated and initialized. Distinct from `BOARD_HAS_ROTATION` — the AMOLED-1.8 has the QMI8658 (so `BOARD_HAS_IMU=1`) but the kit's enclosure mounts the panel at a fixed orientation, so rotation is off. |
 | `BOARD_HAS_BATTERY`            | 0       | Whether battery measurement is available on this board (PMU or ADC). UI hides the battery indicator when false. |
@@ -37,13 +37,13 @@ is compiled differently for them; set them directly in `caps.cpp`.
 | `round_panel` | `false` | The glass is a circle inscribed in `width` × `height` (round AMOLEDs). The meters layout keeps everything inside the circle (`layout.cpp`). `SIM_CIRCLE=1` sets the simulator capability and draws the corners as a bezel. |
 | `minimal_ui` | `false` | Board-only minimal display: meters and a still corner Clawd, without performances, face, or lurk trips. Set `true` for e-ink or slow panels. `minimal_mode()` returns `board_caps().minimal_ui`; there is no NVS override, desktop setting, or serial toggle. Attention uses a held pointing frame and a non-scrolling message; a tap or the 2-minute device timeout dismisses it and notifies the app. `SIM_MINIMAL=1` sets the simulator capability. |
 | `has_pwr_button` | `false` | The PWR key reaches the firmware for brightness and pairing. |
-| `has_touch` | `true` | The board has a touchscreen. `false` (a screen without a touch controller): a BOOT press (the PWR-role key when it is the only button, `button_count = 0`) first dismisses an active alert (`director_button`) and only then does its normal job (push to talk), since there is no tap to do it. A board with neither touch nor buttons lets the alert time out after 2 minutes. `SIM_NO_TOUCH=1` sets the simulator capability. |
-| `rgb_panel` | `false` | An RGB parallel panel refreshed from a PSRAM frame buffer through SRAM bounce buffers (`Arduino_ESP32RGBPanel` with `bounce_buffer_size_px`: the LCD-4, LCD-2.1/2.8C, 4848S040, SenseCap D1L). An interrupt refills those buffers, and the prebuilt core leaves `CONFIG_LCD_RGB_ISR_IRAM_SAFE` off, so it can't run while flash is written. `true`: the board takes firmware over USB only, reporting an update slot of 0 in INFO (`ota.cpp`), until a Bluetooth update has been run on one and the picture held through it. |
-| `loop_ms` | `0` | The main loop's delay in ms (`board_loop_ms()`); 0 keeps the 5 ms default. A longer delay leaves idle time for automatic light sleep (the C6 ePaper-1.54 uses 50). The trade-offs: a second BLE write can replace the first before the loop parses it, and a button press shorter than one loop pass can fall between reads. |
+| `has_touch` | `true` | The board has a touchscreen. Without one, a button press first dismisses an active alert and only then does its normal job. `SIM_NO_TOUCH=1` sets the simulator capability. |
+| `rgb_panel` | `false` | A panel refreshed from PSRAM, whose refresh stops while flash is written. `true` makes the board take software over USB only. |
+| `loop_ms` | `0` | The main loop's delay in ms (`board_loop_ms()`); 0 keeps the 5 ms default. |
 
 ## Build-flag macros
 
-`BOARD_HAS_PSRAM` is set as a `-D` build flag in `platformio.ini` (not in `board.h`) on chips with external PSRAM wired up. Shared code (`main.cpp`) and per-board display drivers use it to choose between `MALLOC_CAP_SPIRAM` (large buffers) and `MALLOC_CAP_INTERNAL` (smaller buffers, partial-render LVGL, screenshot capture disabled). The full-size sprites (`performer.cpp`, `mascot.cpp`) ask for PSRAM at run time and fall back to corner acts without it. New ESP32-C6 / ESP32-C3 ports must leave this undefined.
+`BOARD_HAS_PSRAM` is set as a `-D` build flag in `platformio.ini` (not in `board.h`) on chips with external PSRAM wired up. Shared code (`main.cpp`) and per-board display drivers use it to choose between `MALLOC_CAP_SPIRAM` (large buffers) and `MALLOC_CAP_INTERNAL` (smaller buffers, partial-render LVGL, screenshot capture disabled). The full-size sprites (`performer.cpp`, `mascot.cpp`) ask for PSRAM at run time and fall back to corner acts without it.
 
 ## Adding capabilities
 

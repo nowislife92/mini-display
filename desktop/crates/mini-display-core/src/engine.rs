@@ -1794,7 +1794,11 @@ impl Engine {
         };
         let left = 100u32.saturating_sub(window.pct);
         let (subtitle, body) = match event.notice {
-            Notice::Back => ("Is back".to_owned(), format!("Its {lane} limit reset. {left}% left.")),
+            Notice::Back => {
+                let now =
+                    if self.settings.menu_used { format!("{}% used", window.pct) } else { format!("{left}% left") };
+                ("Is back".to_owned(), format!("Its {lane} limit reset. {now}."))
+            }
             Notice::Threshold(100) => ("Limit reached".to_owned(), format!("Its {lane} limit is used up.")),
             Notice::Threshold(p) => (format!("Reached {p}%"), format!("{left}% of its {lane} limit is left.")),
             Notice::Forecast => {
@@ -4407,6 +4411,8 @@ mod tests {
         let event =
             crate::warnings::Event { folder: p, lane: "week".into(), at: T0, notice: crate::warnings::Notice::Back };
         assert_eq!(e.notification(&event).unwrap().2, "Its weekly limit reset. 99% left.");
+        e.settings.menu_used = true;
+        assert_eq!(e.notification(&event).unwrap().2, "Its weekly limit reset. 1% used.");
     }
 
     #[test]

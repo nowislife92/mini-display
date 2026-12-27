@@ -1,6 +1,6 @@
 #pragma once
 // From desktop/crates/mini-display-app/assets/icons/claude.svg at 36 px.
-// node tools/png_to_lvgl.js claude.png claude_mark_data --tint=D97757
+// Tinted D97757; planar RGB565A8 (firmware/CLAUDE.md, gotcha 12).
 #define CLAUDE_MARK_W 36
 #define CLAUDE_MARK_H 36
 // RGB565A8: 1296 RGB565 pixels (little-endian) followed by 1296 alpha bytes

@@ -38,7 +38,7 @@ bool sim_scripted_touch(uint16_t* x, uint16_t* y);
 void sim_set_pwr(bool down);
 void sim_set_battery(int pct, bool charging, bool usb_only);
 
-// Controller mode (sim_ctrl.cpp): with SIM_CTRL_FD set, a host (tools/simgrid)
+// Controller mode (sim_ctrl.cpp): with SIM_CTRL_FD set, a host (sim/check_*.py)
 // drives the sim over that socket. Time is virtual and moves only when the
 // host says so, and touch, buttons, the BLE link and payloads come from it.
 bool sim_ctrl_active(void);

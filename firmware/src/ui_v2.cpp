@@ -189,12 +189,11 @@ static lv_color_t usage_ink(int pct, int out, lv_color_t normal) {
 }
 
 // Home with one account and the tapped detail share the same header and body.
-static void draw_account(lv_layer_t* g, int index, bool home) {
+static void draw_account(lv_layer_t* g, int index) {
     const auto& a = row_list.e[index];
     const bool session_only = a.weekly_pct < 0 && a.session_pct >= 0;
     const int primary = session_only ? a.session_pct : a.weekly_pct;
     const int reset = session_only ? a.session_reset_mins : a.weekly_reset_mins;
-    const bool used = home && used_mode;
     const int bars = (a.session_pct >= 0) + (a.weekly_pct >= 0) + (a.fable_pct >= 0);
     const bool dense = bars == 3;
     account_name(g, a.label, FONT(28), 32, 74, a.stale ? 322 : 416, false);
@@ -206,12 +205,12 @@ static void draw_account(lv_layer_t* g, int index, bool home) {
     char s[80];
     const int out = session_only || primary >= 100 ? 0 : a.out_mins;
     const int y = dense ? 99 : 105;
-    snprintf(s, sizeof(s), "%d%%", used ? primary : 100 - bounded_pct(primary));
+    snprintf(s, sizeof(s), "%d%%", used_mode ? primary : 100 - bounded_pct(primary));
     const auto* font = layout_text_width(FONT(96), s) <= 334 ? FONT(96) : FONT(52);
     const int baseline = y + 80;
     word(g, 32, baseline - lh(font) + font->base_line, font, usage_ink(primary, out, THEME_TEXT), s);
     word(g, 40 + layout_text_width(font, s), baseline - lh(FONT(26)) + FONT(26)->base_line,
-         FONT(26), THEME_DIM, used ? "used" : "left");
+         FONT(26), THEME_DIM, used_mode ? "used" : "left");
     int64_t epoch;
     int fmt;
     const int reset_y = dense ? 192 : bars == 2 ? 201 : 213;
@@ -264,25 +263,30 @@ static void draw_tiles(lv_event_t* event) {
     if (!capturing_home && (detail >= 0 || joining || offline || night.on || startup_visible())) return;
     lv_layer_t* g = lv_event_get_layer(event);
     if (row_list.n == 1) {
-        draw_account(g, 0, true);
+        draw_account(g, 0);
         return;
     }
     for (int i = 0; i < row_list.n; i++) {
         auto t = layout_tile(i, row_list.n);
         const auto& a = row_list.e[i];
-        const bool known = a.weekly_pct >= 0, spent = a.weekly_pct >= 100, short_row = row_list.n == 3;
+        // Without a weekly number the 5-hour one stands in, named as such, like in the detail.
+        const bool session_only = a.weekly_pct < 0 && a.session_pct >= 0;
+        const int pct = session_only ? a.session_pct : a.weekly_pct;
+        const int reset = session_only ? a.session_reset_mins : a.weekly_reset_mins;
+        const int out = session_only ? 0 : a.out_mins;
+        const bool known = pct >= 0, spent = pct >= 100, short_row = row_list.n == 3;
         const int x = t.x + 12, y = t.y + 12, w = t.w - 24;
         if (t.x > 20) box(g, t.x, t.y, 1, t.h, hair());
         if (t.y > 76) box(g, t.x, t.y, t.w, 1, hair());
         account_name(g, a.label, L.v2_name_font, x, y, short_row ? 204 : w, a.in_use);
         char s[50] = "--";
-        if (known) snprintf(s, sizeof(s), "%d%%", used_mode ? a.weekly_pct : 100 - bounded_pct(a.weekly_pct));
+        if (known) snprintf(s, sizeof(s), "%d%%", used_mode ? pct : 100 - bounded_pct(pct));
         word(g, x, y + (short_row ? 25 : 31), L.v2_pct_font,
-                 a.stale ? THEME_DIM : usage_ink(a.weekly_pct, a.out_mins, THEME_TEXT), s);
-        meter(g, x, y + (short_row ? 90 : 94), w, 7, a.weekly_pct, a.expected_pct, used_mode);
+                 a.stale ? THEME_DIM : usage_ink(pct, out, THEME_TEXT), s);
+        meter(g, x, y + (short_row ? 90 : 94), w, 7, pct, session_only ? -1 : a.expected_pct, used_mode);
         int rx = short_row ? x + 216 : x, ry = y + (short_row ? 17 : 111);
-        if (known && a.weekly_reset_mins >= 0) {
-            duration(s, sizeof(s), spent ? "Back in" : "Resets", a.weekly_reset_mins);
+        if (known && reset >= 0) {
+            duration(s, sizeof(s), spent ? "Back in" : "Resets", reset);
             word(g, rx, ry, FONT(20), spent ? THEME_TEXT : THEME_DIM, s);
         }
         if (!known)
@@ -291,12 +295,14 @@ static void draw_tiles(lv_event_t* event) {
             snprintf(s, sizeof(s), "Stale");
         else if (spent)
             snprintf(s, sizeof(s), "Limit reached");
-        else if (a.out_mins > 0)
-            duration(s, sizeof(s), "Out in", a.out_mins);
+        else if (session_only)
+            snprintf(s, sizeof(s), "5-hour limit");
+        else if (out > 0)
+            duration(s, sizeof(s), "Out in", out);
         else
             snprintf(s, sizeof(s), "%s", a.expected_pct >= 3 ? "Won't run out" : "Pace unknown");
         // Keep the last reading legible. A stale forecast cannot describe the current pace.
-        word(g, rx, ry + 25, FONT(20), a.stale ? THEME_DIM : usage_ink(a.weekly_pct, a.out_mins, THEME_DIM), s);
+        word(g, rx, ry + 25, FONT(20), a.stale ? THEME_DIM : usage_ink(pct, out, THEME_DIM), s);
     }
 }
 static void symbol(lv_layer_t* g, int x, int y, int state, lv_color_t color) {
@@ -401,7 +407,7 @@ static void draw_detail(lv_event_t* event) {
     }
     if (detail < 0 || detail >= row_list.n) return;
     box(g, 0, 72, 480, 408, THEME_BG);
-    draw_account(g, detail, false);
+    draw_account(g, detail);
 }
 static void draw_toggle(lv_layer_t* g) {
     const auto ink = lv_color_hex(0xEEECE7), grey = V2_DARK_DIM, black = lv_color_black();

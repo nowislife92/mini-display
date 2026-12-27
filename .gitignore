@@ -25,5 +25,7 @@ __pycache__/
 *.pyc
 /.idea/
 
-# Design file exports (rebuilt by docs/design/build/export.mjs)
-docs/design/exports/
+# Screenshots and captures: never committed
+/screenshots/
+/captures/
+desktop/docs/screenshots/

@@ -1,7 +1,7 @@
-# Desktop app
+# Mac app
 
-Rust workspace, edition 2021. MSRV 1.88 for the library crates, 1.92 for
-`mini-display-app`. Run everything from `desktop/`.
+Rust workspace, edition 2021, Rust 1.92 or newer. Run everything from
+`desktop/`.
 
 ## Commands
 
@@ -9,25 +9,23 @@ Rust workspace, edition 2021. MSRV 1.88 for the library crates, 1.92 for
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo run -p mini-display-app -- --once     # sanity: real usage (idle source) → payload, no BLE
+cargo run -p mini-display-app -- --once     # real usage → payload, no board
 ```
 
-The app builds only on a Mac; the core and flash crates also test on Linux.
+The app builds only on a Mac; the core and flash crates also test on Linux. A
+Mac without Xcode's Metal toolchain needs
+`--features gpui_platform/runtime_shaders`.
 
-**Tests must never run a real `systemctl`, `launchctl` or `reg`** against the
-developer's machine: use the injectable `autostart::disable_legacy_with`.
-The same goes for the computer's power settings (`powercfg`, `pmset`,
-`systemd-inhibit`, the power-plan and IOKit calls): `keep_awake` tests run
-over the fakes of its `Backend`, `plan::Plan` and `clamshell::Lid` traits.
-GPUI UI tests use `gpui`'s `test-support` (`#[gpui::test]`); flashing hardware
-is faked behind `FlashHardware`.
+**Tests must never run a real `launchctl`, `pmset` or other command that
+changes the developer's Mac.** `keep_awake` tests run over the fakes of its
+`Backend` and `clamshell::Lid` traits. Window tests use `gpui`'s
+`test-support` (`#[gpui::test]`).
 
 ## Local signing on the owner's Mac
 
 Every installed Mini Display build uses the same login-keychain identity
-and bundle identifier `com.minidisplay.app`. macOS can then recognize the
-same app after the executable changes. Follow Apple's [code requirement
-documentation](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/).
+and bundle identifier `com.minidisplay.app`, so macOS recognizes the same app
+after the executable changes ([code requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)).
 Keep the official Clawdmeter bundle untouched.
 
 Create **Mini Display Local Signing** just once on the development Mac.
@@ -42,318 +40,109 @@ xcrun swiftc ../tools/packaging/macos/local-identity.swift -o "$work/local-ident
 "$work/local-identity" --create
 ~~~
 
-After copying the release executable and resources into a staged
-`Mini Display.app`, sign and verify the staged bundle before replacing
-the installed copy. Use the same command on every subsequent build.
-A missing or ambiguous identity must stop installation.
+Sign and verify the staged bundle before replacing the installed copy, with
+the same command on every build. A missing or ambiguous identity must stop
+the installation.
 
 ~~~sh
 ../tools/packaging/macos/sign-local.sh "$stage/Mini Display.app"
 codesign --display -r- "$stage/Mini Display.app"
 ~~~
 
-Archive the displayed designated requirement with the build report.
-It must be identical between builds, even when the code hash changes.
-The owner handles any initial Bluetooth permission prompt.
+The displayed designated requirement must be identical between builds, even
+when the code hash changes. The owner handles any permission prompt.
 
-## After each installed release
+After each installed release, verify it, then run `cargo clean` here and
+remove `firmware/.pio`.
 
-Verify the installed release and save its screenshots, logs and build report
-outside the build folders. Once that proof is captured, run `cargo clean`
-from `desktop/` and remove `firmware/.pio` in the same worktree. Allow time
-for a full desktop and firmware rebuild before the next board session.
+## Building with the board software
+
+`CLAWDMETER_VERSION=X.Y.Z cargo build --release -p mini-display-app --locked`
+runs PlatformIO for `waveshare_amoled_216` without uploading and embeds the
+checked `mini-X.Y.Z` factory image. `--board-software` prints its target,
+version and SHA-256. Debug and unversioned builds have no image, and
+`MINI_DISPLAY_NO_FIRMWARE=1` leaves it out on purpose; such a build can't
+install anything on the board.
+
+`mini-display wifi-update IMAGE.bin mini-X.Y.Z` sends a local build through
+the running tray app, a reinstall or an older version included. It takes an
+application binary or a merged image and sends the application partition only.
+The daemon checks partition, version, board and digest first, and never takes
+the caller's path through IPC. Use a different version for each test build.
 
 ## Crates
 
-- `mini-display-core`: pure logic. `config` (the `key = value` file, edited in
-  place), `usage` (runs and parses `claude --output-format json -p /usage`: `Current session/week`
-  lines, `Spend limit:` lines, the overage header, reset dates with an
-  optional year; fixtures in `tests/fixtures/` are real or derived from the
-  CLI source), `probe` / `oauth` (usage sources), `cadence` (when to poll),
-  `backoff`, `selector` (which account is shown), `events` (tails
-  `events.log`), `attention`, `payload`, `buttons` (device button actions,
-  their config spelling and `k1`–`k3` codes), `rate`, `engine` (I/O-free state
-  machine: `next_write` / `mark_written`), `autostart` (systemd / XDG /
-  LaunchAgent / Run key, legacy-daemon detection + `disable_legacy`),
-  `launch`, `platform`, `keep_awake` (the tray's "Keep awake with the lid
-  closed": `Mode` is the choice, `off`/`1h`/`3h`/`7h`/`claude`/`on`, and
-  `Keeper::run` decides when to hold from what it asks (`Wish`), the
-  clocks and the battery, floor 20 %, resume 25 %; a timer's deadline or
-  30 minutes with no newer `EngineStatus::claude_work_at` ends in
-  `Status::Ended`, for good until the wish changes; a `Backend` per OS does the holding; `plan` is
-  the Windows power-plan edit and `clamshell` the macOS lid flag, both
-  recorded in `<state>/keep-awake-restore.json` before the change and
-  healed on the next start; `heal` is skipped when the first tick holds,
-  because clearing the macOS flag with the lid shut sleeps the Mac; a
-  release that fails is retried on every tick. `Backend::check` answers
-  `Standing`, `Lost` or `Unknown`: only `Lost` releases and re-takes, and
-  a check that failed keeps the hold, for the same reason. A lid action
-  someone else changed is theirs: never written back, shown as the
-  backend's `caveat`. Retry waits run on `Instant`, not the wall clock.
-  A power reading that fails is `None` and goes through `Readings`: the
-  last good one stands in for `PATIENCE` polls, then it counts as on
-  battery with no charge, which pauses).
-- `mini-display-ble`: btleplug link. The manager and adapter come from one
-  `Bluetooth` handle per runtime (`bluetooth.rs`), kept for good: on Linux
-  every btleplug `Manager` is a D-Bus connection that is never closed, on
-  macOS every `adapters()` call a CoreBluetooth thread that never exits.
-  On a failed `adapters()` a throwaway connection checks whether a new one
-  would fare better; only then, and if a retry on the same connection fails
-  too (bluetoothd may just have come back), is the manager replaced and the
-  loss counted. An adapter reading off is relisted on Linux/Windows and
-  replaced only by a different one. The watcher reopens on either. A
-  finished BlueZ stream (the watcher's, a dropped link's notifications) is
-  dropped once its connection answers a listing and leaked once it is known
-  dead; while bluetoothd doesn't answer over a live bus it asks again every
-  5 s (`MessageStream::drop` unwraps a `RemoveMatch`, which panics on a dead
-  connection and aborts release builds; upstream fixes in #271). Each
-  link's notification forwarder stops when its `DeviceLink` drops (each
-  holds a match rule, capped at 512 per connection). Windows clears the
-  adapter's peripherals before each attempt; macOS never does (its clear
-  cancels every tracked connection). Connects only to OS-known
-  devices (custom service, or HID + exact name), or on macOS and Windows
-  to the bonded board named by the cache; address cache (a failed connect
-  drops it, except on macOS, where only a stale bond does: the app's Forget
-  clears it there), REQ subscription, zombie-write breaker (a zombie link is
-  disconnected before it's dropped), BlueZ trust, macOS stale-bond unpair
-  via `blueutil`, bonded fallbacks (macOS: the cached CoreBluetooth
-  identifier, a pending connect that completes once the board advertises;
-  Windows: PnP / `CLAWDMETER_BLE_ADDRESS`).
-  Each connect reads INFO (`DeviceInfo`: env, version, update slot). `ota`
-  has the update frames, replies and the sender's window (`Sender`);
-  `Updater` (from `DeviceLink::updater`) sends an image over the link, its
-  replies routed from TX by the forwarder; a write without response that
-  stalls with the link up (CoreBluetooth stops signalling it may send) makes
-  it send the rest with response. `--example ota -- <image> [--with-response]`
-  pushes one without the app, for hardware testing. After BEGIN the board answers
-  CONFIRM and waits for a tap or press (`UpdateProgress::Confirming`,
-  status `confirming`, the Flash step says "Allow the update on the board").
-- `mini-display-flash`: talks to the board over USB and writes the app's
-  bundled image with espflash. `device::app_image` cuts the app
-  partition out of a merged image (what a Bluetooth update sends).
-- `mini-display-app` builds the `mini-display` binary. Each menu bar item owns
-  an AppKit panel. `tray/header.rs` builds the data, `tray/mac_menu.rs`
-  updates the controls and `tray/panel.m` handles placement and selection.
+- `mini-display-core`: pure logic, no Bluetooth and no window; its `lib.rs`
+  lists the modules. The center is `engine`, an I/O-free state machine:
+  `next_outgoing` / `mark_outgoing` hand out one write per tick, usage,
+  account list and board v2 writes interleaved.
+- `mini-display-ble`: the board's links. `bluetooth.rs` keeps one manager and
+  adapter for good (each macOS `adapters()` call starts a CoreBluetooth thread
+  that never exits). It connects only to devices the OS already knows (custom
+  service, or HID and the exact name) or to the bonded board named by the
+  address cache, and never clears the adapter's peripherals. `wifi.rs` is the
+  paired WebSocket, `wifi/update.rs` updates over it, `ota.rs` updates over
+  Bluetooth.
+- `mini-display-flash`: writes the embedded image over USB with espflash.
+  `device::app_image` cuts the application partition out of a merged image.
+- `mini-display-app`: the `mini-display` binary: tray (`tray/`), window
+  (`ui/`), daemon (`daemon.rs`), hooks (`hooks/`), chime, notifications, USB
+  link (`cable.rs`).
+
+## Processes and files
+
+- No arguments = the tray app, with the daemon on its own thread. The tray
+  process never runs GPUI: the window is a `--window [PAGE]` child process, one
+  at a time (`<state>/window.lock`). `Page::parse` in `lib.rs` has the pages.
+- State lives in `~/.config/mini-display/`: `config`, `events.log`,
+  `attention`, `clear-<sid>`, `daemon.log`, `usage-blocks.json`,
+  `usage-history.json`, app state, locks and command queues.
+- The window saves through `ui::settings::write_settings`, which also queues
+  `settings-changed` on `<state>/app-commands`; a device setting reaches the
+  board within about a second. The daemon also re-reads the config every 5 s.
+- `config.rs` is the list of settings and defaults. Unknown keys and comments
+  in the file are kept.
+- Env: `MINI_DISPLAY_LOG`, `MINI_DISPLAY_NO_TRAY`, `POLL_INTERVAL`,
+  `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `CLAWDMETER_BLE_ADDRESS`.
+
+## Menu bar and panel
+
+- Each menu bar item owns an AppKit panel. `tray/header.rs` builds the data,
+  `tray/mac_menu.rs` updates the controls, `tray/panel.m` places and draws.
   Closed panels keep the latest snapshot and draw just before opening.
-  Preserve attached controls when updating a row. On macOS 27, repeatedly
-  adding replacement views to the same panel leaves AppKit key-value
-  dependencies behind even after the views disappear. The regression test
-  `cargo test -p mini-display-app --test tray_panel` runs on the main thread
-  with a hidden status item and synthetic data.
-  To check the separate window process, open Board and press ⌘H. Confirm
-  the window hides. Click the Claude percentage and check that the dropdown
-  has account rows. Choose Open Mini Display and verify Usage comes to the
-  front and accepts keys. Repeat with Codex. A tray visibility check alone
-  cannot verify that the window process became active.
-  A click while the panel is still opening never closes it (`toggle:`).
-  `tray/watchdog.rs` restarts the app after two minutes without a turn of
-  the main thread, since macOS can block a status item update for good; it
-  waits for a running board update.
-  The tray polls once per second. Panel actions and the global shortcut wake
-  it immediately. A Darwin notification wakes it after a window writes a
-  command. The file queue still works if the notification is missed. The
-  daemon runs independently.
-  The crate also contains the
-  window (`ui/`), `daemon.rs` (drives the engine on its own thread: 0.5 s
-  tick, config re-read every 5 s and on `Command::ReloadSettings`; saves
-  the board's INFO as the firmware record on connect; runs explicit firmware
-  updates through the active transport. Bluetooth waits for INFO and an
-  acknowledged usage write. Wi-Fi holds the USB lease through the trial
-  boot and checks the running slot, version and payload confirmation),
-  `hooks/` (`clawdmeter hook alert|clear|event` and the settings.json
-  installer), `ipc.rs` (single-instance lock, status file, command queues,
-  window lock), `onboarding.rs`, `boards.rs` (names, buy links,
-  illustrations), `chime.rs`, `keep_awake/` (the thread that runs the core
-  `Keeper`, owned by the tray, so `--daemon` has none; one backend per OS
-  behind `cfg`: `linux.rs` a logind `handle-lid-switch` lock plus the
-  desktop's suspend inhibitor, `windows.rs` the power plan through powrprof,
-  a power request and a hidden window that restores on `WM_ENDSESSION`,
-  `macos.rs` the root domain's `kPMSetClamshellSleepState`, an idle
-  assertion and an `atexit` hook for AppKit's own exit. On Windows and
-  macOS each hold also starts a guard, `clawdmeter keep-awake-guard <run>`:
-  a child in its own process group that waits on a stdin pipe and restores
-  when the app dies without dismissing it, if the restore record still
-  names that run (`Backend::heal_for`: the owner is read with the record
-  it acts on). The app's heal, hold and release and a guard's restore
-  each run under `<state>/keep-awake-restore.lock` (a bounded wait, so a
-  stuck holder can't hang quit); the macOS renew re-saving its own run's
-  marker doesn't need it. The Windows and macOS halves can't be run from Linux, so
-  check them on hardware when changing them; the macOS half can at least be
-  clippy-checked from Linux in a scratch crate that copies the `keep_awake`
-  modules, since only ring's C build stops the real cross-check).
+- Keep attached controls when updating a row. On macOS 27, adding replacement
+  views to the same panel again and again leaves AppKit key-value dependencies
+  behind. `cargo test -p mini-display-app --test tray_panel` covers it with a
+  hidden item and made-up data.
+- A click while the panel is still opening never closes it (`toggle:`).
+- `tray/watchdog.rs` restarts the app after two minutes without a turn of the
+  main thread, since macOS can block a status item update for good; it waits
+  for a running board update.
+- The tray polls once per second. Panel actions and the global shortcut wake it
+  at once; a Darwin notification does after a window writes a command, and the
+  file queue still works if that is missed.
+- To check the window process: open Board, press ⌘H, click the Claude
+  percentage, choose Open Mini Display. Usage must come to the front and accept
+  keys. Repeat with Codex.
 
-## Board v2 (this fork)
+## Board v2
 
-Wire format: `docs/protocol.md` "Board v2". Only to a board whose INFO on
+Wire format: `docs/protocol.md` "Board v2". Sent only to a board whose INFO on
 this connection says `"v2":1` (`DeviceInfo::takes_v2`).
 
-- Core: `orca.rs` (parses `orca agent list --json` / `repo list --json`;
-  `WaitingTracker` keys an episode as `sha256(session\nsince)`, 8 hex, keeps
-  chats 90 s past the last good snapshot, remembers hidden and dinged
+- `orca.rs`: waiting chats from `orca agent list --json`. `WaitingTracker`
+  keeps chats 90 s past the last good snapshot, remembers hidden and dinged
   episodes until a snapshot shows them gone, and shares one ding within 5 s
-  with a hook alert), `desk.rs` (Desk Status: `GET /state`, `POST /set`,
-  no redirects; a press is pending until a GET agrees; one queued press),
-  `icon.rs` (fetch, pack 36×36 RGB565A8, key = 6 hex of SHA-256, 270-byte
-  chunks), `runs_out.rs` (the pace tick's expected %, "out in 12h";
-  `Restart` finds an extra reset inside a window, whose end stays, and every
-  forecast then counts from it), `board_accounts.rs` (which accounts the board
-  and the menu bar show),
-  `board_v2.rs` (`encode_wc` trims to 480 B; `BoardV2` picks the next v2
-  write: urgent `nc`/`dk`, then `wc`, `br`, icons). The engine's
-  `next_outgoing` / `mark_outgoing` interleave them with the usage and `ma`
-  writes, one per tick.
-- App: `board_v2_run.rs` `V2Runner` (Orca every 15 s, nudged by hook events
-  at most every 2 s, one subprocess at a time; repos every 10 min; icons;
-  Desk GET every 10 s and the POST queue; the macOS lock poll every 2 s and
-  wake detection). The daemon handles the board's TX (`DeviceEvent::
-  DeskCycle`, `Hide`, `NightToggle`, `Brightness`, `NeedIcon`) and
-  `Command::SetDesk` / `HideChats`; the window and tray send `desk <word>`
-  and `hide-chat <id>` app commands.
-- Config: `account_order` (presentation only: `Settings::accounts_in_order`;
-  selection still reads `accounts()`), `orca_chats`, `desk_status`,
-  `desk_url`, `night_clock`, `night_style`, `night_signals`,
-  `brightness_day`/`brightness_night` (0–3), `quiet_sound`. Buttons
-  `desk-status` (8) and `hide-or-night` (9).
-- UI: the Overview shows the Desk Status switcher, waiting chats with Hide
-  and the account rows. Rename in account detail. Option–Up/Down moves
-  a focused short name under Menu bar → Always show. The Device page is grouped (Screen,
-  Orca & Desk Status, Buttons, Clawd, Sound, Updates and pairing) and the
-  board's colours moved to Settings > Advanced. The macOS tray icon is a
-  template plain-screen glyph (`mac_menu::glyph_rgba`, faded while the
-  board is away, a dot while a chat waits) and the panel shows the status
-  line, Desk Status buttons, two chats with Hide and the account rows
-  (`tray/header.rs`); its clicks queue `mac_menu::Action`s. Linux and
-  Windows keep the Clawd icon and add a Desk Status submenu (`desk-<word>`).
-
-## Running
-
-- Modes: no args = tray app (logs to `<state>/daemon.log`); `--daemon`
-  headless; `--once` (poll + print payload, no BLE); `--window [PAGE]
-  [--manifest PATH]`; `--ports`; `--info PORT`; `hook MODE [event]`.
-- Env: `CLAWDMETER_LOG`, `CLAWDMETER_NO_TRAY`, `POLL_INTERVAL`,
-  `CLAUDE_CONFIG_DIR` (default account), `CODEX_HOME` (the default Codex
-  account), `CLAWDMETER_BLE_ADDRESS`,
-  `CLAWDMETER_DECORATIONS`, `CLAWDMETER_BUTTON_LAYOUT`,
-  `CLAWDMETER_DEMO_FIRMWARE_UPDATE` (debug builds: pretend that firmware
-  release is out and the board older, for the tray's update icon),
-  `CLAWDMETER_DEMO_USAGE=1` (debug builds: the tray shows made-up usage,
-  the same on every OS; with the pace marker on, `--example tray_header`'s
-  `compare` render matches it, for side-by-side screenshots).
-- State lives in one dir, `~/.config/clawdmeter/` (Windows:
-  `%LOCALAPPDATA%\Clawdmeter\`): `config`, `events.log`, `attention`,
-  `clear-<sid>`, `ble-address`, `daemon.log`, `usage-blocks.json`,
-  `firmware-update.json` (the window's firmware update request), app
-  state and locks.
-- Config keys: `config_dirs`, `codex_dirs` (Codex homes; absent = the
-  discovered default, empty = none: `Settings::apply_codex_default`),
-  `device_account` (the account the device shows, from the Overview's
-  drop-down, `ui/overview.rs` `account_control`, or the tray's "Show on
-  device" submenu, or a board button set to `next-account`; both menus
-  list `Settings::accounts` and show with two or more; absent or `auto` =
-  the selector's pick, "Most recent". Removing the account on the
-  Accounts page clears it. With two or more accounts every data payload
-  names the shown account as `an` (`payload::account_name`, `~/…` under
-  `Engine::set_home`) and marks the selector's pick `al:1`, so the board
-  shows it ("Auto: …") after a switch and every few verbs, and starts its
-  rate math over on another account's real numbers. `Engine::shown_choice` uses it while it's a listed folder with a
-  reading (a dead Codex sign-in drops it) whose last 3 polls didn't all
-  miss, else the selector's pick (which
-  keeps running underneath, and can be the chosen account itself). A miss
-  or two never moves it, as a miss never moves the automatic choice. A switch
-  to numbers read earlier goes out at once as an `rp:1` replay, even while
-  stale (once, so the board shows the app's account), and so does a
-  reconnect's resend of an account the board last had only as a replay
-  (`polled_account`); a switch made by that account's own fresh poll is a
-  poll, as automatic switches always were. A change of `al` alone (the
-  same account picked another way) goes out like a device setting, never
-  while stale (`mode_changed`; the next poll or alert carries it). The app's rate tracker starts
-  over on another Claude account's numbers (`rate_account`), and the board
-  does the same from `an`; firmware without `an` still reads another Claude
-  account's next real poll as a reset (a drop over 5 points) or heavy use,
-  as automatic switches always did there. Known gap: the shown account's cadence follows every account's
-  prompts, so a chosen account with a window running is probed as often as
-  every 2 min while another account works),
-  `poll_interval`, `heartbeat_interval`,
-  `reset_chime` and `alert_chime` (device chimes; the old `chime` / `beep`
-  keys are read when these are absent), `desktop_chime` (the same ding on
-  this computer via rodio, ALSA on Linux), `keep_awake` (`off`/`1h`/`3h`/`7h`/`claude`/`on`,
-  default off: the tray's submenu, read by the tray only; `on` is Forever)
-  and `keep_awake_until` (a timed choice's end, unix seconds, written with
-  it and removed under any other choice), `clock`, `liveliness` (1–5,
-  default 3: the Device page's Animation silliness slider, sent as `lv`),
-  `attention_anim` (`off`/`10s`/`30s`/`2m`, default `2m`, sent as `aa`
-  seconds), `pace_marker` (default off, sent as `pm`), `reset_time`
-  (`countdown`/`time`/`both`, default `countdown`, sent as `rt` 0–2; with
-  `clock` off and `rt` 1 or 2 the time goes as `lt` with the host's `tf`,
-  not `t`, so the title stays "Usage"; a daylight-saving change before a
-  reset goes as `so`/`wo`, the minutes the clock moves), `screensaver`
-  (`off`/`2m`/`5m`/`10m`/`30m`, default `10m`, sent as `ss` minutes) and
-  `tap_face` (default on, sent as `pk`), both on the Device page,
-  `display_sleep` (`off`/`quiet`/`computer`, default off, sent as `ds` 0–2:
-  when the device's panel goes dark on its own) with `quiet_from` and
-  `quiet_to` (`HH:MM`, default `23:00` and `07:00`: the quiet hours, sent
-  with `ds:1` as `qs`/`qe`, the minutes until they next begin and end in
-  the host's local time, `payload::quiet_countdown`, counted afresh on
-  every write; on the Device page each end is an hour and a minute field,
-  typed or stepped with their arrows, the minute by 5), `menu_in_use`
-  (default on, macOS only), `menu_also`, `menu_order`, `menu_labels`
-  and `menu_used` (automatic and pinned provider items with the same
-  menu, `tray::menubar::items`), `button_primary`
-  (default `space`), `button_secondary` (default `shift-tab`) and
-  `button_pwr` (default `brightness`): `none`, `space`, `shift-tab`, `tab`,
-  `enter`, `escape`, `brightness`, `next-account` (code 7: the board sends
-  `{"next":true}` on TX, `DeviceEvent::NextAccount`; the daemon reads the
-  config, saves `Engine::next_device_account` (the next of the drop-down's
-  choices, most recent first, passing over an unreadable account and one
-  the device would show the same, `an` and `al`, or only `an` while stale)
-  through `write_settings`
-  and reloads at once, so it works headless too), a media key (`play-pause`,
-  `previous-track`, `next-track`, `volume-down`, `volume-up`, `mute`) or a
-  shortcut, modifiers and a key joined by `+` with an optional `hold`
-  (`ctrl+shift+m`, `super+alt+k`, `ctrl+space hold`; `tap` marks one
-  that would read as a preset, `space tap`). `mini_display_core::buttons` has
-  the grammar, the key table and the keystroke→HID mapping; sent as
-  `k1`/`k2`/`k3`. The Device page's Controls field draws a keycap per button
-  the board has, in the order and under the names in `BoardInfo.buttons`
-  (checked against the firmware's `caps.cpp`, as is `pwr_button`); a
-  keycap opens its editor underneath, which records a shortcut from the
-  next key press.
-  `theme` (`system`, the
-  default, or `solarized`: the OS-following themes in `themes::FOLLOWING`; a
-  preset id from `themes::PRESETS`; or `custom`; the old default
-  `clawd` and unknown values read as `system`) and `color_<token>`
-  (`rrggbb`, no `#`; the custom theme's colours, all twelve written once it
-  has been chosen, which is how it knows not to start from the current theme
-  again); the chosen palette's
-  first eleven colours are sent as `th` and the twelfth, `color_fable` (the
-  Fable overlay; each preset has its scheme's own purple), as `fc`
-  (`Settings::colors`; System resolves to
-  Dark or Light, Solarized to Solarized Dark or Light, by the OS appearance,
-  `platform::AppearanceWatch`: the xdg-desktop-portal `color-scheme` over
-  D-Bus, macOS `AppleInterfaceStyle`,
-  Windows `AppsUseLightTheme`; portal "no preference" is GNOME's light
-  default, unreadable = Dark. A background thread keeps it (Linux: one read,
-  then the portal's `SettingChanged` signal; macOS polls every 10 s, Windows
-  every 2 s), so neither the daemon's runtime nor the UI thread blocks; the
-  window watches only while the Device page shows; the
-  daemon hands changes to `Engine::set_appearance`, which sends them like any
-  device setting), `claude_path`,
-  `release_repo`, `update_check`, `skipped_update` (the app release tag the
-  Update page was told to skip), `skipped_firmware` (the firmware release
-  the Overview's "Skip this update" quiets: no nudge there and no Flash
-  badge; the Device page and the tray menu still offer it. Only a plain
-  version, `release_tag`, is nudged about or saved, since it comes from the
-  release's manifest), `onboarding_done`, `alert_on` (alert kinds
-  the daemon lets through: the hook records `k` from `hook_event_name` /
-  `notification_type` and `engine.on_attention` drops the rest; default all
-  but `idle`).
-- Launch paths (`mini-display-core::launch`): hooks and Start at login write a
-  stable path (`$APPIMAGE`, the Nix profile link, else `current_exe`). Under
-  an AppImage, hooks run a copy extracted to `<state>/appimage/` (renewed when
-  the AppImage changes) so hook events don't FUSE-mount it; Start at login
-  keeps `$APPIMAGE`. Installs refuse paths that won't survive (macOS disk
-  image or AppTranslocation, Windows temp/zip folders), and existing entries
-  pointing there show as stale.
+  with a hook alert.
+- `desk.rs`: Desk Status (`GET /state`, `POST /set`, no redirects). A press is
+  pending until a GET agrees.
+- `icon.rs`: project icons, 36×36 RGB565A8 in 270-byte chunks.
+- `runs_out.rs`: pace and run-out. `Restart` finds an extra reset inside a
+  window, and every forecast then counts from it.
+- `board_accounts.rs`: which accounts the board and the menu bar show.
+- `board_v2.rs`: `encode_wc` trims to 480 B; `BoardV2` picks the next write.
+- `board_v2_run.rs` in the app runs it all: Orca every 15 s, nudged by hook
+  events at most every 2 s; Desk Status every 10 s; the Mac's lock every 2 s.
 
 ## Usage sources
 
@@ -362,266 +151,96 @@ the receipts and session caches row by row; loading them whole once took
 over 400 MB. The scan runs at utility priority (`background.rs`), every 15
 minutes or when an account or its weekly reset changes.
 
-GitHub Copilot is optional and Mac-only. Add it in Accounts using the
-existing GitHub CLI sign-in. The daemon runs a filtered `gh api` request
+GitHub Copilot is optional and Mac-only, read with a filtered `gh api` call
 every five minutes and on manual refresh. Never log the response or CLI
-diagnostics. An invalid quota keeps the last reading stale. Only explicit
-unlimited quotas hide the meter as Unlimited. The window starts one calendar
-month before the UTC reset.
+diagnostics. An invalid quota keeps the last reading stale. Never send the
+reserved Copilot ID to folder APIs, login hooks, the board or spend scanners.
 
-`copilot` and `copilot_menu` default off. The second switch pins the
-status item. `menu_used` controls all Mac percentages. Only Mac views
-and alerts know the reserved Copilot ID. Never send it to folder APIs,
-login hooks, the board or spend scanners. `copilot_position` is a
-zero-based insertion point in the Mac list. Missing or out-of-range
-positions append. Moving Copilot leaves both folder orders intact.
+Per Claude account (`probe.rs`, `oauth.rs`):
 
-Per account (`probe.rs`, `oauth.rs`):
-
-- **Probe**, only while the account's 5-hour window is known to be running:
-  `claude -p --model haiku --output-format stream-json --verbose
-  --no-session-persistence --strict-mcp-config --tools ""`, hooks and auto
-  memory off, cwd = state dir. It reads the `rate_limit_event` headers.
+- **Probe**, only while the account's 5-hour window is known to be running: one
+  short Haiku message with tools, hooks and auto memory off. It reads the
+  `rate_limit_event` headers.
 - **Idle source** otherwise, and on a probe miss unless backing off:
   `GET https://api.anthropic.com/api/oauth/usage` with the account's OAuth
-  token, read-only, User-Agent `clawdmeter/<version>`. Token lookup: on macOS
-  the Keychain first (`Claude Code-credentials`, plus
-  `-<sha256(config dir)[..8]>` for a non-default dir, as Claude Code names
-  it), then `<config dir>/.credentials.json`; the first unexpired token wins.
-- **Clawdmeter never refreshes the token.** On an expired or rejected token,
-  or none readable, it falls back to `claude -p /usage` (Claude Code
-  refreshes its own token, and that doesn't start a window), under the same
-  backoff. Neither `claude` call runs in a listed folder that doesn't exist
-  (the CLI would create it; `probe::cli_may_run`, `~/.claude` exempt): the
-  daemon tells the engine (`set_missing_folders`), which plans the idle
-  source for it, on its cadence and backoff. The endpoint still answers from
-  a Keychain token; an expired or refused one stays that error (a refused one
-  backs off), and none reads as signed out. A relative folder in the config
-  is under home.
+  token, read-only. Token lookup: the Keychain first (`Claude
+  Code-credentials`, plus `-<sha256(config dir)[..8]>` for a non-default dir),
+  then `<config dir>/.credentials.json`; the first unexpired token wins.
+- **The app never refreshes the token.** On an expired or rejected token, or
+  none readable, it falls back to `claude -p /usage` (Claude Code refreshes its
+  own token, and that doesn't start a window), under the same backoff. Neither
+  `claude` call runs in a listed folder that doesn't exist.
+- **A Keychain read is never ended early**: macOS may be showing its password
+  window.
 - **The probe must never start a window** (owner's rule). `choose_source`
   allows it only when the last known five-hour reset is more than 5 min away,
-  or a prompt/tool event from that account came after it, within 5 h
-  (events.log carries the config dir, from the hook input's
-  `transcript_path`). A window that ends with no activity since becomes
-  "not started" with no call. Anything uncertain (first run, unattributed
-  activity, near a reset) uses the idle source, which sends no message.
-  Spend-capped accounts always use the idle source, and so do accounts with
-  no 5-hour limit.
-- **No 5-hour limit** (e.g. verified Ultra, formerly Max 20x): the endpoint
-  answers `"five_hour": null`, where an account with the limit and no window
-  running gets `{"utilization": 0, "resets_at": null}` (`usage::SessionLimit`).
-  Only the endpoint can tell: a probe answer without `five_hour` makes the
-  same poll ask the endpoint, never `/usage` (while it's backing off, has no
-  readable or unexpired token, or misses, the answer is kept as not started,
-  so the probe waits for the next prompt; any miss, a refused token included,
-  still backs the account off), and `/usage` drops the session line when no window runs,
-  so it leaves `Unknown` and `AccountState::record` keeps the last answer. A
-  missing `five_hour` key is `Unknown` too; `record` makes a reading with a
-  session window `Applies` (the parsers leave it). An `Absent` answer while
-  the last reading's window still runs is taken as `Applies` once: the next
-  answer confirms it, so verifying an account costs one poll. The payload is
-  `acct:"week"` with `s`/`sr` left "not started" for older firmware; the
-  Overview, tray and device drop the session meter, `session_pct()` is the
-  week (the selector follows it; before any rise it compares it with other
-  accounts' session %, as it does spend %), and the weekly reset wakes the
-  account.
-  When `meter_kind()` changes (session, week, spend) the selector forgets
-  that account's last value, and the rate tracker starts over if it's the
-  shown one, so the jump is never a rise.
-  The plan name (`planDisplayName`, `rate_limit_tier`) isn't used: an
-  unverified Ultra account still has a temporary 5-hour limit.
-- **Fable's weekly window** (`UsageReading::fable`, sent as `wf`): the
-  endpoint's `limits[]` `weekly_scoped` row scoped to the model named
-  Fable, the `/usage` line `Current week (Fable)`, or the probe's
-  `seven_day_overage_included` window (Claude Code's "Fable limit"; Haiku
-  answers rarely carry it). A probe reading without it keeps the last one
-  (`probe::carry_models`, rolled over like `not_started`'s weeks); nothing
-  asks the endpoint for it.
-- `claude` is found via `claude_path` → `PATH` / install dirs → the newest
-  Claude-desktop-bundled build (`<userData>/claude-code/<version>/<hash>/claude`;
-  verified on Linux, the macOS/Windows paths come from the desktop app's code
-  and Electron's userData locations). With no `claude` there's no probe: the
-  endpoint is polled every 12 min, window or not.
+  or a prompt/tool event from that account came after it, within 5 h. A window
+  that ends with no activity since becomes "not started" with no call. Anything
+  uncertain uses the idle source, which sends no message. Spend-capped accounts
+  and accounts with no 5-hour limit always use the idle source.
+- **No 5-hour limit**: the endpoint answers `"five_hour": null`, where an
+  account with the limit and no window running gets `{"utilization": 0,
+  "resets_at": null}` (`usage::SessionLimit`). Only the endpoint can tell; a
+  missing key is `Unknown` and keeps the last answer. An `Absent` answer while
+  the last window still runs counts only once the next answer confirms it.
+- When `meter_kind()` changes (session, week, spend) the selector forgets that
+  account's last value and the rate tracker starts over, so the jump is never a
+  rise.
+- **Fable's weekly window** (`UsageReading::fable`, sent as `wf`) comes from the
+  endpoint, the `/usage` line or the probe's header. A reading without it keeps
+  the last one.
+- `claude` is found via `claude_path`, then `PATH` and install dirs, then the
+  newest build the Claude desktop app downloaded. Without it there is no probe.
 
-## Codex accounts (a trial)
+## Codex accounts
 
 `mini-display-core::codex`. A Codex home (`$CODEX_HOME` or `~/.codex` with an
-`auth.json`, found by `Settings::load`; others added on the Accounts page,
-whose picker sorts a folder with `auth.json` into `codex_dirs`) is an account
-keyed by its path, beside the Claude config dirs. Without one nothing Codex
-runs or shows (bar the Accounts page's trial note).
+`auth.json`, or one added on the Accounts page) is an account keyed by its path.
 
-- **Source**: `GET chatgpt.com/backend-api/wham/usage` with
-  `tokens.access_token` / `tokens.account_id` from `auth.json`, 30 s
-  timeout (the endpoint is slow; a short one hands every poll to the
-  fallback). **Never refreshed**: an expired JWT (`exp`) isn't sent
-  (`TokenExpired`), a 401/403 is `TokenRejected` (backs off on the ladder);
-  both are no data, never the log. A 429 parks it for its `retry-after`,
-  saved with the Claude blocks ("paused by OpenAI").
-- **Account limit only**: the top-level `rate_limit`, never
-  `additional_rate_limits` (per-model buckets such as Spark). Windows are
-  classified by length (`codex::classify`: 4–6 h session, 6–8 days week),
-  never by `primary`/`secondary`. No 5-hour window = `SessionLimit::Absent`
-  (`acct:"week"`).
-- **Session-log fallback** on a transient miss: the newest
-  `limit_id:"codex"` `rate_limits` record in the two newest
-  `sessions/YYYY/MM/DD/` folders, refused when over an hour old or when a
-  window has reset since, or not newer than the endpoint's last answer
-  (`codex::reading_from_log`; `CodexCache` remembers it). It rides as a
-  `Polled` with `idle: false` and the miss in `idle_miss`, so the endpoint
-  still backs off.
-- **Reset credits**: `rate_limit_reset_credits.available_count` is the count
-  held. `wham/rate-limit-reset-credits` (expiries of `available` ones) gives
-  their dates, fetched hourly or when the count changes (`CodexCache`, carried through the daemon's Codex
-  task). Read-only; nothing ever consumes a credit. A credit that expires
-  after the endpoint's last answer leaves the dates and the count, on a
-  kept reading (`ResetCredits::at`, in the payload and the status
-  snapshot) and on a session-log reading (`CodexCache::last_known`). A
-  board already showing stale gets no writes, so it keeps its last dates
-  until data returns. Every surface shows them under one rule,
-  `StatusSnapshot::shown_resets`.
-- **Engine**: `begin_codex_poll` / `on_codex_results`, a track of its own
-  (`codex::due_at`: shown 5 min, others 10 min, a reset or refresh sooner,
-  never within 2 min, backoff honoured) on its own blocking task, so a slow
-  call never holds up Claude's poll; Claude's plan, probe rules and cadence
-  never see a Codex dir. The results join `PlanSelector`, but through
-  `choose_preferring`: before any rise a Claude account is shown over a
-  Codex one whatever the %, so Codex takes the device only when its own
-  meter rises (or it's the `device_account`). Codex readings never feed the rate tracker (the mood is
-  Claude's). A Codex sign-in failure (none, expired, refused) drops that
-  account's reading, so it leaves the choice, and counts toward "every
-  account logged out" (`codex_signed_out`).
-- **Payload**: `Provider::Codex` adds `pv:"codex"`, `rc` and `rx` (each
-  held credit's local expiry date, ≤ 10; both absent when unknown; a write
-  over 500 bytes drops the dates past the six the device shows,
-  `payload::RX_DEVICE_MAX`, before the alert text), and
-  never `wf` or `fc` (Fable is Claude's; `Payload::from_reading_in`,
-  `Engine::next_write`), so no Fable strip on a Codex screen. The
-  Overview and tray label the main meter "Codex" and draw it neutral; the
-  Overview's Resets expire card lists the dates as chips, like the device
-  (`ui/overview.rs` `resets_card`, at most two rows), and so does the macOS
-  tray panel in the second meter's place (`tray::header::Resets`, one row
-  of `RESET_CHIPS` through the same `reset_chips`); the Linux/Windows menu
-  has one `resets_row` line.
+- **Source**: `GET chatgpt.com/backend-api/wham/usage` with the token in
+  `auth.json`, 30 s timeout (the endpoint is slow). **Never refreshed**: an
+  expired token isn't sent, a refused one backs off; both are no data. A 429
+  parks it for its `retry-after`.
+- **Account limit only**: the top-level `rate_limit`, never the per-model
+  buckets. Windows are classified by length, never by `primary`/`secondary`.
+- **Session-log fallback** on a transient miss: the newest `rate_limits` record,
+  refused when over an hour old, when a window has reset since, or when not
+  newer than the endpoint's last answer.
+- **Reset credits** are read only; nothing ever consumes one.
+- **Engine**: a track of its own (`codex::due_at`), so a slow call never holds
+  up Claude's poll. Codex readings never feed the rate tracker: the mood is
+  Claude's. `wf` and `fc` are never sent for a Codex account.
 
 ## Cadence and backoff
 
-- With a window known to be running: a prompt on the shown account polls now,
-  then every 3 min while working; ~10 s after a Stop; 5 min with no hooks, or
-  between a Stop and 10 quiet min; 15 min after that. Other accounts every
-  10 min (`cadence.rs`).
-- With no window known (or before the first reading, or without `claude`):
-  the idle source every 12 min, not sped up by prompts; a known reset wakes
-  the account once.
-- The two-minute gap applies to scheduled checks, hooks and board REQ.
-  A Mac Refresh click requests one immediate check per account. On wake,
-  unlock, a route change or the first successful provider connectivity check,
-  bypass the gap and local backoffs. Automatic recovery keeps actual 429
-  pauses. Each folder can have one queued check during an in-flight request.
-- DNS and connect failures retry after 10, 20, 40 and then 60 seconds.
-  TLS handshake failures get 15, 30 and then 60 seconds before the normal
-  ladder applies to persistent failures on a stable route. During an outage
-  only the affected provider gets a DNS lookup or unauthenticated HTTPS
-  HEAD to its root. A successful check wakes usage once per failure stage.
-- A 429 parks the account for its retry-after. Other transient idle-source
-  misses use 10, 20 and 30 minutes. Only 429-type pauses persist in
-  `<state>/usage-blocks.json`. Background requests must respect them.
-  An explicit Mac Refresh can retry once, which may extend a server pause.
-  A probe answer does not clear an active endpoint pause.
-- A failed poll leaves the last percentage visible in the Mac menu, panel
-  and Usage with that account's update age. Across an offline restart,
-  reuse only matching provider and folder rows from the previous snapshot,
-  strictly for display. Never seed the engine or alerts from cached UI data.
-- Heartbeat replays (`rp:1`) every `heartbeat_interval` (60 s) keep the
-  firmware's 90 s `DATA_FRESH_MS` open and stop after 3 consecutive misses,
-  so the device shows stale. **A failed poll is never a zero.**
+- `cadence.rs` has the table. With a window running: a prompt polls now, then
+  every 3 min while working; ~10 s after a Stop; every 5 min until 10 quiet
+  minutes have passed, then every 15. Other accounts every 10 min. With no
+  window known, every 12 min.
+- The two-minute gap applies to scheduled checks, hooks and board requests. A
+  Mac Refresh click asks once at once. Wake, unlock, a route change or the first
+  good connectivity check bypasses the gap and local backoffs, never a real 429
+  pause.
+- DNS and connect failures retry after 10, 20, 40 and then 60 seconds, TLS
+  failures after 15, 30 and then 60. During an outage only the affected provider
+  gets a lookup or an unauthenticated HTTPS HEAD.
+- A 429 parks the account for its retry-after, across restarts
+  (`<state>/usage-blocks.json`). Other misses wait 10, 20 and 30 minutes. An
+  explicit Refresh can retry once.
+- A failed poll keeps the last percentage with its age. At start the
+  engine takes back its reset and forecast history from the saved readings, never
+  a percentage as if it were fresh.
+- Heartbeat replays (`rp:1`) every 60 s keep the board fresh and stop after 3
+  misses, so the board shows stale. **A failed poll is never a zero.**
 
-## Window and UI
+## Window
 
-- gpui 0.3 keeps its window backend in `gpui_platform`: start with
-  `gpui_platform::application()`, and `open_window` returns a task. A Mac
-  without Xcode's Metal toolchain builds with
-  `--features gpui_platform/runtime_shaders`.
-- **One window, one process.** The tray process never runs GPUI: the
-  window is a `clawdmeter --window [PAGE]` child process.
-- `ui/app.rs` is the root: a sidebar (Overview, Device, Flash, Accounts,
-  Hooks, Settings) or the setup wizard (`ui/setup.rs`) filling the window.
-  `Page::Update` has no sidebar item: the "Update available" pill
-  (`widgets::update_pill`) in the footer and beside the Settings heading
-  opens it.
-  Pages are `crate::Page`; `Page::parse` also accepts the old
-  `background`/`flasher`/`status`/`alerts` names.
-- The window saves settings through `ui::settings::write_settings`, which
-  also queues `settings-changed` on `<state>/app-commands`; the tray (it
-  takes the queue every 200 ms) forwards it as `Command::ReloadSettings`, so
-  a device setting goes out within about a second. `Engine::next_write` sends
-  a changed `lv`/`aa`/`pm`/`rt`/`ss`/`pk`/`ds`/`k1`–`k3`/`th`/`fc`, new quiet hours or clock format (`tf`, off
-  included) at once, unless the numbers are stale (then it waits for the
-  next good poll).
-  The 5 s re-read stays for hand edits and `--daemon` without a tray.
-- Only one window process runs (`<state>/window.lock`). The tray, or a second
-  `--window` launch, appends `show <page>` to `<state>/window-commands`; the
-  window switches page and raises itself. Child views ask for another page by
-  emitting `ui::Navigate`.
-- Nothing competes for the serial port: the flasher (`ui/flasher.rs`) touches
-  USB only while on screen (`set_active`), the Device page probes only while
-  shown, and the sidebar locks while a board is being written.
-- Mini Display ships board software inside the signed executable. Build with
-  CLAWDMETER_VERSION=2.9.0 cargo build --release -p mini-display-app --locked
-  from desktop on macOS. The app build runs PlatformIO for waveshare_amoled_216
-  without uploading and embeds the checked mini-2.9.0 factory image.
-  Run the executable with --board-software to check its target, version and
-  SHA-256 without opening a board. Debug and unversioned builds have no image.
-  MINI_DISPLAY_NO_FIRMWARE=1 explicitly builds without board software.
-  An image-free build disables installs and displays “No board software in this build”.
-  The tray compares the connected board only with its matching embedded image.
-  The app ignores legacy release tags, caches, repositories and manifest paths.
-- Board offers **Update over Wi-Fi** for a newer bundle when the paired
-  board advertises the capability. The Mac asks for confirmation. USB
-  remains available on the Flash page. Bluetooth keeps its on-board tap.
-  See `docs/protocol.md` for the trial boot and rollback rules.
-- With the matching tray running, developers can run
-  `mini-display wifi-update IMAGE.bin mini-X.Y.Z` to send a local build.
-  Use the requested image's actual numeric Mini Display version. Both an
-  application binary and a merged image are accepted. Only the application
-  partition is sent. This command explicitly requests installation, including
-  a reinstall or an older test version. Follow progress through restart.
-  The daemon checks the staged partition, version, board and digest before
-  passing it to the same authenticated socket. It never takes a caller's
-  image path through IPC. Use a different version for each test build.
-- The wizard reuses the flasher (`FlashMode::Setup`: no step header,
-  up-to-date boards can skip) and the Hooks page
-  (`SettingsView::show(Page::Hooks, embedded)`). First run = no
-  `onboarding_done` and no cached BLE address; the tray then opens the window
-  on `setup`.
-- Look: neutral greys in the Claude desktop app's family (`ui/theme.rs`);
-  Clawd orange only for Clawd and primary actions; notices are neutral unless
-  they report a problem.
-- Window frames (`ui/decorations.rs`): native wherever the platform draws one
-  (macOS/Windows, X11 WM, Wayland xdg-decoration on KDE/Sway/…). On a Wayland
-  compositor without xdg-decoration (GNOME) the app asks for client
-  decorations and `ui::chrome` draws an Adwaita-style header bar. gpui 0.2.2
-  reports "server" even with no decoration manager, so
-  `decorations::wanted()` probes the Wayland registry itself.
-  `CLAWDMETER_DECORATIONS=client|server` overrides. The bar's minimize,
-  maximize/restore and close buttons follow GNOME's `button-layout` (sides
-  and order), live: `platform::SettingWatch` follows it on a background
-  thread (one read, then `SettingChanged`, misses retried like the
-  appearance watch's), started before GPUI for client decorations or any
-  Wayland compositor (one offering server decorations may still answer
-  client-side); a window asking for client decorations waits up to 250 ms
-  for the first answer, else opens with GTK's default,
-  `menu:minimize,maximize,close`, and the root's 500 ms poll redraws when
-  it changes. `CLAWDMETER_BUTTON_LAYOUT=<layout>` overrides it (reference
-  screenshots; empty = unset, `:` = no buttons).
-- Board art is bundled by `ui::Assets` and drawn with
-  `img(board.illustration())`. Use `img()`, not `svg()`: `svg()` renders a
-  monochrome mask, `img()` renders the SVG through resvg in full colour.
-  `boards::tests` checks the board table and asset registration. New boards:
-  `porting-a-board` skill.
-- **GPUI gotcha:** don't `observe_window_appearance` on X11 (0.2.2 redraws
-  inside the portal callback and panics); the root polls the appearance.
-- UI work without hardware: `cargo run -p mini-display-app --example demo --
-  --page device` opens the window with a fake board, live status and local
-  release. Point `HOME`/`XDG_CACHE_HOME` at a scratch dir (it writes there).
-  Screenshots: `capturing-desktop-screenshots` skill.
+- `ui/app.rs` is the root: a sidebar and the page. Pages are `crate::Page`;
+  child views ask for another page with `ui::Navigate`.
+- Colours, type and spacing are in `ui/theme.rs`. Clawd orange is for Clawd, the usage bars and switches;
+  notices are neutral unless they report a problem.
+- Nothing competes for the serial port: `usb_install.rs` and the USB link share
+  one lease, and the sidebar locks while a board is being written.
+- The update offer compares the connected board only with the embedded image.
+  Wi-Fi is the main way, USB the repair. Trial boot and rollback:
+  `docs/protocol.md`.

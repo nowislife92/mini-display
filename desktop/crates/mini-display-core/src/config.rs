@@ -761,7 +761,7 @@ pub struct Settings {
     pub app_appearance: u8,
     /// Show used percentages instead of remaining capacity.
     pub percent_used: bool,
-    /// Show the offline clock after two minutes without a frame.
+    /// Show the offline clock after 20 seconds without a frame (two minutes at start).
     pub offline_clock: bool,
     /// Use the accelerometer for Desk status.
     pub knock: bool,

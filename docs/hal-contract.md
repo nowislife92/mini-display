@@ -9,7 +9,7 @@ I2C work, and edge-triggered input are part of the contract.
 Runtime description of the board. Provided by your `caps.cpp` as a
 single `const BoardCaps` instance returned from `board_caps()`. The UI
 queries this at startup and gates optional features (battery indicator,
-secondary-button HID mapping) by what's true here. Keep the struct in
+secondary button) by what's true here. Keep the struct in
 sync with the compile-time `BOARD_HAS_*` flags in `board.h`.
 
 ## `display_hal.h`
@@ -30,8 +30,7 @@ sync with the compile-time `BOARD_HAS_*` flags in `board.h`.
 | `touch_hal_init`  | Initialize the controller and configure interrupts or polling. Configure axis swap / mirror so coordinates returned in `touch_hal_read` match the panel's pixel coordinates after any rotation. |
 | `touch_hal_read`  | Return the latest sample. **Hard requirement: complete in well under 5 ms** — LVGL polls this every screen refresh and any I2C burst longer than a screen tick will visibly stutter. |
 
-Follow the project dependency policy when choosing a driver. The
-AMOLED-1.8 port includes a small I2C reader as an implementation reference.
+`firmware/src/boards/waveshare_amoled_216/touch.cpp` is the implementation.
 
 ## `input_hal.h`
 
@@ -41,7 +40,7 @@ AMOLED-1.8 port includes a small I2C reader as an implementation reference.
 | `input_hal_is_held` | Return true while the button is held. Active-low pull-up GPIOs are typical. Boards lacking a secondary button must return `false` for `INPUT_BTN_SECONDARY`. |
 
 PWR belongs to `power_hal`, whether its input comes from a PMU, IO
-expander, or GPIO. The LCD-4 hardware reset key is not a software PWR input.
+expander, or GPIO.
 
 ## `power_hal.h`
 
@@ -65,27 +64,20 @@ uses the long-press and release edges; a held level is not a substitute.
 
 ## `sound_hal.h`
 
-Implement `sound_hal_init()`, `sound_hal_tick()`, `sound_hal_chime()`,
+The board plays through an ES8311 codec and a speaker. Implement
+`sound_hal_init()`, `sound_hal_tick()`, `sound_hal_chime()`,
 and `sound_hal_tune(gain, volume)`. Playback must return promptly and
 advance during ticks. `sound_hal_tune` backs the `chime <gain> [volume]`
 serial command, which sets the level until reboot. Use it to tune a new
 board's speaker by ear, then set that board's defaults in its `sound.cpp`.
-Boards without an implemented audio output use no-ops. A fitted codec
-alone does not mean the firmware supports sound. A board whose buzzer
-is a plain on/off switch (no pitch) can't play the ding: its `sound.cpp`
-passes a `bool set(bool on)` for the pin to `buzzer.h`, which plays
-three short beeps per chime and one at boot (in place of the boot ding)
-without blocking, and retries a failed "off", to avoid leaving the buzzer on.
-Its `sound_hal_tune` has nothing to tune and beeps like a bare `chime`.
-There is no sound capability flag: what a board plays (the ding, beeps, or
-nothing) is decided in its own `sound.cpp`, and shared code only calls the HAL.
+Shared code only calls the HAL; there is no sound capability flag.
 
 ## `imu_hal.h`
 
 | Function                     | Responsibility |
 |------------------------------|----------------|
 | `imu_hal_init`               | Bring up the accelerometer. |
-| `imu_hal_tick`               | Sample the accelerometer at a low rate (~10 Hz) and update the rotation state with hysteresis. |
+| `imu_hal_tick`               | Drain the sensor's FIFO about every 20 ms (it runs at 448 Hz) for knocks, and update the rotation state with hysteresis about 10 times a second. Don't slow the first to the second's rate. |
 | `imu_hal_rotation_quadrant`  | Current rotation, 0..3 (quarter turns CW). Used by `display_hal_draw_bitmap` on rotation-capable boards. Boards without rotation always return 0. |
 
 ## `board_info_hal.h` (optional)
@@ -95,7 +87,7 @@ function in your board folder only when it has something to report.
 
 | Function         | Responsibility |
 |------------------|----------------|
-| `board_hal_rev`  | Short, stable hardware-revision token for the `info` serial command (`{"env","ver","rev","link"}`), which the desktop flasher uses to identify a board before re-flashing. Default `""`. Valid after `board_init()`; return a static string. AMOLED-1.8 returns `sh8601_ft3168` or `co5300_cst816` from its boot-time probe. |
+| `board_hal_rev`  | Short, stable hardware-revision token for the `info` serial command (`{"env","ver","rev","link"}`), which the desktop flasher uses to identify a board before re-flashing. Default `""`. Valid after `board_init()`; return a static string. |
 
 ## Serial console commands
 
@@ -110,17 +102,16 @@ function in your board folder only when it has something to report.
 | `ble`                     | `BLE status:` lines: state, bond count, owner, then each connected peer's address, identity address, encryption and bond flags. |
 | `disconnect`              | drops every BLE connection (no reply); the board re-advertises. |
 | `perf`                    | prints the redraw cost (refreshes, time, pixels sent, longest gap) of the last face rise, settle, drop and performance. |
-| `info`                    | one JSON line: `{"env":"waveshare_amoled_18","ver":"v1.9.0","rev":"co5300_cst816","link":"ble"}`. `env` comes from `-DCLAWD_ENV` (set per env in `platformio.ini` from `${this.__env__}`), `ver` from `-DCLAWD_VERSION` (defaults to `dev`; CI sets `PLATFORMIO_BUILD_FLAGS='-DCLAWD_VERSION=\"vX.Y.Z\"'`), `rev` from `board_hal_rev()`. |
+| `info`                    | one JSON line: `{"env":"waveshare_amoled_216","ver":"v1.9.0","rev":"","link":"ble"}`. `env` comes from `-DCLAWD_ENV` (set per env in `platformio.ini` from `${this.__env__}`), `ver` from `-DCLAWD_VERSION` (defaults to `dev`; CI sets `PLATFORMIO_BUILD_FLAGS='-DCLAWD_VERSION=\"vX.Y.Z\"'`), `rev` from `board_hal_rev()`. |
 | `clawd <beat>`            | starts a Clawd beat now, for `screenshot` QA without waiting for the situation: `show`, `screensaver`, `attention`, `joy`, `lurk` (a lurk trip, PSRAM boards), `peek [x]` (curious face), `home` (return home). Replies `{"clawd":"show","ok":true}`. See `docs/clawd-director.md`. |
 
 ## Layout and visual checks
 
-The meters layout comes from `BoardCaps.width`, `height` and `round_panel`
-(`layout.cpp`, described in [Add a board](adding-a-board.md#the-meters-layout)).
-Add the panel's size to `test_layout` to check that every label fits.
+Every position and font comes from `layout.cpp`; `test_layout` checks that every
+label fits.
 
 Clawd's full-size performances use a grid of 60 rows, and as many columns as span the width
 (60 on a square panel), with cell size derived from `min(width, height) / 60`. Corner Clawd has a separate seat and scale.
 Check meters, spend-only accounts, pairing, stale data, attention, the
 face, and minimal display on the new panel. Use `perf` to inspect redraw
-costs and [the simulator guide](../simulator.md) for scripted captures.
+costs and [the simulator guide](simulator.md) for scripted captures.

@@ -1,6 +1,6 @@
 ---
 name: regenerating-firmware-assets
-description: Regenerates the firmware's generated assets - LVGL bitmap fonts (lv_font_conv plus the LVGL 9 patch), RGB565A8 icons from PNGs (tools/png_to_lvgl.js), and the Clawd animation header splash_animations.h (tools/convert_official_clawd.js). Use when adding a font size or glyph, adding or changing an icon, adding or re-converting a Clawd animation, or when text or icons render invisible.
+description: Regenerates the firmware's generated assets - LVGL bitmap fonts (lv_font_conv plus the LVGL 9 patch) and the Clawd animation header splash_animations.h (tools/convert_official_clawd.js). Use when adding a font size or glyph, adding or re-converting a Clawd animation, or when text renders invisible.
 ---
 
 # Regenerating firmware assets
@@ -24,24 +24,8 @@ invisible**:
 
 Diff against a checked-in font to confirm the shape. Styrene and Tiempos are
 ASCII only; new symbols need a font that has the glyphs. Then check rendering
-in the simulator at 480×480 and 240×240, and 320×480 for the medium design's
-fonts (`verifying-firmware-ui` skill): a
-clean compile proves nothing.
-
-## Icons (`firmware/src/icons.h`)
-
-```bash
-(cd tools && npm install --no-save pngjs)        # once; tools/node_modules is git-ignored
-node tools/png_to_lvgl.js input.png symbol_name [W_MACRO] [H_MACRO] [--tint=RRGGBB | --no-tint]
-```
-
-Output is LVGL RGB565A8, which is **planar**: `w*h` RGB565 pixels, then
-`w*h` alpha bytes (`data_size = w*h*3`, `stride = w*2`). Splice it into
-`icons.h` and load it with `init_icon_dsc_rgb565a8()` in `ui.cpp`. The
-default tint is white because Lucide PNGs are black on transparent and
-would render invisible. Only icons that overlap non-uniform backgrounds
-(today the battery icons) need RGB565A8; the rest are raw RGB565 baked over
-the panel background inside opaque zones.
+in the simulator (`verifying-firmware-ui` skill): a clean compile proves
+nothing.
 
 ## Clawd animations (`firmware/src/splash_animations.h`)
 

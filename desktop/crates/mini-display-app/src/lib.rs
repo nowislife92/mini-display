@@ -1,9 +1,9 @@
 //! The app's library half: the daemon runtime, the tray process, and the
 //! GPUI windows, shared by the headless `--daemon` mode and the desktop app.
 //!
-//! Process layout: `clawdmeter` (no arguments) is the tray process. It runs
+//! Process layout: `mini-display` (no arguments) is the tray process. It runs
 //! the daemon and the tray icon and lives for the whole session. The app
-//! window is one separate `clawdmeter --window [page]` process running GPUI,
+//! window is one separate `mini-display --window [page]` process running GPUI,
 //! which exits when the window closes; the tray switches it between pages
 //! instead of opening more windows (see [`ipc`] for why and how they talk).
 

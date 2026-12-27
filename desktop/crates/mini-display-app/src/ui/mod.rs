@@ -1,4 +1,4 @@
-//! The app window: one GPUI process (`clawdmeter --window [page]`) with a
+//! The app window: one GPUI process (`mini-display --window [page]`) with a
 //! sidebar of pages and the first-run setup wizard. It exits when the window
 //! closes; see [`crate::ipc`] for how it talks to the tray process.
 

@@ -40,7 +40,7 @@ pub fn tray_supported() -> bool {
     std::env::var_os("MINI_DISPLAY_NO_TRAY").is_none_or(|v| v == "0")
 }
 
-/// Launch the window process (`clawdmeter --window <page>`). If one is
+/// Launch the window process (`mini-display --window <page>`). If one is
 /// already running, the new process hands it the page and exits.
 pub fn spawn_window(page: Page) -> std::io::Result<Child> {
     let exe = std::env::current_exe()?;

@@ -1,4 +1,4 @@
-//! Wire `clawdmeter hook …` into each account's `settings.json`.
+//! Wire `mini-display hook …` into each account's `settings.json`.
 //!
 //! Claude Code reads `settings.json` per config dir, so this runs per
 //! account. It merges into existing hooks, produces before/after text for the
@@ -40,9 +40,7 @@ pub const HOOKS: [HookSpec; 5] = [
     HookSpec { event: "PreToolUse", matcher: Some("AskUserQuestion"), args: "alert event" },
 ];
 
-/// The binary hooks should run: the path that outlives this process (an
-/// AppImage's copy under `state_dir`, a Nix profile's `bin/clawdmeter`,
-/// else this executable). See [`mini_display_core::launch::hook_binary`].
+/// The binary hooks should run: the path that outlives this process. See [`mini_display_core::launch::hook_binary`].
 pub fn hook_binary(state_dir: &Path) -> io::Result<PathBuf> {
     mini_display_core::launch::hook_binary(state_dir, crate::version())
 }

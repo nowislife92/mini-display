@@ -1,9 +1,8 @@
 //! Where the daemon keeps its files.
 //!
 //! One state dir holds everything (config, hook files, events log, BLE
-//! cache, logs, app state): `~/.config/mini-display` on Linux and macOS,
-//! `%LOCALAPPDATA%\Clawdmeter` on Windows. The hook (`clawdmeter hook`)
-//! resolves the same dir, so the two always agree.
+//! cache, logs, app state): `~/.config/mini-display`. The hook
+//! (`mini-display hook`) resolves the same dir, so the two always agree.
 
 use std::path::{Path, PathBuf};
 

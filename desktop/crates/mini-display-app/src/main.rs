@@ -1,4 +1,4 @@
-//! `clawdmeter`: the desktop companion.
+//! `mini-display`: the desktop companion.
 //!
 //! - no arguments: the tray app (daemon + tray icon; the app window runs as
 //!   a `--window` child process).

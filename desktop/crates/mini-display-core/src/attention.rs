@@ -1,4 +1,4 @@
-//! Attention alerts from the hook (`clawdmeter hook alert|clear`).
+//! Attention alerts from the hook (`mini-display hook alert|clear`).
 //!
 //! The hook writes `<state>/attention` (`{"m": message, "s": session id,
 //! "k": kind}`, see [`AlertKind`])

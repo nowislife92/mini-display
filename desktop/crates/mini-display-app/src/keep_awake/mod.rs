@@ -23,7 +23,7 @@ const POLL: Duration = Duration::from_secs(15);
 /// holds again.
 const SESSION_END_GRACE: Duration = Duration::from_secs(60);
 
-/// The argument the app starts its guard with: `clawdmeter keep-awake-guard
+/// The argument the app starts its guard with: `mini-display keep-awake-guard
 /// <run>` ([`guard_main`]).
 pub const GUARD_ARG: &str = "keep-awake-guard";
 
@@ -228,7 +228,7 @@ impl Drop for Handle {
     }
 }
 
-/// The guard: `clawdmeter keep-awake-guard <run>`, a child the app starts
+/// The guard: `mini-display keep-awake-guard <run>`, a child the app starts
 /// with each persistent hold. It waits
 /// on its stdin, a pipe from the app. A byte means the app let go itself:
 /// nothing to do. The pipe closing with no byte means the app died holding

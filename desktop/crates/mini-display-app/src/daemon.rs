@@ -1070,9 +1070,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 && lan.version().and_then(|v| mini_display_core::engine::board_version(&v)) >= Some((2, 10, 5))
                 && cable.reattach_due(std::time::Instant::now())
             {
-                log::info!("USB is plugged in but silent, asking the board to attach again");
-                let acknowledged = lan.write(br#"{"md":{"usb":1}}"#).await;
-                cable.reattach_asked(std::time::Instant::now(), acknowledged);
+                if let Some(_port) = cable.claim(expected.clone()).await {
+                    log::info!("USB is plugged in but silent, asking the board to attach again");
+                    let acknowledged = lan.write(br#"{"md":{"usb":1}}"#).await;
+                    cable.reattach_asked(std::time::Instant::now(), acknowledged);
+                }
             }
             if active == Route::Usb && !cable.live() && !paused && request_reset.is_none() {
                 lan.retry_unavailable();
@@ -1832,7 +1834,7 @@ async fn drop_link(link: &mut Option<DeviceLink>) {
 }
 
 /// One poll of every account, printed as the payload the device would get
-/// (`clawdmeter --once`). No BLE.
+/// (`mini-display --once`). No BLE.
 pub fn once(paths: &Paths) -> i32 {
     let settings = match Settings::load(paths) {
         Ok(s) => s,

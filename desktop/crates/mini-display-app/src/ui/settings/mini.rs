@@ -438,7 +438,7 @@ impl SettingsView {
             .child(line(
                 t,
                 "Off or asleep",
-                "After 2 minutes without word from your Mac",
+                "After 20 seconds without word from your Mac",
                 Self::select(
                     t,
                     "offline-clock",

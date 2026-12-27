@@ -114,8 +114,7 @@ pub struct SettingsView {
     /// The binary the login entry launches (`None`: couldn't be
     /// determined). See [`mini_display_core::launch`].
     launch_exe: Option<PathBuf>,
-    /// The binary the hooks run: the same, except an AppImage's copy under
-    /// the state dir.
+    /// The binary the hooks run.
     hook_exe: Option<PathBuf>,
     device: DeviceState,
     /// Probe USB for a board (off in tests).

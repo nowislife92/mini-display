@@ -2,14 +2,14 @@
 //!
 //! Nothing in here talks to Bluetooth or draws a window. The modules:
 //!
-//! * [`paths`], [`config`]: the shared state dir (`~/.config/clawdmeter`) and its files.
+//! * [`paths`], [`config`]: the shared state dir (`~/.config/mini-display`) and its files.
 //! * [`usage`]: run and parse `claude --output-format json -p /usage`.
 //! * [`oauth`]: usage from Claude's usage endpoint with Claude Code's stored sign-in.
 //! * [`codex`]: OpenAI Codex usage (a trial), an account like a Claude config dir.
 //! * [`probe`]: usage from one message's rate-limit headers, and when that is allowed.
 //! * [`events`]: the hook events log (fast clock) and the activity tracker.
 //! * [`attention`]: the attention hook's alert / clear files (written by
-//!   `clawdmeter hook`; the installer lives in the app crate).
+//!   `mini-display hook`; the installer lives in the app crate).
 //! * [`cadence`]: when to poll, when to heartbeat.
 //! * [`backoff`]: how long an account waits after a failed poll.
 //! * [`selector`]: which account to show.
